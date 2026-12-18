@@ -5,6 +5,8 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from jarvis_ai.llm.agent_types import AgentTurn
+from jarvis_ai.llm.usage import TokenUsage
+from jarvis_ai.observability.usage_meter import UsageMeter, record_usage
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are JARVIS, a helpful personal AI assistant. "
@@ -24,6 +26,19 @@ DEFAULT_SYSTEM_PROMPT = (
 
 class LLMProvider(ABC):
     """Vendor-agnostic LLM boundary used by the orchestrator."""
+
+    # Where token usage is stored. None still logs each call.
+    meter: UsageMeter | None = None
+
+    async def _record_usage(self, operation: str, usage: TokenUsage | None) -> None:
+        """Every vendor implementation calls this after a billed request."""
+        await record_usage(
+            self.meter,
+            operation=operation,
+            provider=self.name,
+            model=self.model,
+            usage=usage,
+        )
 
     @property
     @abstractmethod

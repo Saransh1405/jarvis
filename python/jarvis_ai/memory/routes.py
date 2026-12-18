@@ -3,6 +3,8 @@
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from jarvis_ai.llm.usage import usage_scope
+
 router = APIRouter()
 
 
@@ -97,7 +99,8 @@ async def update_memory(
     if not user_id:
         raise HTTPException(status_code=401, detail="user_id required")
     store = _store(request)
-    status = await store.update_content(user_id, memory_id, body.content.strip())
+    with usage_scope("memory_edit", user_id=user_id):
+        status = await store.update_content(user_id, memory_id, body.content.strip())
     if status == "missing":
         raise HTTPException(status_code=404, detail="memory not found")
     if status == "pending_embed":

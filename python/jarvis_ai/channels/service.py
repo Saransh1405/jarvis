@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from jarvis_ai.channels.base import Button, OutboundMessage, UserChannel
 from jarvis_ai.channels.limits import SlidingWindowLimiter
 from jarvis_ai.channels.parse import hash_link_token, parse_callback, parse_command
+from jarvis_ai.llm.usage import usage_scope
 from jarvis_ai.reminders.actions import complete_reminder, snooze_reminder
 from jarvis_ai.user_settings.formatting import format_datetime_local
 from jarvis_ai.user_settings.tz import canonical_timezone
@@ -374,10 +375,11 @@ class TelegramService:
         if self._memory is None:
             return OutboundMessage(text="Memory is not available.", format="plain")
         finder = getattr(self._memory, "search_for_forget", None)
-        if finder is None:
-            matches = await self._memory.search(user_id, text, limit=5)
-        else:
-            matches = await finder(user_id, text, limit=5)
+        with usage_scope("memory_forget", user_id=user_id):
+            if finder is None:
+                matches = await self._memory.search(user_id, text, limit=5)
+            else:
+                matches = await finder(user_id, text, limit=5)
         if not matches:
             return OutboundMessage(text="I could not find a memory matching that.", format="plain")
         lines = ["Tap delete to forget these:"]

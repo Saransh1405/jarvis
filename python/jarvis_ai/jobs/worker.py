@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 
 from jarvis_ai.jobs.models import ScheduledJob
+from jarvis_ai.llm.usage import usage_scope
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,12 @@ async def run_once(
         try:
             if handler is None:
                 raise RuntimeError(f"no handler for job kind {job.kind}")
-            await handler(job)
+            with usage_scope(
+                job.kind,
+                user_id=job.user_id,
+                conversation_id=job.payload.get("conversation_id"),
+            ):
+                await handler(job)
             await queue.complete(job.id)
         except Exception as exc:
             logger.exception("job %s kind=%s failed", job.id, job.kind)

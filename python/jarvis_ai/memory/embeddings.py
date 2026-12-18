@@ -5,6 +5,9 @@ import math
 import re
 from typing import Protocol
 
+from jarvis_ai.llm.usage import from_openai
+from jarvis_ai.observability.usage_meter import UsageMeter, record_usage
+
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_DIM = 1536
 
@@ -64,10 +67,16 @@ class HashEmbeddingProvider:
 
 
 class OpenAIEmbeddingProvider:
-    def __init__(self, api_key: str, model: str = EMBEDDING_MODEL) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = EMBEDDING_MODEL,
+        meter: UsageMeter | None = None,
+    ) -> None:
         from openai import AsyncOpenAI
 
         self.model = model
+        self._meter = meter
         self._client = AsyncOpenAI(api_key=api_key)
 
     async def embed(self, text: str) -> list[float]:
@@ -78,6 +87,13 @@ class OpenAIEmbeddingProvider:
             )
         except Exception as exc:
             raise EmbeddingError(str(exc)) from exc
+        await record_usage(
+            self._meter,
+            operation="embed",
+            provider="openai",
+            model=self.model,
+            usage=from_openai(response.usage),
+        )
         vector = list(response.data[0].embedding)
         if len(vector) != EMBEDDING_DIM:
             raise EmbeddingError(
@@ -86,9 +102,9 @@ class OpenAIEmbeddingProvider:
         return vector
 
 
-def build_embedder(settings) -> EmbeddingProvider | None:
+def build_embedder(settings, meter: UsageMeter | None = None) -> EmbeddingProvider | None:
     key = (getattr(settings, "openai_api_key", "") or getattr(settings, "llm_api_key", "")).strip()
     if not key:
         return None
     model = getattr(settings, "embedding_model", "") or EMBEDDING_MODEL
-    return OpenAIEmbeddingProvider(key, model)
+    return OpenAIEmbeddingProvider(key, model, meter)

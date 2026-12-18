@@ -23,6 +23,7 @@ from jarvis_ai.memory.store import InMemoryMemoryStore, PostgresMemoryStore
 from jarvis_ai.notes.memory import InMemoryNotesStore
 from jarvis_ai.notes.repository import NotesRepository
 from jarvis_ai.observability.tool_log import NoOpToolCallLogger, ToolCallLogger
+from jarvis_ai.observability.usage_meter import PostgresUsageMeter
 from jarvis_ai.jobs.memory import InMemoryJobQueue
 from jarvis_ai.orchestrator.orchestrator import Orchestrator
 from jarvis_ai.reminders.memory import InMemoryRemindersStore
@@ -50,18 +51,20 @@ _configure_logging()
 async def lifespan(app: FastAPI):
     pool: asyncpg.Pool | None = None
     stack = None
+    meter = None
 
     if settings.database_url:
         pool = await create_pool(settings.database_url)
         await run_migrations(pool)
+        meter = PostgresUsageMeter(pool)
         notes = NotesRepository(pool)
         pending = PendingActionsRepository(pool)
         reminders = RemindersRepository(pool)
-        memory = PostgresMemoryStore(pool, embedder=build_embedder(settings))
+        memory = PostgresMemoryStore(pool, embedder=build_embedder(settings, meter))
         tool_logger = ToolCallLogger(pool)
         conversations = ConversationsRepository(pool)
         user_settings = UserSettingsRepository(pool)
-        stack = build_delivery_stack(pool, settings, user_settings, reminders, pending)
+        stack = build_delivery_stack(pool, settings, user_settings, reminders, pending, meter)
         jobs = stack.jobs
     else:
         notes = InMemoryNotesStore()
@@ -88,6 +91,7 @@ async def lifespan(app: FastAPI):
         conversations=conversations,
         user_settings=user_settings,
         jobs=jobs,
+        usage_meter=meter,
     )
     telegram_client = stack.telegram_client if stack is not None else None
     app.state.telegram = None

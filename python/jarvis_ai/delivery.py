@@ -10,6 +10,7 @@ from jarvis_ai.jobs.repository import JobsRepository
 from jarvis_ai.llm.factory import LLMProviderError, create_llm_provider
 from jarvis_ai.notify.repository import NotificationsRepository
 from jarvis_ai.notify.service import NotifyService
+from jarvis_ai.observability.usage_meter import UsageMeter
 
 
 @dataclass
@@ -22,7 +23,14 @@ class DeliveryStack:
     adapters: dict
 
 
-def build_delivery_stack(pool, settings: Settings, user_settings, reminders, pending) -> DeliveryStack:
+def build_delivery_stack(
+    pool,
+    settings: Settings,
+    user_settings,
+    reminders,
+    pending,
+    meter: UsageMeter | None = None,
+) -> DeliveryStack:
     channels = _channels(pool)
     notifications = NotificationsRepository(pool)
     adapters: dict = {"web": WebAdapter()}
@@ -38,7 +46,7 @@ def build_delivery_stack(pool, settings: Settings, user_settings, reminders, pen
         runs=BriefRunsRepository(pool),
         jobs=jobs,
         sections=default_sections(reminders, pending),
-        llm=_optional_llm(settings),
+        llm=_optional_llm(settings, meter),
     )
     return DeliveryStack(
         jobs=jobs,
@@ -56,8 +64,8 @@ def _channels(pool):
     return ChannelsRepository(pool)
 
 
-def _optional_llm(settings: Settings):
+def _optional_llm(settings: Settings, meter: UsageMeter | None):
     try:
-        return create_llm_provider(settings)
+        return create_llm_provider(settings, meter)
     except LLMProviderError:
         return None

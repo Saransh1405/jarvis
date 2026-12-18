@@ -19,6 +19,7 @@ from jarvis_ai.brief.sections import (
 )
 from jarvis_ai.channels.base import OutboundMessage
 from jarvis_ai.jobs.models import ScheduledJob
+from jarvis_ai.llm.usage import usage_scope
 from jarvis_ai.user_settings.formatting import format_datetime_local
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,8 @@ class BriefService:
             return BriefResult(text="", status="skipped")
 
         template = await self.compose(user_id, moment, settings)
-        text = await self._rewrite(template)
+        with usage_scope("daily_brief", user_id=user_id):
+            text = await self._rewrite(template)
         dedupe_key = None if immediate else f"brief:{user_id}:{day.isoformat()}"
         result = await self._notifier.notify(
             user_id,

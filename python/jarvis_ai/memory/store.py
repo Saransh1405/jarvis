@@ -1,5 +1,9 @@
 """Long-term memory. Keyword search remains; semantic search uses pgvector when embeddings exist."""
 
+# Annotations stay lazy: the stores define a method named `list`, which would otherwise
+# shadow the builtin in later `list[...]` hints on Python < 3.14.
+from __future__ import annotations
+
 import logging
 import re
 from dataclasses import dataclass, replace

@@ -5,6 +5,7 @@ from typing import Any
 
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
 from jarvis_ai.llm.openai_provider import OpenAIProvider
+from jarvis_ai.llm.usage import from_openai
 
 # https://ai.google.dev/gemini-api/docs/openai
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -87,6 +88,7 @@ class GeminiProvider(OpenAIProvider):
             messages=api_messages,
             tools=tools or None,
         )
+        await self._record_usage("agent_turn", from_openai(response.usage))
         message = response.choices[0].message
         choice_dump = response.choices[0].model_dump(mode="json")
         payloads = _tool_call_payloads_from_response(message, choice_dump)

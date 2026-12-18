@@ -18,6 +18,7 @@ from jarvis_ai.jobs.reminder_fire import ReminderFireHandler
 from jarvis_ai.jobs.worker import ping_handler, run_once
 from jarvis_ai.memory.embeddings import build_embedder
 from jarvis_ai.memory.store import PostgresMemoryStore
+from jarvis_ai.observability.usage_meter import PostgresUsageMeter
 from jarvis_ai.reminders.repository import RemindersRepository
 from jarvis_ai.user_settings.repository import UserSettingsRepository
 
@@ -36,8 +37,9 @@ async def _loop() -> None:
     reminders = RemindersRepository(pool)
     user_settings = UserSettingsRepository(pool)
     pending = PendingActionsRepository(pool)
-    stack = build_delivery_stack(pool, settings, user_settings, reminders, pending)
-    embedder = build_embedder(settings)
+    meter = PostgresUsageMeter(pool)
+    stack = build_delivery_stack(pool, settings, user_settings, reminders, pending, meter)
+    embedder = build_embedder(settings, meter)
     memory = PostgresMemoryStore(pool, embedder=embedder)
     conversations = ConversationsRepository(pool)
     handlers = {

@@ -18,9 +18,11 @@ from jarvis_ai.memory.rank import render_memory_block
 from jarvis_ai.memory.schedule import enqueue_memory_extract, learns_from_conversations
 from jarvis_ai.memory.summary import maybe_roll_summary
 from jarvis_ai.observability.tool_log import log_agent_tools_summary
+from jarvis_ai.observability.usage_meter import UsageMeter
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
 from jarvis_ai.llm.factory import create_llm_provider
+from jarvis_ai.llm.usage import bind_usage, usage_scope
 from jarvis_ai.orchestrator.agent_loop import (
     AgentResult,
     PendingAction,
@@ -126,9 +128,10 @@ class Orchestrator:
         conversations: ConversationsStore | None = None,
         user_settings: UserSettingsStore | None = None,
         jobs=None,
+        usage_meter: UsageMeter | None = None,
     ) -> None:
         self._settings = settings or Settings()
-        self._llm = llm or create_llm_provider(self._settings)
+        self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry()
         self._policy = policy or PolicyEngine()
         self._notes = notes
@@ -324,12 +327,34 @@ class Orchestrator:
                 self._conversations, self._llm, self._memory, user_id, conversation_id
             )
 
+    async def _after_chat(
+        self,
+        user_id: str | None,
+        message: str,
+        result: AgentResult,
+        conversation_id: str,
+    ) -> None:
+        with usage_scope("memory_capture", user_id=user_id, conversation_id=conversation_id):
+            await self._capture_chat_memory(user_id, message, result, conversation_id)
+        with usage_scope("summary", user_id=user_id, conversation_id=conversation_id):
+            await self._finish_memory(user_id, conversation_id)
+
     async def _run_chat_agent(
         self,
         message: str,
         conversation_id: str | None,
         user_id: str | None,
         channel: str | None = None,
+    ):
+        with usage_scope("chat", user_id=user_id, conversation_id=conversation_id):
+            return await self._chat_turn(message, conversation_id, user_id, channel)
+
+    async def _chat_turn(
+        self,
+        message: str,
+        conversation_id: str | None,
+        user_id: str | None,
+        channel: str | None,
     ):
         user_cfg = await self._user_settings_for(user_id)
         tool_ctx = self._tool_context(user_id, user_cfg.timezone)
@@ -363,6 +388,7 @@ class Orchestrator:
             conv_id = conversation_id
         else:
             conv_id = await self._conversations.create_conversation(user_id)
+            bind_usage(conversation_id=conv_id)
 
         history = await self._conversations.list_messages(
             user_id, conv_id, limit=HISTORY_MESSAGE_LIMIT
@@ -490,8 +516,7 @@ class Orchestrator:
                     return llm_err
                 raise
 
-            await self._capture_chat_memory(user_id, message, result, conv_id)
-            await self._finish_memory(user_id, conv_id)
+            await self._after_chat(user_id, message, result, conv_id)
         finally:
             _accessed_ids.reset(token)
 
@@ -525,8 +550,7 @@ class Orchestrator:
                 yield json.dumps({"type": "error", "error": err["error"], "status_code": err["status_code"]})
                 return
 
-            await self._capture_chat_memory(user_id, message, result, conv_id)
-            await self._finish_memory(user_id, conv_id)
+            await self._after_chat(user_id, message, result, conv_id)
         finally:
             _accessed_ids.reset(token)
 
@@ -582,17 +606,20 @@ class Orchestrator:
         resume_start = len(messages)
         user_cfg = await self._user_settings_for(user_id)
         try:
-            result = await resume_agent_after_approval(
-                self._llm,
-                self._tools,
-                messages,
-                approved_call,
-                self._tool_context(user_id, user_cfg.timezone),
-                policy=self._policy,
-                pending_store=self._pending_actions,
-                conversation_id=record.conversation_id,
-                tool_logger=self._tool_logger,
-            )
+            with usage_scope(
+                "approval", user_id=user_id, conversation_id=record.conversation_id
+            ):
+                result = await resume_agent_after_approval(
+                    self._llm,
+                    self._tools,
+                    messages,
+                    approved_call,
+                    self._tool_context(user_id, user_cfg.timezone),
+                    policy=self._policy,
+                    pending_store=self._pending_actions,
+                    conversation_id=record.conversation_id,
+                    tool_logger=self._tool_logger,
+                )
         except Exception:
             await self._pending_actions.set_status(
                 action_id, user_id, "pending", only_if="executing"

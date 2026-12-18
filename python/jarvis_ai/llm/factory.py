@@ -6,6 +6,7 @@ from jarvis_ai.llm.base import LLMProvider
 from jarvis_ai.llm.gemini_provider import GeminiProvider
 from jarvis_ai.llm.openai_provider import OpenAIProvider
 from jarvis_ai.llm.stub import StubLLMProvider
+from jarvis_ai.observability.usage_meter import UsageMeter
 
 _PROVIDER_DEFAULT_MODELS: dict[str, str] = {
     "stub": "stub-model",
@@ -27,14 +28,20 @@ def resolve_model(provider: str, configured_model: str) -> str:
     return _PROVIDER_DEFAULT_MODELS.get(provider, configured_model)
 
 
-def create_llm_provider(settings: Settings) -> LLMProvider:
+def create_llm_provider(settings: Settings, meter: UsageMeter | None = None) -> LLMProvider:
     """
-    Build the active LLM provider from settings.
+    Build the active LLM provider from settings. Token usage goes to `meter`.
 
     Set LLM_PROVIDER to `stub`, `openai`, `anthropic`, or `gemini`.
     API keys: OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY, or LLM_API_KEY.
     Optional LLM_BASE_URL for OpenAI-compatible proxies (OpenRouter, xAI).
     """
+    llm = _build_provider(settings)
+    llm.meter = meter
+    return llm
+
+
+def _build_provider(settings: Settings) -> LLMProvider:
     provider = settings.llm_provider.strip().lower()
     model = resolve_model(provider, settings.llm_model)
     base_url = settings.llm_base_url.strip() or None

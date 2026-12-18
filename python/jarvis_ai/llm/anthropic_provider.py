@@ -8,6 +8,7 @@ from anthropic import AsyncAnthropic
 
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
+from jarvis_ai.llm.usage import from_anthropic
 
 
 class AnthropicProvider(LLMProvider):
@@ -97,6 +98,7 @@ class AnthropicProvider(LLMProvider):
             system=system or DEFAULT_SYSTEM_PROMPT,
             messages=[{"role": "user", "content": message}],
         )
+        await self._record_usage("complete", from_anthropic(response.usage))
         parts: list[str] = []
         for block in response.content:
             if block.type == "text":
@@ -112,6 +114,8 @@ class AnthropicProvider(LLMProvider):
         ) as stream:
             async for text in stream.text_stream:
                 yield text
+            final = await stream.get_final_message()
+        await self._record_usage("stream", from_anthropic(final.usage))
 
     async def agent_turn(
         self,
@@ -126,6 +130,7 @@ class AnthropicProvider(LLMProvider):
             messages=anthropic_messages,
             tools=self._to_anthropic_tools(tools) if tools else None,
         )
+        await self._record_usage("agent_turn", from_anthropic(response.usage))
 
         text_parts: list[str] = []
         tool_calls: list[ToolCall] = []

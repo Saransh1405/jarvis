@@ -8,6 +8,7 @@ from openai import AsyncOpenAI
 
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
+from jarvis_ai.llm.usage import from_openai
 
 
 class OpenAIProvider(LLMProvider):
@@ -47,6 +48,7 @@ class OpenAIProvider(LLMProvider):
             model=self._model,
             messages=self._messages(message, system),
         )
+        await self._record_usage("complete", from_openai(response.usage))
         content = response.choices[0].message.content
         return content or ""
 
@@ -55,11 +57,17 @@ class OpenAIProvider(LLMProvider):
             model=self._model,
             messages=self._messages(message, system),
             stream=True,
+            stream_options={"include_usage": True},
         )
+        usage = None
         async for chunk in stream:
+            usage = getattr(chunk, "usage", None) or usage
+            if not chunk.choices:
+                continue
             delta = chunk.choices[0].delta.content
             if delta:
                 yield delta
+        await self._record_usage("stream", from_openai(usage))
 
     async def agent_turn(
         self,
@@ -71,6 +79,7 @@ class OpenAIProvider(LLMProvider):
             messages=messages,
             tools=tools or None,
         )
+        await self._record_usage("agent_turn", from_openai(response.usage))
         message = response.choices[0].message
         tool_calls: list[ToolCall] = []
         if message.tool_calls:
