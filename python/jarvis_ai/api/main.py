@@ -19,6 +19,8 @@ from jarvis_ai.conversations import ConversationsRepository, InMemoryConversatio
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.memory.embeddings import build_embedder
 from jarvis_ai.memory.routes import router as memory_router
+from jarvis_ai.observability.usage_routes import router as usage_router
+from jarvis_ai.reminders.routes import router as reminders_router
 from jarvis_ai.memory.store import InMemoryMemoryStore, PostgresMemoryStore
 from jarvis_ai.notes.memory import InMemoryNotesStore
 from jarvis_ai.notes.repository import NotesRepository
@@ -79,6 +81,7 @@ async def lifespan(app: FastAPI):
     app.state.db_pool = pool
     app.state.settings = settings
     app.state.memory = memory
+    app.state.reminders = reminders
     app.state.jobs = jobs
     app.state.notifications = stack.notifications if stack is not None else None
     app.state.orchestrator = Orchestrator(
@@ -123,6 +126,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="JARVIS AI", version="0.1.0", lifespan=lifespan)
 app.include_router(channel_router)
 app.include_router(memory_router)
+app.include_router(usage_router)
+app.include_router(reminders_router)
 
 
 def get_orchestrator() -> Orchestrator:

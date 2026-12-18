@@ -15,12 +15,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       port: Number(env.VITE_PORT) || 5173,
-      proxy: {
-        "/api": {
-          target: gateway,
-          changeOrigin: true,
-        },
-      },
+      proxy: { "/api": { target: gateway, changeOrigin: true } },
     },
   };
 });

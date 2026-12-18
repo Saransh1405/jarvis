@@ -14,7 +14,7 @@ Personal AI assistant. **Go** runs the production edge (gateway, auth, proxy). *
 
 - `go/` — API gateway, user auth, MCP stub (Phase 4)
 - `python/` — orchestrator, LLM, tools, memory, conversations
-- `web/` — Vite + React chat UI (Phase 3)
+- `web/` — Vite + React web app (Unfold design): chat, approvals, usage, memory, apps, settings. See [`web/README.md`](web/README.md)
 - `infra/` — Docker Compose
 - `docs/` — roadmap, Phase 2 complete, specs in `specs.md`
 

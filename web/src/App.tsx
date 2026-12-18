@@ -1,43 +1,66 @@
-import { useCallback, useEffect, useState } from "react";
-import { clearToken, fetchConversations, getToken } from "./api";
-import { AuthView } from "./components/AuthView";
-import { ChatView } from "./components/ChatView";
-import "./app.css";
+import { lazy, Suspense, type ReactNode } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+import Shell from "./components/Shell";
+import { useAuth } from "./lib/auth";
+import Apps from "./pages/Apps";
+import Chat from "./pages/Chat";
+import Home from "./pages/Home";
+import Landing from "./pages/Landing";
+import Memory from "./pages/Memory";
+import Settings from "./pages/Settings";
+import SignIn from "./pages/SignIn";
+import Bots from "./pages/Bots";
+import Computer from "./pages/Computer";
+import Files from "./pages/Files";
+import Skills from "./pages/Skills";
+import TaskDetail from "./pages/TaskDetail";
+import Tasks from "./pages/Tasks";
+import Teach from "./pages/Teach";
+import Team from "./pages/Team";
+import Trips from "./pages/Trips";
+import { PreviewProvider } from "./lib/preview";
+import { Loading } from "./components/ui";
 
-type Screen = "auth" | "chat";
+const Usage = lazy(() => import("./pages/Usage"));
+
+function Private({ children }: { children: ReactNode }) {
+  const { signedIn } = useAuth();
+  return signedIn ? children : <Navigate to="/signin" replace />;
+}
 
 export default function App() {
-  const [screen, setScreen] = useState<Screen>("auth");
-  const [booting, setBooting] = useState(true);
-
-  const goAuth = useCallback(() => {
-    clearToken();
-    setScreen("auth");
-  }, []);
-
-  useEffect(() => {
-    async function boot() {
-      if (!getToken()) {
-        setBooting(false);
-        return;
-      }
-      try {
-        await fetchConversations();
-        setScreen("chat");
-      } catch {
-        clearToken();
-      } finally {
-        setBooting(false);
-      }
-    }
-    void boot();
-  }, []);
-
-  if (booting) return null;
-
-  if (screen === "auth") {
-    return <AuthView onSuccess={() => setScreen("chat")} />;
-  }
-
-  return <ChatView onLogout={goAuth} />;
+  const { signedIn } = useAuth();
+  return (
+    <Routes>
+      <Route path="/" element={signedIn ? <Navigate to="/now" replace /> : <Landing />} />
+      <Route path="/signin" element={signedIn ? <Navigate to="/now" replace /> : <SignIn />} />
+      <Route
+        element={
+          <Private>
+            <PreviewProvider>
+              <Shell />
+            </PreviewProvider>
+          </Private>
+        }
+      >
+        <Route path="/now" element={<Home />} />
+        <Route path="/chat" element={<Chat />} />
+        <Route path="/chat/:id" element={<Chat />} />
+        <Route path="/usage" element={<Suspense fallback={<Loading />}><Usage /></Suspense>} />
+        <Route path="/memory" element={<Memory />} />
+        <Route path="/tasks" element={<Tasks />} />
+        <Route path="/tasks/:id" element={<TaskDetail />} />
+        <Route path="/bots" element={<Bots />} />
+        <Route path="/bots/:id/computer" element={<Computer />} />
+        <Route path="/skills" element={<Skills />} />
+        <Route path="/skills/teach" element={<Teach />} />
+        <Route path="/trips" element={<Trips />} />
+        <Route path="/team" element={<Team />} />
+        <Route path="/files" element={<Files />} />
+        <Route path="/apps" element={<Apps />} />
+        <Route path="/settings" element={<Settings />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
 }

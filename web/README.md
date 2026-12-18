@@ -1,26 +1,68 @@
-# JARVIS Web
+# Jarvis web app
 
-Vite + React + TypeScript chat UI for the gateway.
-
-## Dev
-
-1. Copy env at repo root: `cp .env.example .env` and set `GATEWAY_PORT` / `VITE_GATEWAY_URL` to the same host port.
-2. Start backend: `make dev` (gateway on `GATEWAY_PORT`, default `:8080`)
-3. Install and run UI:
+The Unfold design, built in Vite + React + TypeScript. It talks only to the Go gateway (`/api/v1/*`), which Vite proxies in dev.
 
 ```bash
 cd web
 npm install
-npm run dev
+npm run dev        # http://localhost:5173, proxies /api to the gateway (GATEWAY_PORT, default 8080)
+npm run build      # type-checks, then builds to web/dist
 ```
 
-Open [http://localhost:5173](http://localhost:5173). API calls are proxied to `VITE_GATEWAY_URL` from the root `.env` (falls back to `http://localhost:${GATEWAY_PORT}`).
+Settings come from the repo-root `.env` (`envDir` is the repo root):
 
-## Build
+| Variable | Default | What it does |
+|---|---|---|
+| `GATEWAY_PORT` / `VITE_GATEWAY_URL` | `8080` | Where `/api` is proxied in dev |
+| `VITE_PORT` | `5173` | Dev server port |
+| `VITE_USD_INR` | `88` | Rupees per dollar for cost display (costs are stored in USD) |
 
-```bash
-npm run build
-npm run preview   # static preview on :4173
+## Screens and the endpoints they use
+
+| Screen | Route | Endpoints |
+|---|---|---|
+| Landing | `/` | none |
+| Sign in / Create account | `/signin` | `POST /auth/signup`, `POST /auth/login` |
+| Now | `/now` | `GET /reminders`, `GET /usage`, `GET /conversations`, `GET /me/settings`, `GET /channels/telegram` |
+| Chat | `/chat`, `/chat/:id` | `POST /chat/stream` (SSE), `GET /conversations`, `GET /conversations/:id/messages`, `POST /actions/:id/approve`, `POST /actions/:id/reject` |
+| Usage | `/usage` | `GET /usage?days=&tz=` |
+| Memory | `/memory` | `GET/PATCH/DELETE /memories`, `GET /memories/export` |
+| Apps | `/apps` | `GET/DELETE /channels/telegram`, `POST /channels/telegram/link` |
+| Settings | `/settings` | `GET/PATCH /me/settings` (daily token budget is stored in `feature_flags.daily_token_budget`) |
+| Bell | header | `GET /notifications` |
+
+### Preview screens (UI ready, no backend yet)
+
+These run on sample data from `src/lib/preview.tsx` and show a yellow **Preview** note. State lives in memory and resets on reload. To connect one, add its calls to `src/lib/api.ts`, swap the page from `usePreview()` to `useLoad(...)`, and remove its `PreviewNote`.
+
+| Screen | Route | Phase in the full plan |
+|---|---|---|
+| Tasks, Task detail (approve mail/calendar, steps, tokens, save as skill) | `/tasks`, `/tasks/:id` | 0 |
+| Skills (weekly schedule, run now) and Teach a task | `/skills`, `/skills/teach` | 0 / 1 |
+| Files | `/files` | 0 |
+| Now: "Needs you" and "I noticed" cards | `/now` | 1 |
+| Bots (limits, owner, pause, search, new bot) | `/bots` | 1 |
+| A bot's computer (browser, terminal, files, Take control, approval before paying) | `/bots/:id/computer` | 2 |
+| Apps: Slack/Teams/calls, sites signed in to, MCP tool permissions | `/apps` | 2 / 3 |
+| Team (channel feed, deadlines, team memory, people, audit log) | `/team` | 3 |
+| Trips (flights, hotels, cart, cancel with refund) | `/trips` | 4 |
+
+See `claude/JARVIS_Bot_Full_Product_Plan.md` in the project for the backend each one needs.
+
+## Install on a phone
+
+The app ships a web manifest, so it can be added to the home screen and opens full-screen like an app: on Android use Chrome's menu → *Install app*; on iPhone use Safari's Share → *Add to Home Screen*. This needs the site served over HTTPS (or `localhost`).
+
+## Layout
+
 ```
-
-Production deploy: serve `dist/` behind nginx or your CDN; point the app at the gateway API (same-origin or configure CORS).
+src/
+  lib/api.ts        every backend call
+  lib/auth.tsx      token storage + sign-in state
+  lib/hooks.ts      useLoad (signs out on 401), useToast
+  lib/format.ts     ₹, dates, labels
+  components/       Shell (header, nav, notifications), small UI pieces
+  lib/preview.tsx   sample data + in-memory state for preview screens
+  pages/            one file per screen
+  styles.css        Unfold design tokens and components
+```

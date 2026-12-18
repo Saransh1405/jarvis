@@ -84,6 +84,13 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/conversations/"+c.Param("id")+"/messages")
 		})
 
+		api.GET("/usage", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/usage")
+		})
+		api.GET("/reminders", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/reminders")
+		})
+
 		api.POST("/channels/telegram/link", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/channels/telegram/link")
 		})
