@@ -1,0 +1,396 @@
+"""Run a task: plan once with the big model, then each step with the small model or a tool.
+
+All state lives in the task store, so a run can stop at any step (approval, crash, cancel)
+and a later run picks up at the first step that is not finished.
+"""
+
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from jarvis_ai.actions.models import PendingActionRecord
+from jarvis_ai.llm.agent_types import ToolCall
+from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
+from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
+from jarvis_ai.orchestrator.agent_loop import (
+    DEFAULT_MAX_TURNS,
+    resume_agent_after_approval,
+    run_agent_with_messages,
+)
+from jarvis_ai.policy.decisions import PolicyDecision
+from jarvis_ai.policy.engine import PolicyEngine
+from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
+from jarvis_ai.tasks.planner import (
+    PLAN_SYSTEM,
+    deterministic_plan,
+    parse_plan,
+    plan_prompt,
+)
+from jarvis_ai.tools.context import ToolContext
+from jarvis_ai.tools.registry import ToolRegistry
+from jarvis_ai.user_settings.formatting import now_local_iso
+
+logger = logging.getLogger(__name__)
+
+PRIOR_OUTPUT_LIMIT = 2000
+PLAN_STEP_NAME = "Plan the work"
+
+STEP_SYSTEM = (
+    "You are doing one step of a background task for the user. They are not watching, "
+    "so do not ask them questions: make sensible assumptions and say what you assumed. "
+    "Use tools when they help. Reply with the result of this step only."
+)
+
+_SOURCE_LABELS = {
+    "get_note": "Your notes",
+    "save_note": "Your notes",
+    "list_reminders": "Your reminders",
+    "set_reminder": "Your reminders",
+    "cancel_reminder": "Your reminders",
+    "snooze_reminder": "Your reminders",
+    "search_memory": "What I remember about you",
+    "remember_fact": "What I remember about you",
+    "calculator": "Calculator",
+}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def source_label(tool_name: str) -> str:
+    return _SOURCE_LABELS.get(tool_name, tool_name.replace("_", " ").capitalize())
+
+
+@dataclass
+class StepOutcome:
+    status: str  # done | waiting | failed
+    output: str | None = None
+    ask: dict[str, Any] | None = None
+    tools_used: list[str] = field(default_factory=list)
+
+
+class TaskActions:
+    """Pending-actions store that tags every approval it creates with one task."""
+
+    def __init__(self, inner, task_id: str) -> None:
+        self._inner = inner
+        self._task_id = task_id
+
+    async def create(self, user_id, tool_call_id, tool_name, arguments, messages, conversation_id=None):
+        return await self._inner.create(
+            user_id=user_id,
+            tool_call_id=tool_call_id,
+            tool_name=tool_name,
+            arguments=arguments,
+            messages=messages,
+            conversation_id=conversation_id,
+            task_id=self._task_id,
+        )
+
+    async def get_for_user(self, action_id, user_id):
+        return await self._inner.get_for_user(action_id, user_id)
+
+    async def set_status(self, action_id, user_id, status, *, only_if="pending"):
+        return await self._inner.set_status(action_id, user_id, status, only_if=only_if)
+
+
+class TaskRunner:
+    def __init__(
+        self,
+        store,
+        *,
+        planner_llm: LLMProvider,
+        step_llm: LLMProvider | None = None,
+        registry: ToolRegistry,
+        pending_actions,
+        policy: PolicyEngine | None = None,
+        tool_logger=None,
+        user_settings=None,
+        notes=None,
+        reminders=None,
+        memory=None,
+        jobs=None,
+        max_turns: int = DEFAULT_MAX_TURNS,
+    ) -> None:
+        self._store = store
+        self._planner = planner_llm
+        self._step_llm = step_llm or planner_llm
+        self._registry = registry
+        self._pending = pending_actions
+        self._policy = policy or PolicyEngine()
+        self._tool_logger = tool_logger
+        self._user_settings = user_settings
+        self._notes = notes
+        self._reminders = reminders
+        self._memory = memory
+        self._jobs = jobs
+        self._max_turns = max_turns
+
+    # ---------- public ----------
+
+    async def run(self, user_id: str, task_id: str) -> None:
+        """Run from the first unfinished step until the task waits, fails or is done."""
+        try:
+            await self._run(user_id, task_id)
+        except Exception as exc:
+            logger.exception("task %s crashed", task_id)
+            await self._store.transition(
+                task_id,
+                ("queued", "running"),
+                "failed",
+                error=f"Something went wrong: {exc}"[:500],
+                finished_at=_now(),
+            )
+
+    async def resume_after_approval(self, record: PendingActionRecord) -> StepOutcome:
+        """Run the approved call for the waiting step. The caller re-queues the task if done."""
+        task, step = await self._waiting_step(record)
+        ctx = await self._tool_context(task.user_id)
+        with usage_scope("task_step", user_id=task.user_id, task_id=task.id, conversation_id=None), usage_tally() as tally:
+            try:
+                if step.tool:
+                    output = await self._registry.run(record.tool_name, record.arguments, ctx)
+                    await self._log_tool(ctx, record.tool_name, record.arguments, output)
+                    outcome = StepOutcome("done", output, tools_used=[record.tool_name])
+                else:
+                    result = await resume_agent_after_approval(
+                        self._step_llm,
+                        self._registry,
+                        list(record.messages),
+                        ToolCall(id=record.tool_call_id, name=record.tool_name, arguments=record.arguments),
+                        ctx,
+                        max_turns=self._max_turns,
+                        policy=self._policy,
+                        pending_store=TaskActions(self._pending, task.id),
+                        tool_logger=self._tool_logger,
+                    )
+                    outcome = self._agent_outcome(result)
+            except Exception as exc:
+                logger.exception("task %s step %s failed after approval", task.id, step.idx)
+                outcome = StepOutcome("failed", f"This step failed: {exc}"[:500])
+        await self._save_step(task, step, outcome, tally)
+        if outcome.status == "failed":
+            await self._store.transition(
+                task.id, ("waiting",), "failed", error=outcome.output, finished_at=_now()
+            )
+        return outcome
+
+    async def reject(self, record: PendingActionRecord) -> None:
+        task, step = await self._waiting_step(record)
+        await self._store.update_step(
+            step.id, status="skipped", output="You said no.", finished_at=_now()
+        )
+        await self._store.transition(
+            task.id,
+            ("waiting",),
+            "cancelled",
+            result=f"Stopped. You said no to {record.tool_name.replace('_', ' ')}.",
+            finished_at=_now(),
+        )
+
+    # ---------- the loop ----------
+
+    async def _run(self, user_id: str, task_id: str) -> None:
+        task = await self._store.get(user_id, task_id)
+        if task is None or task.status not in ("queued", "running"):
+            return
+        if task.status == "queued":
+            started = task.started_at or _now()
+            if not await self._store.transition(task_id, ("queued",), "running", started_at=started):
+                return
+        if not task.steps:
+            first = deterministic_plan(task.request, self._registry)
+            await self._store.add_steps(
+                task_id,
+                first.steps if first else [StepSpec(name=PLAN_STEP_NAME, model_tier="big")],
+            )
+
+        ctx = await self._tool_context(user_id)
+        while True:
+            task = await self._store.get(user_id, task_id)
+            if task is None or task.status != "running":
+                return  # cancelled, or another run moved it on
+            step = next((s for s in task.steps if s.status in ("pending", "running")), None)
+            if step is None:
+                await self._finish(task)
+                return
+            outcome = await self._execute(task, step, ctx)
+            if outcome.status == "waiting":
+                await self._store.transition(task_id, ("running",), "waiting")
+                return
+            if outcome.status == "failed":
+                await self._store.transition(
+                    task_id, ("running",), "failed", error=outcome.output, finished_at=_now()
+                )
+                return
+
+    async def _execute(self, task: Task, step: TaskStep, ctx: ToolContext) -> StepOutcome:
+        await self._store.update_step(step.id, status="running", started_at=_now())
+        step_type = "task_plan" if step.model_tier == "big" else "task_step"
+        with usage_scope(step_type, user_id=task.user_id, task_id=task.id, conversation_id=None), usage_tally() as tally:
+            try:
+                if step.model_tier == "big":
+                    outcome = await self._plan(task)
+                elif step.tool:
+                    outcome = await self._tool_step(task, step, ctx)
+                else:
+                    outcome = await self._model_step(task, step, ctx)
+            except Exception as exc:
+                logger.exception("task %s step %s failed", task.id, step.idx)
+                outcome = StepOutcome("failed", f"This step failed: {exc}"[:500])
+        await self._save_step(task, step, outcome, tally)
+        return outcome
+
+    async def _finish(self, task: Task) -> None:
+        outputs = [s.output for s in task.steps if s.status == "done" and s.output and s.model_tier != "big"]
+        result = outputs[-1] if outputs else "Done."
+        await self._store.transition(task.id, ("running",), "done", result=result, finished_at=_now())
+
+    # ---------- step kinds ----------
+
+    async def _plan(self, task: Task) -> StepOutcome:
+        text = await self._planner.complete(plan_prompt(task.request, self._registry), system=PLAN_SYSTEM)
+        plan = parse_plan(text, self._registry)
+        if plan.title:
+            await self._store.update(task.id, title=plan.title)
+        await self._store.add_steps(task.id, plan.steps)
+        count = len(plan.steps)
+        return StepOutcome("done", f"Planned {count} step{'s' if count != 1 else ''}.")
+
+    async def _tool_step(self, task: Task, step: TaskStep, ctx: ToolContext) -> StepOutcome:
+        name = step.tool or ""
+        args = step.arguments or {}
+        decision = self._policy.evaluate(self._registry.get(name), name, task.user_id)
+        if decision == PolicyDecision.DENY:
+            return StepOutcome("failed", f"I'm not allowed to use {name}.")
+        if decision == PolicyDecision.NEEDS_CONFIRM:
+            if self._pending is None:
+                return StepOutcome("failed", "This step needs your approval, but approvals are not set up.")
+            action_id = await TaskActions(self._pending, task.id).create(
+                user_id=task.user_id,
+                tool_call_id=f"task_{step.id}",
+                tool_name=name,
+                arguments=args,
+                messages=[],
+            )
+            return StepOutcome("waiting", ask={"action_id": action_id, "tool_name": name, "arguments": args})
+        output = await self._registry.run(name, args, ctx)
+        await self._log_tool(ctx, name, args, output)
+        return StepOutcome("done", output, tools_used=[name])
+
+    async def _model_step(self, task: Task, step: TaskStep, ctx: ToolContext) -> StepOutcome:
+        messages = [
+            {"role": "system", "content": self._step_system(task, ctx)},
+            {"role": "user", "content": self._step_instruction(task, step)},
+        ]
+        result = await run_agent_with_messages(
+            self._step_llm,
+            self._registry,
+            messages,
+            max_turns=self._max_turns,
+            policy=self._policy,
+            user_id=task.user_id,
+            tool_ctx=ctx,
+            pending_store=TaskActions(self._pending, task.id) if self._pending is not None else None,
+            tool_logger=self._tool_logger,
+        )
+        return self._agent_outcome(result)
+
+    def _agent_outcome(self, result) -> StepOutcome:
+        pending = result.pending_action
+        if pending is None:
+            return StepOutcome("done", result.message, tools_used=list(result.tools_used))
+        if not pending.action_id:
+            return StepOutcome("failed", "This step needs your approval, but approvals are not set up.")
+        return StepOutcome(
+            "waiting",
+            ask={"action_id": pending.action_id, "tool_name": pending.tool_name, "arguments": pending.arguments},
+            tools_used=list(result.tools_used),
+        )
+
+    # ---------- helpers ----------
+
+    def _step_system(self, task: Task, ctx: ToolContext) -> str:
+        work = [s for s in task.steps if s.model_tier != "big"]
+        plan = "\n".join(f"{i + 1}. {s.name}" for i, s in enumerate(work))
+        done = "\n\n".join(
+            f"Step {i + 1} ({s.name}):\n{(s.output or '')[:PRIOR_OUTPUT_LIMIT]}"
+            for i, s in enumerate(work)
+            if s.status == "done"
+        )
+        sections = [
+            DEFAULT_SYSTEM_PROMPT,
+            STEP_SYSTEM,
+            f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}",
+            f"The task:\n{task.request}",
+            f"The plan:\n{plan}",
+        ]
+        if done:
+            sections.append(f"Done so far:\n{done}")
+        return "\n\n".join(sections)
+
+    def _step_instruction(self, task: Task, step: TaskStep) -> str:
+        work = [s for s in task.steps if s.model_tier != "big"]
+        number = next((i + 1 for i, s in enumerate(work) if s.id == step.id), 1)
+        text = f"Do step {number}: {step.name}"
+        if number == len(work):
+            text += "\nThis is the last step, so write the final answer for the user."
+        return text
+
+    async def _save_step(self, task: Task, step: TaskStep, outcome: StepOutcome, tally: UsageTally) -> None:
+        cost = step.cost_usd
+        if tally.cost_usd is not None:
+            cost = (cost or Decimal(0)) + tally.cost_usd
+        fields: dict[str, Any] = {
+            "status": outcome.status,
+            "calls": step.calls + tally.calls,
+            "input_tokens": step.input_tokens + tally.input_tokens,
+            "output_tokens": step.output_tokens + tally.output_tokens,
+            "cost_usd": cost,
+        }
+        if outcome.status == "waiting":
+            fields["action_id"] = (outcome.ask or {}).get("action_id")
+            fields["ask"] = outcome.ask
+        else:
+            fields["output"] = outcome.output
+            fields["finished_at"] = _now()
+            fields["ask"] = None
+        await self._store.update_step(step.id, **fields)
+
+        labels = [source_label(name) for name in outcome.tools_used]
+        new = [label for label in dict.fromkeys(labels) if label not in task.sources]
+        if new:
+            task.sources = [*task.sources, *new]
+            await self._store.update(task.id, sources=task.sources)
+
+    async def _waiting_step(self, record: PendingActionRecord) -> tuple[Task, TaskStep]:
+        task = await self._store.get(record.user_id, record.task_id or "")
+        if task is None or task.status != "waiting":
+            raise LookupError("task is not waiting for this approval")
+        step = next((s for s in task.steps if s.action_id == record.id and s.status == "waiting"), None)
+        if step is None:
+            raise LookupError("task is not waiting for this approval")
+        return task, step
+
+    async def _tool_context(self, user_id: str) -> ToolContext:
+        timezone_name = "UTC"
+        if self._user_settings is not None:
+            try:
+                timezone_name = (await self._user_settings.get(user_id)).timezone or "UTC"
+            except Exception:
+                logger.warning("could not load settings for task user %s", user_id)
+        return ToolContext(
+            user_id=user_id,
+            timezone=timezone_name,
+            notes=self._notes,
+            reminders=self._reminders,
+            memory=self._memory,
+            jobs=self._jobs,
+        )
+
+    async def _log_tool(self, ctx: ToolContext, name: str, args: dict[str, Any], result: str) -> None:
+        if self._tool_logger is not None and ctx.user_id:
+            await self._tool_logger.log(ctx.user_id, name, args, result)

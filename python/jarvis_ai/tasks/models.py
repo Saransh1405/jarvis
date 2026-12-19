@@ -1,0 +1,79 @@
+"""Task and step records shared by the stores, runner and API."""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, Literal
+
+TaskStatus = Literal["queued", "running", "waiting", "done", "failed", "cancelled"]
+StepStatus = Literal["pending", "running", "waiting", "done", "failed", "skipped"]
+ModelTier = Literal["big", "small", "none"]
+
+ACTIVE_STATUSES: tuple[str, ...] = ("queued", "running", "waiting")
+FINAL_STATUSES: tuple[str, ...] = ("done", "failed", "cancelled")
+
+
+@dataclass(frozen=True)
+class StepSpec:
+    """A step as the planner wrote it, before it is stored."""
+
+    name: str
+    model_tier: ModelTier = "small"
+    tool: str | None = None
+    arguments: dict[str, Any] | None = None
+
+
+@dataclass
+class TaskStep:
+    id: str
+    task_id: str
+    idx: int
+    name: str
+    model_tier: str
+    tool: str | None = None
+    arguments: dict[str, Any] | None = None
+    status: str = "pending"
+    output: str | None = None
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: Decimal | None = None
+    action_id: str | None = None
+    ask: dict[str, Any] | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+    @property
+    def tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
+
+
+@dataclass
+class Task:
+    id: str
+    user_id: str
+    title: str
+    request: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    bot_id: str | None = None
+    source: str = "user"
+    result: str | None = None
+    error: str | None = None
+    sources: list[str] = field(default_factory=list)
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    steps: list[TaskStep] = field(default_factory=list)
+
+    @property
+    def tokens(self) -> int:
+        return sum(step.tokens for step in self.steps)
+
+    @property
+    def cost_usd(self) -> Decimal | None:
+        known = [step.cost_usd for step in self.steps if step.cost_usd is not None]
+        return sum(known, Decimal(0)) if known else None
+
+    def waiting_step(self) -> TaskStep | None:
+        return next((s for s in self.steps if s.status == "waiting"), None)

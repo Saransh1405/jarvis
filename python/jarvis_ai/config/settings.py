@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     llm_provider: LLMProviderName = "stub"
     # Model for the active provider (leave stub-model to use vendor defaults)
     llm_model: str = "stub-model"
+    # Cheaper model for background task steps. Empty uses llm_model for every step.
+    llm_small_model: str = ""
     # Optional OpenAI-compatible base URL (OpenRouter, xAI, custom proxy)
     llm_base_url: str = ""
     # Generic fallback key when vendor-specific key is not set

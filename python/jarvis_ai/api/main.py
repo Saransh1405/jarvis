@@ -21,6 +21,16 @@ from jarvis_ai.memory.embeddings import build_embedder
 from jarvis_ai.memory.routes import router as memory_router
 from jarvis_ai.observability.usage_routes import router as usage_router
 from jarvis_ai.reminders.routes import router as reminders_router
+from jarvis_ai.tasks import (
+    InlineDispatcher,
+    InMemoryTasksStore,
+    JobDispatcher,
+    TaskConflict,
+    TaskService,
+    build_task_runner,
+)
+from jarvis_ai.tasks.repository import TasksRepository
+from jarvis_ai.tasks.routes import router as tasks_router
 from jarvis_ai.memory.store import InMemoryMemoryStore, PostgresMemoryStore
 from jarvis_ai.notes.memory import InMemoryNotesStore
 from jarvis_ai.notes.repository import NotesRepository
@@ -68,6 +78,7 @@ async def lifespan(app: FastAPI):
         user_settings = UserSettingsRepository(pool)
         stack = build_delivery_stack(pool, settings, user_settings, reminders, pending, meter)
         jobs = stack.jobs
+        tasks_store = TasksRepository(pool)
     else:
         notes = InMemoryNotesStore()
         pending = InMemoryPendingActionsStore()
@@ -77,6 +88,7 @@ async def lifespan(app: FastAPI):
         conversations = None
         user_settings = InMemoryUserSettingsStore()
         jobs = InMemoryJobQueue()
+        tasks_store = InMemoryTasksStore()
 
     app.state.db_pool = pool
     app.state.settings = settings
@@ -96,6 +108,23 @@ async def lifespan(app: FastAPI):
         jobs=jobs,
         usage_meter=meter,
     )
+    task_runner = build_task_runner(
+        settings,
+        app.state.orchestrator.llm,
+        meter,
+        tasks=tasks_store,
+        registry=app.state.orchestrator.tools,
+        pending_actions=pending,
+        tool_logger=tool_logger,
+        user_settings=user_settings,
+        notes=notes,
+        reminders=reminders,
+        memory=memory,
+        jobs=jobs,
+    )
+    # With a database the job worker runs tasks; without one they run in this process.
+    dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
+    app.state.tasks = TaskService(tasks_store, task_runner, pending, dispatch)
     telegram_client = stack.telegram_client if stack is not None else None
     app.state.telegram = None
     app.state.notifier = stack.notifier if stack is not None else None
@@ -128,6 +157,7 @@ app.include_router(channel_router)
 app.include_router(memory_router)
 app.include_router(usage_router)
 app.include_router(reminders_router)
+app.include_router(tasks_router)
 
 
 def get_orchestrator() -> Orchestrator:
@@ -154,6 +184,7 @@ class ChatResponse(BaseModel):
     source: str | None = None
     tools_used: list[str] | None = None
     pending_action: PendingActionResponse | None = None
+    task_id: str | None = None
 
 
 class NotificationItem(BaseModel):
@@ -174,6 +205,7 @@ class ActionStatusResponse(BaseModel):
     message: str | None = None
     tools_used: list[str] | None = None
     conversation_id: str | None = None
+    task_id: str | None = None
 
 
 def _iso(value) -> str | None:
@@ -329,6 +361,14 @@ async def approve_action(
     x_user_id: str | None = Header(default=None, alias="X-User-ID"),
 ) -> ChatResponse:
     user_id = require_user_id(x_user_id) if getattr(app.state, "db_pool", None) else x_user_id
+    task_result = await _task_action("approve", action_id, user_id)
+    if task_result is not None:
+        return ChatResponse(
+            message=task_result["message"],
+            conversation_id="",
+            source="task",
+            task_id=task_result["task_id"],
+        )
     orchestrator = get_orchestrator()
     result = await orchestrator.approve_action(action_id, user_id or None)
     status_code = result.pop("status_code", None)
@@ -351,6 +391,9 @@ async def reject_action(
     x_user_id: str | None = Header(default=None, alias="X-User-ID"),
 ) -> ActionStatusResponse:
     user_id = require_user_id(x_user_id) if getattr(app.state, "db_pool", None) else x_user_id
+    task_result = await _task_action("reject", action_id, user_id)
+    if task_result is not None:
+        return ActionStatusResponse(**task_result)
     orchestrator = get_orchestrator()
     result = await orchestrator.reject_action(action_id, user_id or None)
     status_code = result.pop("status_code", None)
@@ -361,3 +404,16 @@ async def reject_action(
         status=result["status"],
         message=result.get("message"),
     )
+
+
+async def _task_action(kind: str, action_id: str, user_id: str | None) -> dict | None:
+    """Approvals that belong to a background task go to the task service."""
+    service: TaskService | None = getattr(app.state, "tasks", None)
+    if service is None or not user_id:
+        return None
+    try:
+        if kind == "approve":
+            return await service.approve_action(action_id, user_id)
+        return await service.reject_action(action_id, user_id)
+    except TaskConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None

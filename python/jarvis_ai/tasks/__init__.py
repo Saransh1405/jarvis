@@ -1,0 +1,51 @@
+"""Background tasks: plan once, run steps cheaply, stop for approvals."""
+
+from jarvis_ai.config.settings import Settings
+from jarvis_ai.llm.base import LLMProvider
+from jarvis_ai.llm.factory import create_llm_provider
+from jarvis_ai.tasks.memory import InMemoryTasksStore
+from jarvis_ai.tasks.models import Task, TaskStep
+from jarvis_ai.tasks.runner import TaskRunner
+from jarvis_ai.tasks.service import (
+    TASK_JOB_KIND,
+    InlineDispatcher,
+    JobDispatcher,
+    TaskConflict,
+    TaskRunHandler,
+    TaskService,
+)
+from jarvis_ai.tools.registry import build_default_registry
+
+
+def step_llm_for(settings: Settings, planner: LLMProvider, meter=None) -> LLMProvider:
+    """The small model for task steps, or the planner's model when none is set."""
+    small = settings.llm_small_model.strip()
+    if not small or small == planner.model:
+        return planner
+    return create_llm_provider(settings, meter, model=small)
+
+
+def build_task_runner(settings: Settings, planner: LLMProvider, meter=None, **stores) -> TaskRunner:
+    return TaskRunner(
+        stores.pop("tasks"),
+        planner_llm=planner,
+        step_llm=step_llm_for(settings, planner, meter),
+        registry=stores.pop("registry", None) or build_default_registry(),
+        **stores,
+    )
+
+
+__all__ = [
+    "TASK_JOB_KIND",
+    "InMemoryTasksStore",
+    "InlineDispatcher",
+    "JobDispatcher",
+    "Task",
+    "TaskConflict",
+    "TaskRunHandler",
+    "TaskRunner",
+    "TaskService",
+    "TaskStep",
+    "build_task_runner",
+    "step_llm_for",
+]

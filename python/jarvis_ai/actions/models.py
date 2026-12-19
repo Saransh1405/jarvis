@@ -14,3 +14,4 @@ class PendingActionRecord:
     messages: list[dict[str, Any]]
     status: str
     created_at: datetime
+    task_id: str | None = None

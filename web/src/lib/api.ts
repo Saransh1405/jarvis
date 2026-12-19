@@ -252,7 +252,7 @@ export async function streamChat(
 }
 
 export const approveAction = (id: string) =>
-  request<{ message: string; conversation_id: string }>(
+  request<{ message: string; conversation_id: string; task_id?: string | null }>(
     "POST",
     `/api/v1/actions/${encodeURIComponent(id)}/approve`,
     "Couldn’t approve that.",
@@ -261,16 +261,19 @@ export const approveAction = (id: string) =>
 export const rejectAction = (id: string) =>
   request<{ message?: string }>("POST", `/api/v1/actions/${encodeURIComponent(id)}/reject`, "Couldn’t cancel that.", {});
 
-export function actionLabel(a: PendingAction): string {
+export function toolLabel(toolName: string): string {
   const names: Record<string, string> = {
     save_note: "Save a note",
     set_reminder: "Set a reminder",
     cancel_reminder: "Cancel a reminder",
     snooze_reminder: "Snooze a reminder",
     forget_memory: "Forget something",
+    forget_all_memories: "Forget everything",
   };
-  return names[a.tool_name] ?? a.tool_name.replace(/_/g, " ");
+  return names[toolName] ?? toolName.replace(/_/g, " ");
 }
+
+export const actionLabel = (a: PendingAction): string => toolLabel(a.tool_name);
 
 // ---------- memory ----------
 
@@ -308,3 +311,93 @@ export const fetchUsage = (days = 14) =>
     `/api/v1/usage?days=${days}&tz=${encodeURIComponent(browserTimezone())}`,
     "Couldn’t load usage.",
   );
+
+// ---------- tasks ----------
+
+export type TaskStatus = "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
+export type ModelTier = "big" | "small" | "none";
+
+export type TaskStepItem = {
+  id: string;
+  idx: number;
+  name: string;
+  model_tier: ModelTier;
+  tool: string | null;
+  status: "pending" | "running" | "waiting" | "done" | "failed" | "skipped";
+  output: string | null;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  tokens: number;
+  cost_usd: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+export type TaskItem = {
+  id: string;
+  title: string;
+  request: string;
+  status: TaskStatus;
+  bot_id: string | null;
+  source: string;
+  result: string | null;
+  error: string | null;
+  sources: string[];
+  tokens: number;
+  cost_usd: number | null;
+  steps: TaskStepItem[];
+  pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown> } | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+/** The four looks the design has for a task. */
+export type TaskTone = "wait" | "run" | "done" | "fail";
+export function taskTone(s: TaskStatus): TaskTone {
+  if (s === "waiting") return "wait";
+  if (s === "queued" || s === "running") return "run";
+  if (s === "done") return "done";
+  return "fail";
+}
+export const isTaskWorking = (s: TaskStatus): boolean => s === "queued" || s === "running";
+
+export const fetchTasks = (status?: TaskStatus) =>
+  request<TaskItem[]>("GET", `/api/v1/tasks${status ? `?status=${status}` : ""}`, "Couldn’t load your tasks.");
+export const fetchTask = (id: string) =>
+  request<TaskItem>("GET", `/api/v1/tasks/${encodeURIComponent(id)}`, "Couldn’t load this task.");
+export const createTask = (text: string) =>
+  request<TaskItem>("POST", "/api/v1/tasks", "Couldn’t start that task.", { request: text });
+export const cancelTask = (id: string) =>
+  request<TaskItem>("POST", `/api/v1/tasks/${encodeURIComponent(id)}/cancel`, "Couldn’t stop the task.", {});
+export const retryTask = (id: string) =>
+  request<TaskItem>("POST", `/api/v1/tasks/${encodeURIComponent(id)}/retry`, "Couldn’t restart the task.", {});
+
+/** Follow a task over SSE until it finishes or waits for you. Resolves when the stream ends. */
+export async function watchTask(id: string, onTask: (t: TaskItem) => void, signal: AbortSignal): Promise<void> {
+  const res = await fetch(`/api/v1/tasks/${encodeURIComponent(id)}/stream`, { headers: headers(), signal });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok || !res.body) throw new Error(errorMessage(await parse(res), "Lost touch with this task."));
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buf += decoder.decode(value, { stream: true });
+    const blocks = buf.split("\n\n");
+    buf = blocks.pop() ?? "";
+    for (const block of blocks) {
+      const line = block.split("\n").find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      try {
+        const ev = JSON.parse(line.slice(6)) as { type: string; task?: TaskItem };
+        if (ev.type === "task" && ev.task) onTask(ev.task);
+      } catch {
+        // ignore a malformed event; the next one carries the whole task again
+      }
+    }
+  }
+}

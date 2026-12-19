@@ -19,7 +19,11 @@ from jarvis_ai.jobs.worker import ping_handler, run_once
 from jarvis_ai.memory.embeddings import build_embedder
 from jarvis_ai.memory.store import PostgresMemoryStore
 from jarvis_ai.observability.usage_meter import PostgresUsageMeter
+from jarvis_ai.notes.repository import NotesRepository
+from jarvis_ai.observability.tool_log import ToolCallLogger
 from jarvis_ai.reminders.repository import RemindersRepository
+from jarvis_ai.tasks import TASK_JOB_KIND, TaskRunHandler, build_task_runner
+from jarvis_ai.tasks.repository import TasksRepository
 from jarvis_ai.user_settings.repository import UserSettingsRepository
 
 logger = logging.getLogger(__name__)
@@ -43,6 +47,7 @@ async def _loop() -> None:
     memory = PostgresMemoryStore(pool, embedder=embedder)
     conversations = ConversationsRepository(pool)
     handlers = {
+        **_task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory),
         "ping": ping_handler,
         "reminder_fire": ReminderFireHandler(reminders, stack.notifier, stack.jobs),
         "daily_brief": stack.briefs.handle,
@@ -81,6 +86,27 @@ async def _loop() -> None:
         if stack.telegram_client is not None:
             await stack.telegram_client.aclose()
         await pool.close()
+
+
+def _task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory) -> dict:
+    planner = stack.briefs._llm
+    if planner is None:
+        logger.warning("no LLM configured; task_run jobs will fail")
+        return {}
+    runner = build_task_runner(
+        settings,
+        planner,
+        meter,
+        tasks=TasksRepository(pool),
+        pending_actions=pending,
+        tool_logger=ToolCallLogger(pool),
+        user_settings=user_settings,
+        notes=NotesRepository(pool),
+        reminders=reminders,
+        memory=memory,
+        jobs=stack.jobs,
+    )
+    return {TASK_JOB_KIND: TaskRunHandler(runner)}
 
 
 def main() -> None:

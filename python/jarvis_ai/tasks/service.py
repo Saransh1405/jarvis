@@ -1,0 +1,189 @@
+"""Start, cancel, retry and approve tasks. The runner does the work; this decides when."""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+
+from jarvis_ai.tasks.models import ACTIVE_STATUSES, Task
+from jarvis_ai.tasks.planner import short_title
+from jarvis_ai.tasks.runner import TaskRunner
+
+logger = logging.getLogger(__name__)
+
+TASK_JOB_KIND = "task_run"
+
+Dispatch = Callable[[Task], Awaitable[None]]
+
+
+class TaskConflict(Exception):
+    """The task or approval is not in a state that allows this."""
+
+
+class JobDispatcher:
+    """Hands the run to the durable job worker (`python -m jarvis_ai.jobs`)."""
+
+    def __init__(self, jobs) -> None:
+        self._jobs = jobs
+
+    async def __call__(self, task: Task) -> None:
+        await self._jobs.enqueue(
+            kind=TASK_JOB_KIND,
+            user_id=task.user_id,
+            run_at=datetime.now(timezone.utc),
+            payload={"task_id": task.id},
+            max_attempts=3,
+        )
+
+
+class InlineDispatcher:
+    """Runs the task in this process. For local dev without a database, and tests."""
+
+    def __init__(self, runner: TaskRunner) -> None:
+        self._runner = runner
+        self._running: set[asyncio.Task] = set()
+
+    async def __call__(self, task: Task) -> None:
+        job = asyncio.create_task(self._runner.run(task.user_id, task.id))
+        self._running.add(job)
+        job.add_done_callback(self._running.discard)
+
+    async def drain(self) -> None:
+        while self._running:
+            await asyncio.gather(*list(self._running), return_exceptions=True)
+
+
+class TaskRunHandler:
+    """Job worker handler for `task_run` jobs."""
+
+    def __init__(self, runner: TaskRunner) -> None:
+        self._runner = runner
+
+    async def __call__(self, job) -> None:
+        task_id = job.payload.get("task_id")
+        if task_id:
+            await self._runner.run(job.user_id, str(task_id))
+
+
+class TaskService:
+    def __init__(self, store, runner: TaskRunner, pending_actions, dispatch: Dispatch) -> None:
+        self.store = store
+        self._runner = runner
+        self._pending = pending_actions
+        self._dispatch = dispatch
+
+    async def create(
+        self,
+        user_id: str,
+        request: str,
+        *,
+        bot_id: str | None = None,
+        source: str = "user",
+    ) -> Task:
+        text = request.strip()
+        task = await self.store.create(user_id, short_title(text), text, bot_id=bot_id, source=source)
+        await self._dispatch(task)
+        return task
+
+    async def get(self, user_id: str, task_id: str) -> Task | None:
+        return await self.store.get(user_id, task_id)
+
+    async def list(self, user_id: str, status: str | None = None, limit: int = 50) -> list[Task]:
+        return await self.store.list_for_user(user_id, status=status, limit=limit)
+
+    async def cancel(self, user_id: str, task_id: str) -> Task:
+        task = await self._require(user_id, task_id)
+        if task.status not in ACTIVE_STATUSES:
+            raise TaskConflict(f"task already {task.status}")
+        waiting = task.waiting_step()
+        if not await self.store.transition(
+            task.id, ACTIVE_STATUSES, "cancelled", result="Stopped. You cancelled it.", finished_at=_now()
+        ):
+            raise TaskConflict("task changed, try again")
+        if waiting is not None:
+            await self.store.update_step(waiting.id, status="skipped", finished_at=_now())
+            if waiting.action_id and self._pending is not None:
+                await self._pending.set_status(waiting.action_id, user_id, "rejected")
+        return await self._require(user_id, task_id)
+
+    async def retry(self, user_id: str, task_id: str) -> Task:
+        task = await self._require(user_id, task_id)
+        if task.status != "failed":
+            raise TaskConflict("only a stopped task can be tried again")
+        for step in task.steps:
+            if step.status == "failed":
+                await self.store.update_step(step.id, status="pending", output=None, finished_at=None)
+        if not await self.store.transition(task.id, ("failed",), "queued", error=None, finished_at=None):
+            raise TaskConflict("task changed, try again")
+        task = await self._require(user_id, task_id)
+        await self._dispatch(task)
+        return task
+
+    async def approve_action(self, action_id: str, user_id: str) -> dict | None:
+        """Approve a task's waiting step. Returns None when the action is not a task's."""
+        record = await self._task_action(action_id, user_id)
+        if record is None:
+            return None
+        if record.status != "pending":
+            raise TaskConflict(f"action already {record.status}")
+        if not await self._pending.set_status(action_id, user_id, "executing"):
+            raise TaskConflict("action already resolved")
+        try:
+            outcome = await self._runner.resume_after_approval(record)
+        except LookupError as exc:
+            await self._pending.set_status(action_id, user_id, "expired", only_if="executing")
+            raise TaskConflict(str(exc)) from exc
+        except Exception:
+            await self._pending.set_status(action_id, user_id, "pending", only_if="executing")
+            raise
+        await self._pending.set_status(action_id, user_id, "executed", only_if="executing")
+        if outcome.status == "done" and await self.store.transition(record.task_id, ("waiting",), "queued"):
+            task = await self.store.get(user_id, record.task_id)
+            if task is not None:
+                await self._dispatch(task)
+        return {
+            "action_id": action_id,
+            "task_id": record.task_id,
+            "status": "executed",
+            "message": outcome.output or "Approved. I'm carrying on with the task.",
+        }
+
+    async def reject_action(self, action_id: str, user_id: str) -> dict | None:
+        record = await self._task_action(action_id, user_id)
+        if record is None:
+            return None
+        if record.status != "pending":
+            raise TaskConflict(f"action already {record.status}")
+        if not await self._pending.set_status(action_id, user_id, "rejected"):
+            raise TaskConflict("action already resolved")
+        try:
+            await self._runner.reject(record)
+        except LookupError:
+            pass  # the task already moved on (e.g. cancelled); the action is rejected either way
+        return {
+            "action_id": action_id,
+            "task_id": record.task_id,
+            "status": "rejected",
+            "message": f"Cancelled `{record.tool_name}`.",
+        }
+
+    async def _task_action(self, action_id: str, user_id: str):
+        if self._pending is None or not user_id:
+            return None
+        try:
+            record = await self._pending.get_for_user(action_id, user_id)
+        except Exception:
+            return None  # not a valid id for this store; let the chat path report it
+        if record is None or not getattr(record, "task_id", None):
+            return None
+        return record
+
+    async def _require(self, user_id: str, task_id: str) -> Task:
+        task = await self.store.get(user_id, task_id)
+        if task is None:
+            raise LookupError("task not found")
+        return task
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)

@@ -23,13 +23,14 @@ Settings come from the repo-root `.env` (`envDir` is the repo root):
 |---|---|---|
 | Landing | `/` | none |
 | Sign in / Create account | `/signin` | `POST /auth/signup`, `POST /auth/login` |
-| Now | `/now` | `GET /reminders`, `GET /usage`, `GET /conversations`, `GET /me/settings`, `GET /channels/telegram` |
+| Now | `/now` | `GET /reminders`, `GET /tasks?status=waiting`, `GET /usage`, `GET /conversations`, `GET /me/settings`, `GET /channels/telegram` |
 | Chat | `/chat`, `/chat/:id` | `POST /chat/stream` (SSE), `GET /conversations`, `GET /conversations/:id/messages`, `POST /actions/:id/approve`, `POST /actions/:id/reject` |
 | Usage | `/usage` | `GET /usage?days=&tz=` |
 | Memory | `/memory` | `GET/PATCH/DELETE /memories`, `GET /memories/export` |
 | Apps | `/apps` | `GET/DELETE /channels/telegram`, `POST /channels/telegram/link` |
 | Settings | `/settings` | `GET/PATCH /me/settings` (daily token budget is stored in `feature_flags.daily_token_budget`) |
 | Bell | header | `GET /notifications` |
+| Tasks, Task detail | `/tasks`, `/tasks/:id` | `GET/POST /tasks`, `GET /tasks/:id`, `GET /tasks/:id/stream` (SSE), `POST /tasks/:id/cancel`, `POST /tasks/:id/retry`, approvals via `POST /actions/:id/approve` and `/reject` |
 
 ### Preview screens (UI ready, no backend yet)
 
@@ -37,7 +38,6 @@ These run on sample data from `src/lib/preview.tsx` and show a yellow **Preview*
 
 | Screen | Route | Phase in the full plan |
 |---|---|---|
-| Tasks, Task detail (approve mail/calendar, steps, tokens, save as skill) | `/tasks`, `/tasks/:id` | 0 |
 | Skills (weekly schedule, run now) and Teach a task | `/skills`, `/skills/teach` | 0 / 1 |
 | Files | `/files` | 0 |
 | Now: "Needs you" and "I noticed" cards | `/now` | 1 |

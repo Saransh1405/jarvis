@@ -1,10 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { fetchConversations, fetchReminders, fetchSettings, fetchTelegram, fetchUsage } from "../lib/api";
+import { fetchConversations, fetchReminders, fetchSettings, fetchTasks, fetchTelegram, fetchUsage, toolLabel } from "../lib/api";
 import { compact, greeting, inr, when } from "../lib/format";
 import { useLoad } from "../lib/hooks";
 import { Bar, ErrorNote, Loading } from "../components/ui";
-import { usePreview } from "../lib/preview";
 
 export const DEFAULT_BUDGET = 20000;
 
@@ -16,20 +15,20 @@ const NOTICES = [
 export default function Home() {
   const navigate = useNavigate();
   const [ask, setAsk] = useState("");
-  const { tasks } = usePreview();
-  const waiting = tasks.filter((t) => t.status === "wait");
   const [answers, setAnswers] = useState<Record<string, "yes" | "no">>({});
   const notices = NOTICES.filter((n) => answers[n.id] !== "no");
   const { data, error, loading, reload } = useLoad(async () => {
-    const [reminders, usage, chats, settings, telegram] = await Promise.all([
+    const [reminders, usage, chats, settings, telegram, waiting] = await Promise.all([
       fetchReminders(),
       fetchUsage(7),
       fetchConversations(),
       fetchSettings(),
       fetchTelegram().catch(() => null),
+      fetchTasks("waiting").catch(() => []),
     ]);
-    return { reminders, usage, chats, settings, telegram };
+    return { reminders, usage, chats, settings, telegram, waiting };
   });
+  const waiting = data?.waiting ?? [];
 
   function go(e: FormEvent) {
     e.preventDefault();
@@ -68,13 +67,13 @@ export default function Home() {
         <section className="mt">
           <div className="between" style={{ alignItems: "baseline", marginBottom: 12 }}>
             <h2>Needs you, and things I noticed</h2>
-            <span className="preview-note" style={{ margin: 0 }}>Preview, sample data</span>
+            {notices.length > 0 && <span className="preview-note" style={{ margin: 0 }}>“I noticed” is a preview, sample data</span>}
           </div>
           <div className="grid">
             {waiting.map((t) => (
               <Link key={t.id} to={`/tasks/${t.id}`} className="card" style={{ color: "inherit", textDecoration: "none", padding: 22, outline: "3px solid var(--coral)" }}>
                 <span className="chip wait">Needs you</span>
-                <h3 style={{ marginTop: 10 }}>{t.ask?.title ?? t.title}</h3>
+                <h3 style={{ marginTop: 10 }}>{t.pending_action ? `${toolLabel(t.pending_action.tool_name)}?` : t.title}</h3>
                 <p className="muted small">{t.title}</p>
               </Link>
             ))}

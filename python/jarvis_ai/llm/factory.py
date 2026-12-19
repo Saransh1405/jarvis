@@ -28,22 +28,27 @@ def resolve_model(provider: str, configured_model: str) -> str:
     return _PROVIDER_DEFAULT_MODELS.get(provider, configured_model)
 
 
-def create_llm_provider(settings: Settings, meter: UsageMeter | None = None) -> LLMProvider:
+def create_llm_provider(
+    settings: Settings,
+    meter: UsageMeter | None = None,
+    model: str | None = None,
+) -> LLMProvider:
     """
     Build the active LLM provider from settings. Token usage goes to `meter`.
 
     Set LLM_PROVIDER to `stub`, `openai`, `anthropic`, or `gemini`.
     API keys: OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY, or LLM_API_KEY.
     Optional LLM_BASE_URL for OpenAI-compatible proxies (OpenRouter, xAI).
+    `model` overrides LLM_MODEL, e.g. for the small model task steps run on.
     """
-    llm = _build_provider(settings)
+    llm = _build_provider(settings, model)
     llm.meter = meter
     return llm
 
 
-def _build_provider(settings: Settings) -> LLMProvider:
+def _build_provider(settings: Settings, model_override: str | None = None) -> LLMProvider:
     provider = settings.llm_provider.strip().lower()
-    model = resolve_model(provider, settings.llm_model)
+    model = resolve_model(provider, model_override or settings.llm_model)
     base_url = settings.llm_base_url.strip() or None
 
     if provider == "stub":

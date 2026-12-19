@@ -1,0 +1,234 @@
+"""HTTP API for background tasks."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from jarvis_ai.tasks.models import FINAL_STATUSES, Task, TaskStep
+from jarvis_ai.tasks.service import TaskConflict, TaskService
+
+router = APIRouter()
+
+STREAM_POLL_SECONDS = 1.0
+STREAM_MAX_SECONDS = 15 * 60
+
+
+class CreateTaskRequest(BaseModel):
+    request: str = Field(..., min_length=1, max_length=4000)
+    bot_id: str | None = Field(default=None, max_length=100)
+
+
+class StepOut(BaseModel):
+    id: str
+    idx: int
+    name: str
+    model_tier: str
+    tool: str | None = None
+    status: str
+    output: str | None = None
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    tokens: int
+    cost_usd: float | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
+class TaskAsk(BaseModel):
+    action_id: str
+    tool_name: str
+    arguments: dict[str, Any]
+
+
+class TaskOut(BaseModel):
+    id: str
+    title: str
+    request: str
+    status: str
+    bot_id: str | None = None
+    source: str
+    result: str | None = None
+    error: str | None = None
+    sources: list[str]
+    tokens: int
+    cost_usd: float | None = None
+    steps: list[StepOut]
+    pending_action: TaskAsk | None = None
+    created_at: str
+    updated_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _step_out(step: TaskStep) -> StepOut:
+    return StepOut(
+        id=step.id,
+        idx=step.idx,
+        name=step.name,
+        model_tier=step.model_tier,
+        tool=step.tool,
+        status=step.status,
+        output=step.output,
+        calls=step.calls,
+        input_tokens=step.input_tokens,
+        output_tokens=step.output_tokens,
+        tokens=step.tokens,
+        cost_usd=float(step.cost_usd) if step.cost_usd is not None else None,
+        started_at=_iso(step.started_at),
+        finished_at=_iso(step.finished_at),
+    )
+
+
+def task_out(task: Task) -> TaskOut:
+    waiting = task.waiting_step() if task.status == "waiting" else None
+    ask = TaskAsk(**waiting.ask) if waiting is not None and waiting.ask else None
+    cost = task.cost_usd
+    return TaskOut(
+        id=task.id,
+        title=task.title,
+        request=task.request,
+        status=task.status,
+        bot_id=task.bot_id,
+        source=task.source,
+        result=task.result,
+        error=task.error,
+        sources=task.sources,
+        tokens=task.tokens,
+        cost_usd=float(cost) if cost is not None else None,
+        steps=[_step_out(s) for s in task.steps],
+        pending_action=ask,
+        created_at=_iso(task.created_at) or "",
+        updated_at=_iso(task.updated_at) or "",
+        started_at=_iso(task.started_at),
+        finished_at=_iso(task.finished_at),
+    )
+
+
+def _service(request: Request) -> TaskService:
+    service = getattr(request.app.state, "tasks", None)
+    if service is None:
+        raise HTTPException(status_code=503, detail="tasks are not configured")
+    return service
+
+
+def _user(request: Request, x_user_id: str | None) -> str:
+    if getattr(request.app.state, "db_pool", None) is not None and not x_user_id:
+        raise HTTPException(status_code=401, detail="user_id required")
+    return x_user_id or ""
+
+
+async def _get_or_404(service: TaskService, user_id: str, task_id: str) -> Task:
+    task = await service.get(user_id, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    return task
+
+
+@router.post("/api/v1/tasks", response_model=TaskOut, status_code=201)
+async def create_task(
+    body: CreateTaskRequest,
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+) -> TaskOut:
+    user_id = _user(request, x_user_id)
+    if not body.request.strip():
+        raise HTTPException(status_code=422, detail="request is empty")
+    task = await _service(request).create(user_id, body.request, bot_id=body.bot_id)
+    return task_out(task)
+
+
+@router.get("/api/v1/tasks", response_model=list[TaskOut])
+async def list_tasks(
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+    status: str | None = Query(default=None, pattern="^(queued|running|waiting|done|failed|cancelled)$"),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[TaskOut]:
+    user_id = _user(request, x_user_id)
+    rows = await _service(request).list(user_id, status=status, limit=limit)
+    return [task_out(t) for t in rows]
+
+
+@router.get("/api/v1/tasks/{task_id}", response_model=TaskOut)
+async def get_task(
+    task_id: str,
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+) -> TaskOut:
+    user_id = _user(request, x_user_id)
+    return task_out(await _get_or_404(_service(request), user_id, task_id))
+
+
+@router.post("/api/v1/tasks/{task_id}/cancel", response_model=TaskOut)
+async def cancel_task(
+    task_id: str,
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+) -> TaskOut:
+    user_id = _user(request, x_user_id)
+    try:
+        return task_out(await _service(request).cancel(user_id, task_id))
+    except LookupError:
+        raise HTTPException(status_code=404, detail="task not found") from None
+    except TaskConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.post("/api/v1/tasks/{task_id}/retry", response_model=TaskOut)
+async def retry_task(
+    task_id: str,
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+) -> TaskOut:
+    user_id = _user(request, x_user_id)
+    try:
+        return task_out(await _service(request).retry(user_id, task_id))
+    except LookupError:
+        raise HTTPException(status_code=404, detail="task not found") from None
+    except TaskConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.get("/api/v1/tasks/{task_id}/stream")
+async def stream_task(
+    task_id: str,
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+) -> StreamingResponse:
+    """Server-sent events: the whole task each time it changes, until it finishes or waits."""
+    user_id = _user(request, x_user_id)
+    service = _service(request)
+    await _get_or_404(service, user_id, task_id)
+
+    async def events() -> AsyncIterator[str]:
+        last = ""
+        waited = 0.0
+        while waited <= STREAM_MAX_SECONDS:
+            task = await service.get(user_id, task_id)
+            if task is None:
+                yield f"data: {json.dumps({'type': 'error', 'error': 'task not found'})}\n\n"
+                return
+            snapshot = task_out(task).model_dump_json()
+            if snapshot != last:
+                last = snapshot
+                yield f'data: {{"type": "task", "task": {snapshot}}}\n\n'
+            if task.status in FINAL_STATUSES or task.status == "waiting":
+                yield f"data: {json.dumps({'type': 'end', 'status': task.status})}\n\n"
+                return
+            if await request.is_disconnected():
+                return
+            await asyncio.sleep(STREAM_POLL_SECONDS)
+            waited += STREAM_POLL_SECONDS
+
+    return StreamingResponse(events(), media_type="text/event-stream")

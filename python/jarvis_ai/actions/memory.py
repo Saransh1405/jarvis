@@ -19,6 +19,7 @@ class InMemoryPendingActionsStore:
         arguments: dict[str, Any],
         messages: list[dict[str, Any]],
         conversation_id: str | None = None,
+        task_id: str | None = None,
     ) -> str:
         action_id = str(uuid4())
         self._items[action_id] = PendingActionRecord(
@@ -31,6 +32,7 @@ class InMemoryPendingActionsStore:
             messages=messages,
             status="pending",
             created_at=datetime.now(timezone.utc),
+            task_id=task_id,
         )
         return action_id
 
@@ -63,6 +65,7 @@ class InMemoryPendingActionsStore:
             messages=record.messages,
             status=status,
             created_at=record.created_at,
+            task_id=record.task_id,
         )
         return True
 

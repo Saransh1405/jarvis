@@ -91,6 +91,25 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/reminders")
 		})
 
+		api.POST("/tasks", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/tasks")
+		})
+		api.GET("/tasks", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/tasks")
+		})
+		api.GET("/tasks/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/tasks/"+c.Param("id"))
+		})
+		api.GET("/tasks/:id/stream", func(c *gin.Context) {
+			chatProxy.ForwardStream(c, "/api/v1/tasks/"+c.Param("id")+"/stream")
+		})
+		api.POST("/tasks/:id/cancel", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/tasks/"+c.Param("id")+"/cancel")
+		})
+		api.POST("/tasks/:id/retry", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/tasks/"+c.Param("id")+"/retry")
+		})
+
 		api.POST("/channels/telegram/link", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/channels/telegram/link")
 		})

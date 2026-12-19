@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import Any
 
 
@@ -47,6 +48,52 @@ def usage_scope(step_type: str, **fields: str | None) -> Iterator[None]:
         yield
     finally:
         _scope.reset(token)
+
+
+@dataclass
+class UsageTally:
+    """Running total of the model calls made inside a usage_tally block."""
+
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    cost_usd: Decimal | None = None
+    unpriced_calls: int = 0
+
+    @property
+    def tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
+
+    def add(self, usage: TokenUsage, cost: Decimal | None) -> None:
+        self.calls += 1
+        self.input_tokens += usage.input_tokens
+        self.output_tokens += usage.output_tokens
+        self.cached_tokens += usage.cached_tokens
+        if cost is None:
+            self.unpriced_calls += 1
+        else:
+            self.cost_usd = (self.cost_usd or Decimal(0)) + cost
+
+
+_tally: ContextVar[UsageTally | None] = ContextVar("jarvis_usage_tally", default=None)
+
+
+@contextmanager
+def usage_tally() -> Iterator[UsageTally]:
+    """Count tokens for the calls in this block, e.g. one task step."""
+    tally = UsageTally()
+    token = _tally.set(tally)
+    try:
+        yield tally
+    finally:
+        _tally.reset(token)
+
+
+def add_to_tally(usage: TokenUsage, cost: Decimal | None) -> None:
+    tally = _tally.get()
+    if tally is not None:
+        tally.add(usage, cost)
 
 
 def _count(source: Any, name: str) -> int:

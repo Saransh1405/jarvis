@@ -8,7 +8,7 @@ from typing import Protocol
 import asyncpg
 
 from jarvis_ai.llm.pricing import cost_usd
-from jarvis_ai.llm.usage import TokenUsage, UsageScope, current_scope
+from jarvis_ai.llm.usage import TokenUsage, UsageScope, add_to_tally, current_scope
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,7 @@ async def record_usage(
         return
     scope = current_scope()
     event = UsageEvent(scope, operation, provider, model, usage, cost_usd(model, usage))
+    add_to_tally(usage, event.cost_usd)
     logger.info(
         "llm_usage user_id=%s step=%s op=%s model=%s input=%s cached=%s output=%s cost_usd=%s",
         scope.user_id or "-",
