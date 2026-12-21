@@ -4,4 +4,11 @@ run:
 test:
 	pytest tests/ -v
 
-.PHONY: run test
+# Token benchmark. `make bench-dry` is free; `make bench LABEL=baseline` spends real tokens.
+bench:
+	python -m jarvis_ai.bench --label $(LABEL)
+
+bench-dry:
+	python -m jarvis_ai.bench --stub --out /tmp/jarvis-bench-dry.json
+
+.PHONY: run test bench bench-dry
