@@ -1,5 +1,6 @@
 """In-memory conversations store for tests."""
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -19,6 +20,7 @@ class InMemoryConversationsStore:
         *,
         channel: str = "web",
         channel_chat_id: str | None = None,
+        bot_id: str | None = None,
     ) -> str:
         conv_id = str(uuid4())
         now = datetime.now(timezone.utc)
@@ -30,6 +32,7 @@ class InMemoryConversationsStore:
             updated_at=now,
             channel=channel,
             channel_chat_id=channel_chat_id,
+            bot_id=bot_id,
         )
         self._messages[conv_id] = []
         return conv_id
@@ -59,15 +62,7 @@ class InMemoryConversationsStore:
         conv = self._conversations.get(conversation_id)
         if conv is None:
             return
-        self._conversations[conversation_id] = Conversation(
-            id=conv.id,
-            user_id=conv.user_id,
-            title=conv.title,
-            created_at=conv.created_at,
-            updated_at=datetime.now(timezone.utc),
-            channel=conv.channel,
-            channel_chat_id=conv.channel_chat_id,
-        )
+        self._conversations[conversation_id] = replace(conv, updated_at=datetime.now(timezone.utc))
 
     async def append_message(
         self,
@@ -130,7 +125,16 @@ class InMemoryConversationsStore:
                 return message.id
         return None
 
-    async def list_conversations(self, user_id: str, limit: int = 20) -> list[Conversation]:
-        convs = [c for c in self._conversations.values() if c.user_id == user_id]
+    async def delete_for_bot(self, user_id: str, bot_id: str) -> None:
+        for conv in list(self._conversations.values()):
+            if conv.user_id == user_id and conv.bot_id == bot_id:
+                for table in (self._conversations, self._messages, self._summaries):
+                    table.pop(conv.id, None)
+
+    async def list_conversations(
+        self, user_id: str, limit: int = 20, bot_id: str | None = None
+    ) -> list[Conversation]:
+        """One bot's chats. None = the main bot's."""
+        convs = [c for c in self._conversations.values() if c.user_id == user_id and c.bot_id == bot_id]
         convs.sort(key=lambda c: c.updated_at, reverse=True)
         return convs[:limit]

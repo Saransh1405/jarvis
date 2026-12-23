@@ -70,9 +70,9 @@ class PostgresUsageMeter:
             """
             INSERT INTO llm_usage (
                 user_id, conversation_id, task_id, step_type, operation, provider, model,
-                input_tokens, cached_tokens, cache_write_tokens, output_tokens, cost_usd
+                input_tokens, cached_tokens, cache_write_tokens, output_tokens, cost_usd, bot_id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             """,
             event.scope.user_id,
             event.scope.conversation_id,
@@ -86,6 +86,7 @@ class PostgresUsageMeter:
             event.usage.cache_write_tokens,
             event.usage.output_tokens,
             event.cost_usd,
+            event.scope.bot_id,
         )
 
 

@@ -4,6 +4,7 @@
 # shadow the builtin in later `list[...]` hints on Python < 3.14.
 from __future__ import annotations
 
+import copy
 import logging
 import re
 from dataclasses import dataclass, replace
@@ -63,6 +64,7 @@ class MemoryFact:
     updated_at: datetime | None = None
     access_count: int = 0
     last_accessed_at: datetime | None = None
+    bot_id: str | None = None  # None = the main bot
 
 
 def _vector_literal(values: list[float] | tuple[float, ...] | None) -> str | None:
@@ -126,6 +128,13 @@ class PostgresMemoryStore:
     def __init__(self, pool: asyncpg.Pool, embedder=None) -> None:
         self._pool = pool
         self._embedder = embedder
+        self._bot_id: str | None = None  # None = the main bot
+
+    def for_bot(self, bot_id: str):
+        """The same store, reading and writing only this bot's memories."""
+        view = copy.copy(self)
+        view._bot_id = bot_id
+        return view
 
     @property
     def embedder(self):
@@ -166,9 +175,9 @@ class PostgresMemoryStore:
             """
             INSERT INTO memories (
                 user_id, kind, content, embedding, embedding_model,
-                importance, confidence, source, expires_at
+                importance, confidence, source, expires_at, bot_id
             )
-            VALUES ($1, $2, $3, $4::vector, $5, $6, $7, $8, $9)
+            VALUES ($1, $2, $3, $4::vector, $5, $6, $7, $8, $9, $10)
             RETURNING id::text
             """,
             user_id,
@@ -180,6 +189,7 @@ class PostgresMemoryStore:
             _clamp_confidence(confidence),
             source,
             expires_at,
+            self._bot_id,
         )
         assert row is not None
         return str(row["id"]), embedded
@@ -194,6 +204,7 @@ class PostgresMemoryStore:
             FROM memories
             WHERE user_id = $1
               AND {_ACTIVE}
+              AND bot_id IS NOT DISTINCT FROM $4::text
               AND content ILIKE '%' || $2 || '%'
             ORDER BY created_at DESC
             LIMIT $3
@@ -201,6 +212,7 @@ class PostgresMemoryStore:
             user_id,
             query[:500],
             limit,
+            self._bot_id,
         )
         return [_row_to_fact(row) for row in rows]
 
@@ -210,11 +222,13 @@ class PostgresMemoryStore:
             SELECT {_COLUMNS}
             FROM memories
             WHERE user_id = $1 AND {_ACTIVE}
+              AND bot_id IS NOT DISTINCT FROM $3::text
             ORDER BY created_at DESC
             LIMIT $2
             """,
             user_id,
             limit,
+            self._bot_id,
         )
         return [_row_to_fact(row) for row in rows]
 
@@ -229,12 +243,14 @@ class PostgresMemoryStore:
             WHERE user_id = $1
               AND embedding IS NOT NULL
               AND {_ACTIVE}
+              AND bot_id IS NOT DISTINCT FROM $4::text
             ORDER BY embedding <=> $2::vector
             LIMIT $3
             """,
             user_id,
             _vector_literal(vector),
             limit,
+            self._bot_id,
         )
         return [_row_to_fact(row) for row in rows]
 
@@ -247,11 +263,13 @@ class PostgresMemoryStore:
               AND kind = 'preference'
               AND importance >= 4
               AND {_ACTIVE}
+              AND bot_id IS NOT DISTINCT FROM $3::text
             ORDER BY importance DESC, updated_at DESC
             LIMIT $2
             """,
             user_id,
             limit,
+            self._bot_id,
         )
         return [_row_to_fact(row) for row in rows]
 
@@ -313,6 +331,7 @@ class PostgresMemoryStore:
         query: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        every_bot: bool = False,
     ) -> list[MemoryFact]:
         needle = query.strip() if query else ""
         rows = await self._pool.fetch(
@@ -321,6 +340,7 @@ class PostgresMemoryStore:
             FROM memories
             WHERE user_id = $1
               AND {_ACTIVE}
+              AND ($6 OR bot_id IS NOT DISTINCT FROM $7::text)
               AND ($2::text IS NULL OR kind = $2)
               AND ($3::text = '' OR content ILIKE '%' || $3 || '%')
             ORDER BY updated_at DESC
@@ -331,6 +351,8 @@ class PostgresMemoryStore:
             needle,
             limit,
             offset,
+            every_bot,
+            self._bot_id,
         )
         return [_row_to_fact(row) for row in rows]
 
@@ -404,9 +426,11 @@ class PostgresMemoryStore:
         return status.endswith("1")
 
     async def forget_all(self, user_id: str) -> int:
+        """Everything for this user, or one bot's memories on a for_bot() view."""
         status = await self._pool.execute(
-            "DELETE FROM memories WHERE user_id = $1",
+            "DELETE FROM memories WHERE user_id = $1 AND ($2::text IS NULL OR bot_id = $2)",
             user_id,
+            self._bot_id,
         )
         parts = status.split()
         return int(parts[-1]) if parts and parts[-1].isdigit() else 0
@@ -484,7 +508,7 @@ class PostgresMemoryStore:
 
 _COLUMNS = """
 id::text, user_id, content, source, created_at, kind, importance, confidence,
-embedding_model, superseded_by::text, expires_at, updated_at, access_count, last_accessed_at
+embedding_model, superseded_by::text, expires_at, updated_at, access_count, last_accessed_at, bot_id
 """
 
 
@@ -509,6 +533,7 @@ def _row_to_fact(row: asyncpg.Record) -> MemoryFact:
         updated_at=row["updated_at"],
         access_count=int(row["access_count"] or 0),
         last_accessed_at=row["last_accessed_at"],
+        bot_id=row["bot_id"],
     )
 
 
@@ -518,6 +543,16 @@ class InMemoryMemoryStore:
     def __init__(self, embedder=None) -> None:
         self._facts: list[MemoryFact] = []
         self._embedder = embedder
+        self._bot_id: str | None = None  # None = the main bot
+
+    def for_bot(self, bot_id: str):
+        """The same store, reading and writing only this bot's memories."""
+        view = copy.copy(self)
+        view._bot_id = bot_id
+        return view
+
+    def _mine(self, fact: MemoryFact, user_id: str) -> bool:
+        return fact.user_id == user_id and fact.bot_id == self._bot_id and _is_active(fact)
 
     @property
     def embedder(self):
@@ -567,6 +602,7 @@ class InMemoryMemoryStore:
                 embedding_model=model,
                 expires_at=expires_at,
                 updated_at=now,
+                bot_id=self._bot_id,
             )
         )
         return fact_id, embedded
@@ -578,15 +614,14 @@ class InMemoryMemoryStore:
         matches = [
             fact
             for fact in self._facts
-            if fact.user_id == user_id
-            and _is_active(fact)
+            if self._mine(fact, user_id)
             and query_lower in fact.content.lower()
         ]
         matches.sort(key=lambda fact: fact.created_at, reverse=True)
         return matches[:limit]
 
     async def recent(self, user_id: str, limit: int = 5) -> list[MemoryFact]:
-        facts = [fact for fact in self._facts if fact.user_id == user_id and _is_active(fact)]
+        facts = [fact for fact in self._facts if self._mine(fact, user_id)]
         facts.sort(key=lambda fact: fact.created_at, reverse=True)
         return facts[:limit]
 
@@ -595,7 +630,7 @@ class InMemoryMemoryStore:
     ) -> list[MemoryFact]:
         scored: list[MemoryFact] = []
         for fact in self._facts:
-            if fact.user_id != user_id or not _is_active(fact) or fact.embedding is None:
+            if not self._mine(fact, user_id) or fact.embedding is None:
                 continue
             scored.append(replace(fact, similarity=_cosine(fact.embedding, vector)))
         scored.sort(key=lambda fact: fact.similarity, reverse=True)
@@ -605,10 +640,9 @@ class InMemoryMemoryStore:
         facts = [
             fact
             for fact in self._facts
-            if fact.user_id == user_id
+            if self._mine(fact, user_id)
             and fact.kind == "preference"
             and fact.importance >= 4
-            and _is_active(fact)
         ]
         facts.sort(key=lambda fact: (fact.importance, fact.updated_at or fact.created_at), reverse=True)
         return facts[:limit]
@@ -671,13 +705,13 @@ class InMemoryMemoryStore:
         query: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        every_bot: bool = False,
     ) -> list[MemoryFact]:
         needle = (query or "").strip().lower()
         facts = [
             fact
             for fact in self._facts
-            if fact.user_id == user_id
-            and _is_active(fact)
+            if (self._mine(fact, user_id) or (every_bot and fact.user_id == user_id and _is_active(fact)))
             and (not kind or fact.kind == kind)
             and (not needle or needle in fact.content.lower())
         ]
@@ -717,7 +751,7 @@ class InMemoryMemoryStore:
 
     async def delete(self, user_id: str, memory_id: str) -> bool:
         before = len(self._facts)
-        self._facts = [
+        self._facts[:] = [  # in place: for_bot() views share this list
             fact
             for fact in self._facts
             if not (fact.id == memory_id and fact.user_id == user_id)
@@ -725,8 +759,13 @@ class InMemoryMemoryStore:
         return len(self._facts) != before
 
     async def forget_all(self, user_id: str) -> int:
+        """Everything for this user, or one bot's memories on a for_bot() view."""
         before = len(self._facts)
-        self._facts = [fact for fact in self._facts if fact.user_id != user_id]
+        self._facts[:] = [
+            fact
+            for fact in self._facts
+            if fact.user_id != user_id or (self._bot_id is not None and fact.bot_id != self._bot_id)
+        ]
         return before - len(self._facts)
 
     async def touch(self, user_id: str, memory_id: str) -> None:

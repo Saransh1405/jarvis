@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 import Shell from "./components/Shell";
 import { useAuth } from "./lib/auth";
 import Apps from "./pages/Apps";
@@ -31,6 +31,13 @@ function Private({ children }: { children: ReactNode }) {
   return signedIn ? children : <Navigate to="/signin" replace />;
 }
 
+/** Each bot has its own chats, so switching bots starts the screen afresh. */
+function BotChat() {
+  const [params] = useSearchParams();
+  const bot = params.get("bot") ?? "";
+  return <Chat key={bot} botId={bot} />;
+}
+
 export default function App() {
   const { signedIn } = useAuth();
   return (
@@ -47,8 +54,8 @@ export default function App() {
         }
       >
         <Route path="/now" element={<Home />} />
-        <Route path="/chat" element={<Chat />} />
-        <Route path="/chat/:id" element={<Chat />} />
+        <Route path="/chat" element={<BotChat />} />
+        <Route path="/chat/:id" element={<BotChat />} />
         <Route path="/usage" element={<Suspense fallback={<Loading />}><Usage /></Suspense>} />
         <Route path="/memory" element={<Memory />} />
         <Route path="/tasks" element={<Tasks />} />

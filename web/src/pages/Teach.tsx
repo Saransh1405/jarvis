@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { PreviewNote } from "../components/ui";
-import { usePreview } from "../lib/preview";
 
 const STEPS: [string, string | null][] = [
   ["Open the expenses portal", null],
@@ -13,7 +12,6 @@ const STEPS: [string, string | null][] = [
 ];
 
 export default function Teach() {
-  const { setSkills } = usePreview();
   const [phase, setPhase] = useState<"idle" | "rec" | "review" | "saved">("idle");
   const [seen, setSeen] = useState(0);
   const [secs, setSecs] = useState(0);
@@ -30,7 +28,6 @@ export default function Teach() {
 
   function save(e: FormEvent) {
     e.preventDefault();
-    setSkills((all) => [...all, { id: `k${Date.now()}`, name: name.trim() || "New skill", steps: STEPS.length, first: 2600, again: 0, when: "Only when I ask", runs: 0 }]);
     setPhase("saved");
   }
 
@@ -93,9 +90,9 @@ export default function Teach() {
 
       {phase === "saved" && (
         <section className="card mt page" style={{ background: "var(--green-soft)", boxShadow: "none" }}>
-          <h2>Saved as a skill</h2>
-          <p style={{ margin: "6px 0 16px" }}>Ask me to “{name}” any time, or put it on a schedule.</p>
-          <Link to="/skills" className="btn ink">See it in Skills</Link>
+          <h2>That’s how it will work</h2>
+          <p style={{ margin: "6px 0 16px" }}>Recording needs the cloud computer, which isn’t here yet, so nothing was saved. For now, you can write a skill instead.</p>
+          <Link to="/skills" className="btn ink">Write a skill</Link>
         </section>
       )}
     </main>

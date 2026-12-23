@@ -1,7 +1,7 @@
 // Sample answers for every backend call, used only when VITE_SHOW_HARDCODED_UI=true.
 // Changes last until the page is reloaded. Nothing here reaches the network.
 import type {
-  Billing, ChatMessage, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
+  Billing, Bot, BotRule, Skill, ChatMessage, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
   ReminderItem, TaskItem, TaskStatus, TaskStepItem, TelegramStatus, UsageDay, UsageSummary, UserSettings,
 } from "./api";
 
@@ -48,23 +48,59 @@ const notifications: NotificationItem[] = [
   created_at: ago(before as number), sent_at: ago(before as number),
 }));
 
+// Same rules as python/jarvis_ai/policy/rules.py.
+const RULES: BotRule[] = [
+  ["send_email", "Send emails", "ask", false, "An email or web page it reads could trick it into sending something."],
+  ["read_email", "Read your email", "allow"],
+  ["add_events", "Add calendar events", "ask", false, "Guests you name get an invitation straight away."],
+  ["read_calendar", "See your calendar", "allow"],
+  ["web", "Search the web and read pages", "allow"],
+  ["set_reminders", "Set reminders", "ask"],
+  ["cancel_reminders", "Cancel reminders", "ask"],
+  ["save_notes", "Save notes", "ask"],
+  ["forget", "Forget one memory", "ask"],
+  ["forget_all", "Forget everything", "ask", true],
+  ["save_skills", "Save skills and routines", "ask", true],
+].map(([id, label, choice, locked, warning]) => ({ id, label, choice, locked: !!locked, warning: warning ?? "" }) as BotRule);
+const RULE_FOR: Record<string, string> = { send_email: "send_email", create_calendar_event: "add_events" };
+const withRules = (rules: BotRule[], changed: Record<string, BotRule["choice"]>) => rules.map((r) => ({ ...r, choice: changed[r.id] ?? r.choice }));
+
+// The main bot's chats, memories and tasks have no bot id, as on the real server.
+let bots: Bot[] = [
+  { id: "jarvis", name: "Jarvis", job: "", color: "#2038d6", is_main: true, paused: false, daily_limit_inr: null, spent_today_inr: 4.6, unpriced_calls: 0, rules: RULES },
+  { id: "launch", name: "Launch Bot", job: "Keeps the product launch on schedule and drafts its emails", color: "#e0663f", is_main: false, paused: false, daily_limit_inr: 50, spent_today_inr: 42.3, unpriced_calls: 0, rules: RULES },
+  { id: "inbox", name: "Inbox Bot", job: "Keeps my inbox tidy and sums up what matters", color: "#1a9a8a", is_main: false, paused: true, daily_limit_inr: 25, spent_today_inr: 0, unpriced_calls: 0, rules: RULES },
+];
+const scopeOf = (id: unknown) => (id && !bots.some((b) => b.id === id && b.is_main) ? String(id) : null);
+/** Why this bot can't work right now, if it can't. */
+function botProblem(scope: string | null): string | null {
+  const b = bots.find((x) => (scope ? x.id === scope : x.is_main));
+  if (!b) return "bot not found";
+  if (b.paused) return `${b.name} is paused. Start it again in Bots.`;
+  if (b.daily_limit_inr != null && b.spent_today_inr >= b.daily_limit_inr) return `${b.name} has reached its limit of ₹${b.daily_limit_inr} for today. It can carry on after midnight, or you can raise the limit in Bots.`;
+  return null;
+}
+
 let memories: MemoryItem[] = [
+  ["fact", "Launches go out on Thursdays at 11:00 am.", "chat", 3, "launch"],
+  ["person", "Rahul reviews anything customers will read.", "chat", 6, "launch"],
   ["preference", "You prefer trains to flights when the trip is under 12 hours.", "chat", 2],
   ["person", "Nisha runs the vendor contracts.", "chat", 4],
   ["person", "Arjun is your landlord. Rent goes out on the 1st.", "chat", 9],
   ["goal", "You want to run a half marathon in March.", "chat", 12],
   ["fact", "You’re vegetarian and allergic to peanuts.", "manual", 20],
   ["episode", "You visited Goa with your sister last year and liked Assagao.", "chat", 31],
-].map(([kind, content, source, days], i) => ({
+].map(([kind, content, source, days, bot], i) => ({
   id: `mem-${i}`, kind: kind as string, content: content as string, source: source as string,
-  importance: 0.7, confidence: 0.9, created_at: ago((days as number) * DAY), updated_at: null,
+  importance: 0.7, confidence: 0.9, created_at: ago((days as number) * DAY), updated_at: null, bot_id: (bot as string | undefined) ?? null,
 }));
 
-type Chat = { id: string; title: string; updated_at: string; messages: ChatMessage[] };
+type Chat = { id: string; title: string; updated_at: string; messages: ChatMessage[]; bot?: string | null };
 const chat = (id: string, title: string, updated_at: string, ...said: string[]): Chat => ({
   id, title, updated_at, messages: said.map((content, i) => ({ id: `${id}-${i}`, role: i % 2 ? "assistant" : "user", content })),
 });
 let chats: Chat[] = [
+  { ...chat("launch-email", "Launch email draft", ago(2 * 60 * MIN), "Where are we with the launch email?", "The draft is ready. Rahul reviews it on Monday, and it goes out on Thursday at 11:00 am."), bot: "launch" },
   chat("goa-trains", "Trains to Goa in March", ago(40 * MIN), "Which trains go from Bangalore to Goa on 13 March?",
     "The evening sleeper fits your day best: it leaves at 8:10 pm and arrives by 10 am.\n\nSources: [Train timetable](https://example.com/trains)",
     "Is it cheaper than flying?", "Yes, by about ₹2,900 each way for a sleeper berth."),
@@ -79,7 +115,7 @@ const step = (name: string, model_tier: ModelTier, tokens: number, status: TaskS
 });
 function task(id: string, title: string, status: TaskStatus, created_at: string, steps: TaskStepItem[], more: Partial<TaskItem> = {}): TaskItem {
   return withTotals({
-    id, title, request: title, status, bot_id: null, source: "web", result: null, error: null, sources: [], tokens: 0, cost_usd: 0,
+    id, title, request: title, status, bot_id: null, source: "web", skill_id: null, result: null, error: null, sources: [], tokens: 0, cost_usd: 0,
     steps: steps.map((s, idx) => ({ ...s, idx })), pending_action: null, created_at, updated_at: created_at, started_at: created_at,
     finished_at: status === "done" || status === "failed" ? created_at : null, ...more,
   });
@@ -89,7 +125,7 @@ function withTotals(t: TaskItem): TaskItem {
   return { ...t, tokens, cost_usd: tokens * 0.0000009 };
 }
 
-// The ids match the ones the Files and Skills screens link to (lib/preview.tsx).
+// The ids match the ones the Files screen links to (lib/preview.tsx).
 let tasks: TaskItem[] = [
   task("arjun", "Reply to Arjun about the rent", "waiting", ago(20 * MIN),
     [step("Plan the steps", "big", 980), step("Read the thread", "small", 620, "done", "search_email"), step("Draft a reply", "small", 540), step("Send it", "none", 0, "waiting", "send_email")],
@@ -109,6 +145,9 @@ let tasks: TaskItem[] = [
   task("goa", "Plan the Goa trip for March", "running", ago(2 * MIN),
     [step("Plan the steps", "big", 1900), step("Compare train times", "small", 820, "running", "web_search"), step("Check your calendar", "none", 0, "pending"), step("Draft the itinerary", "small", 1450, "pending")],
     { sources: ["Train timetables for Bangalore to Goa", "Memory: you’d rather take the train"] }),
+  task("launch-brief", "Draft the launch email", "done", ago(3 * 60 * MIN),
+    [step("Plan the steps", "big", 900), step("Read the brief", "small", 700), step("Write the draft", "small", 820)],
+    { bot_id: "launch", result: "The draft is ready for Rahul to review.", sources: ["The launch brief"] }),
   task("dentist", "Find a dentist nearby", "failed", ago(DAY),
     [step("Plan the steps", "big", 980), step("Read clinic websites", "small", 410, "failed", "read_page"), step("Compare opening hours", "small", 360, "pending")],
     { error: "The clinic’s website didn’t load after three tries.", sources: ["Three clinic websites, one of which didn’t load"] }),
@@ -118,6 +157,28 @@ let tasks: TaskItem[] = [
   task("laptops", "Compare three laptops under ₹80,000", "done", ago(4 * DAY),
     [step("Plan the steps", "big", 1300), step("Read three product pages", "small", 1240, "done", "read_page"), step("Write the comparison", "small", 560)],
     { result: "Best for travel: Nimbus 13, at 1.1 kg with a 13-hour battery.\nBest screen: Vector 15.\n\nSources: [Laptop reviews](https://example.com/laptops)", sources: ["Three product pages", "Two review sites"] }),
+];
+
+/** The next time it runs, on this device's clock. */
+function nextRun(schedule: Skill["schedule"], paused: boolean): string | null {
+  if (!schedule || paused) return null;
+  const [h = 0, m = 0] = schedule.time.split(":").map(Number);
+  for (let i = 0; i < 8; i++) {
+    const d = new Date();
+    d.setDate(d.getDate() + i);
+    d.setHours(h, m, 0, 0);
+    if (d.getTime() > Date.now() && schedule.days.includes((d.getDay() + 6) % 7)) return d.toISOString();
+  }
+  return null;
+}
+const skill = (id: string, name: string, instructions: string, more: Partial<Skill>): Skill => {
+  const s = { id, name, instructions, bot_id: null, steps: [], schedule: null, paused: false, next_run_at: null, last_run_at: null, last_task_id: null, last_error: null, runs: 0, ...more };
+  return { ...s, next_run_at: nextRun(s.schedule, s.paused) };
+};
+let skills: Skill[] = [
+  skill("sk-bills", "Bills due this week", "Find bills in my email that are due in the next 7 days. List each one with its amount and date.", { steps: ["Search mail for bills", "List the due dates"], schedule: { days: [0], time: "09:00" }, runs: 6, last_run_at: ago(DAY + 60 * MIN), last_task_id: "bills" }),
+  skill("sk-inbox", "Sum up unread email", "Read my unread email and tell me what matters, in at most 8 lines.", { bot_id: "inbox", schedule: { days: [0, 1, 2, 3, 4], time: "08:00" }, runs: 14, last_run_at: ago(2 * DAY), last_error: "Skipped, because its bot is paused." }),
+  skill("sk-launch", "Launch checklist", "Go through the launch checklist and tell me what is still open and who owns it.", { bot_id: "launch", runs: 3, last_run_at: ago(3 * DAY) }),
 ];
 
 let telegram: TelegramStatus = { linked: false, status: null, username: null };
@@ -134,9 +195,9 @@ const MODEL_LIST: Record<string, string[]> = {
 
 // Same prices and limits as python/jarvis_ai/billing/plans.py.
 const PLANS: Plan[] = [
-  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 1 },
-  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10 },
-  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 5 },
+  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 1, routines: 2 },
+  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10 },
+  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 5, routines: 30 },
 ];
 let plan: Plan["id"] = "free";
 let buying: Plan["id"] = "free";
@@ -240,10 +301,12 @@ const events = (run: (send: (event: unknown) => void) => Promise<void>, signal?:
   return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
 };
 
-function streamReply(message: string, conversationId: string | null): Response {
+function streamReply(message: string, conversationId: string | null, botId: string | null): Response {
   return events(async (send) => {
     await pause(500);
     if (/show an error/i.test(message)) return send({ type: "error", error: "This is a sample error. Jarvis couldn’t answer.", status_code: 502 });
+    const problem = botProblem(botId);
+    if (problem) return send({ type: "error", error: problem, status_code: 409 });
     const limit = limitReached("messages");
     if (limit) return send({ type: "error", error: limit, status_code: 402 });
     used.messages += 1;
@@ -254,7 +317,7 @@ function streamReply(message: string, conversationId: string | null): Response {
     }
     let c = chats.find((x) => x.id === conversationId);
     if (!c) {
-      c = { id: newId("chat"), title: message.slice(0, 60), updated_at: "", messages: [] };
+      c = { id: newId("chat"), title: message.slice(0, 60), updated_at: "", messages: [], bot: botId };
       chats = [c, ...chats];
     }
     c.updated_at = ago(0);
@@ -294,13 +357,15 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       return json(settings);
     case "conversations":
       if (id) return json(chats.find((c) => c.id === id)?.messages ?? []);
-      return json(chats.map((c) => ({ id: c.id, title: c.title, created_at: c.updated_at, updated_at: c.updated_at })));
+      return json(chats.filter((c) => (c.bot ?? null) === scopeOf(url.searchParams.get("bot_id"))).map((c) => ({ id: c.id, title: c.title, created_at: c.updated_at, updated_at: c.updated_at })));
     case "chat":
-      return streamReply(String(body.message), body.conversation_id as string | null);
+      return streamReply(String(body.message), body.conversation_id as string | null, scopeOf(body.bot_id));
     case "actions": {
       const yes = action === "approve";
       const owner = tasks.find((t) => t.pending_action?.action_id === id);
       if (owner) {
+        const rule = RULE_FOR[owner.pending_action?.tool_name ?? ""];
+        if (yes && body.always && rule) bots = bots.map((b) => ((owner.bot_id ? b.id === owner.bot_id : b.is_main) ? { ...b, rules: withRules(b.rules, { [rule]: "allow" }) } : b));
         const steps = owner.steps.map((s) => (s.status === "waiting" ? { ...s, status: yes ? ("running" as const) : ("skipped" as const) } : s));
         change(owner.id, (t) => ({ ...t, status: yes ? "running" : "cancelled", steps, pending_action: null }));
       }
@@ -310,8 +375,9 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       if (id === "export") return json({ memories });
       if (method === "DELETE") {
         const before = memories.length;
-        memories = id ? memories.filter((m) => m.id !== id) : [];
-        return id ? nothing() : json({ deleted: before });
+        const only = scopeOf(url.searchParams.get("bot_id"));
+        memories = memories.filter((m) => (id ? m.id !== id : only !== null && m.bot_id !== only));
+        return id ? nothing() : json({ deleted: before - memories.length });
       }
       if (method === "PATCH") {
         memories = memories.map((m) => (m.id === id ? { ...m, content: String(body.content), updated_at: ago(0) } : m));
@@ -319,7 +385,8 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       }
       const kind = url.searchParams.get("kind");
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
-      return json(memories.filter((m) => (!kind || m.kind === kind) && m.content.toLowerCase().includes(q)));
+      const bot = scopeOf(url.searchParams.get("bot_id"));
+      return json(memories.filter((m) => m.bot_id === bot && (!kind || m.kind === kind) && m.content.toLowerCase().includes(q)));
     }
     case "channels":
       if (action === "link") {
@@ -364,6 +431,58 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       }
       if (id === "cancel") planCancelled = true;
       return json(billing());
+    case "bots": {
+      if (method === "GET") return json(bots);
+      if (method === "POST") {
+        const made = { is_main: false, paused: false, spent_today_inr: 0, unpriced_calls: 0, rules: RULES, ...body, id: newId("bot") } as Bot;
+        bots = [...bots, made];
+        return json(made, 201);
+      }
+      if (method === "DELETE") {
+        bots = bots.filter((b) => b.id !== id);
+        chats = chats.filter((c) => c.bot !== id);
+        tasks = tasks.filter((t) => t.bot_id !== id);
+        memories = memories.filter((m) => m.bot_id !== id);
+        skills = skills.filter((s) => s.bot_id !== id);
+        return nothing();
+      }
+      bots = bots.map((b) => (b.id === id ? { ...b, ...body, rules: withRules(b.rules, (body.rules ?? {}) as Record<string, BotRule["choice"]>) } : b));
+      return json(bots.find((b) => b.id === id));
+    }
+    case "skills": {
+      if (!id && method === "GET") return json(skills);
+      const old = skills.find((s) => s.id === id);
+      if (id && !old) return fail(404, "That skill doesn’t exist any more.");
+      if (method === "DELETE") {
+        skills = skills.filter((s) => s.id !== id);
+        return nothing();
+      }
+      if (old && action === "run") {
+        const problem = botProblem(old.bot_id);
+        if (problem) return fail(409, problem);
+        const limit = limitReached("tasks");
+        if (limit) return fail(402, limit);
+        used.tasks += 1;
+        const names = old.steps.length ? old.steps : ["Plan the steps", "Do the work"];
+        const made = task(newId("task"), old.name, "running", ago(0), names.map((n, i) => step(n, i || old.steps.length ? "small" : "big", 600, i ? "pending" : "running")),
+          { request: old.instructions, sources: ["Your skill"], bot_id: old.bot_id, source: "skill", skill_id: old.id });
+        tasks = [made, ...tasks];
+        skills = skills.map((s) => (s.id === id ? { ...s, runs: s.runs + 1, last_run_at: ago(0), last_task_id: made.id, last_error: null } : s));
+        return json(made, 201);
+      }
+      const next = { ...(old ?? skill(newId("skill"), "", "", {})), ...body, ...(body.bot_id !== undefined && { bot_id: scopeOf(body.bot_id) }) } as Skill;
+      if (skills.some((s) => s.id !== next.id && s.bot_id === next.bot_id && s.name.toLowerCase() === next.name.toLowerCase())) return fail(409, `This bot already has a skill called “${next.name}”.`);
+      const isOn = (s: Skill) => !!s.schedule && !s.paused;
+      const room = billing();
+      const allowed = PLANS.find((p) => p.id === (room.own_key_needed ? "free" : plan))!;
+      if (isOn(next) && !(old && isOn(old)) && skills.filter((s) => s.id !== next.id && isOn(s)).length >= allowed.routines) {
+        return fail(402, `The ${allowed.name} plan runs up to ${allowed.routines} routines at a time. Pause one, or change plan in Settings, Plans.`);
+      }
+      if (!next.schedule) next.paused = false;
+      next.next_run_at = nextRun(next.schedule, next.paused);
+      skills = old ? skills.map((s) => (s.id === id ? next : s)) : [...skills, next];
+      return json(next, old ? 200 : 201);
+    }
     case "notifications":
       return json(notifications);
     case "reminders":
@@ -372,11 +491,13 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       return json(usage(Number(url.searchParams.get("days")) || 14));
     case "tasks": {
       if (!id && method === "POST") {
+        const problem = botProblem(scopeOf(body.bot_id));
+        if (problem) return fail(409, problem);
         const limit = limitReached("tasks");
         if (limit) return fail(402, limit);
         used.tasks += 1;
         const made = task(newId("task"), String(body.request), "running", ago(0),
-          [step("Plan the steps", "big", 1200, "running"), step("Do the work", "small", 900, "pending"), step("Write it up", "small", 600, "pending")], { sources: ["Your request"] });
+          [step("Plan the steps", "big", 1200, "running"), step("Do the work", "small", 900, "pending"), step("Write it up", "small", 600, "pending")], { sources: ["Your request"], bot_id: scopeOf(body.bot_id) });
         tasks = [made, ...tasks];
         return json(made, 201);
       }

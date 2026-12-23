@@ -51,6 +51,7 @@ export type MemoryItem = {
   confidence: number;
   created_at: string;
   updated_at: string | null;
+  bot_id: string | null;
 };
 
 export type TelegramStatus = { linked: boolean; status: string | null; username: string | null };
@@ -191,10 +192,13 @@ export const updateSettings = (patch: UserSettingsPatch) =>
 
 // ---------- conversations + chat ----------
 
-export async function fetchConversations(): Promise<Conversation[]> {
+const withBot = (path: string, botId = "") => (botId ? `${path}?bot_id=${encodeURIComponent(botId)}` : path);
+
+/** One bot's chats. No bot = the main one. */
+export async function fetchConversations(botId = ""): Promise<Conversation[]> {
   const rows = await request<{ id: string; title?: string | null; created_at: string; updated_at: string }[]>(
     "GET",
-    "/api/v1/conversations",
+    withBot("/api/v1/conversations", botId),
     "Couldn’t load your chats.",
   );
   return (rows ?? []).map((c) => ({ id: c.id, title: c.title || "New chat", updatedAt: c.updated_at || c.created_at }));
@@ -228,11 +232,12 @@ export async function streamChat(
   message: string,
   conversationId: string | null,
   onText: (text: string) => void,
+  botId = "",
 ): Promise<StreamResult> {
   const res = await callApi("/api/v1/chat/stream", {
     method: "POST",
     headers: headers(true),
-    body: JSON.stringify({ message, conversation_id: conversationId }),
+    body: JSON.stringify({ message, conversation_id: conversationId, bot_id: botId || null }),
   });
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) throw new Error(errorMessage(await parse(res), "Jarvis couldn’t answer. Try again."));
@@ -244,6 +249,7 @@ export async function streamChat(
   let full = "";
   let convId = conversationId;
   let pendingAction: PendingAction | null = null;
+  let finished = false;
 
   for (;;) {
     const { done, value } = await reader.read();
@@ -264,6 +270,7 @@ export async function streamChat(
         full += ev.content;
         onText(full);
       } else if (ev.type === "done" || ev.type === "confirm_required") {
+        finished = true;
         if (ev.conversation_id) convId = ev.conversation_id;
         pendingAction = asPending(ev.pending_action) ?? pendingAction;
       } else if (ev.type === "error") {
@@ -272,15 +279,17 @@ export async function streamChat(
       }
     }
   }
+  if (!finished) throw new Error("The reply was cut off. Try again.");
   return { conversationId: convId, message: full, pendingAction };
 }
 
-export const approveAction = (id: string) =>
+/** always = also stop asking about this kind of action, for the bot that asked. */
+export const approveAction = (id: string, always = false) =>
   request<{ message: string; conversation_id: string; task_id?: string | null; pending_action?: PendingAction | null }>(
     "POST",
     `/api/v1/actions/${encodeURIComponent(id)}/approve`,
     "Couldn’t approve that.",
-    {},
+    { always },
   );
 export const rejectAction = (id: string) =>
   request<{ message?: string }>("POST", `/api/v1/actions/${encodeURIComponent(id)}/reject`, "Couldn’t cancel that.", {});
@@ -295,26 +304,37 @@ export function toolLabel(toolName: string): string {
     forget_all_memories: "Forget everything",
     send_email: "Send this email",
     create_calendar_event: "Add this to your calendar",
+    save_skill: "Save this skill",
+    web_search: "Search the web",
+    read_page: "Read this page",
+    search_email: "Search your email",
+    read_email: "Read this email",
+    list_calendar_events: "Look at your calendar",
   };
   return names[toolName] ?? toolName.replace(/_/g, " ");
 }
+
+/** These ask every time; the server refuses to change that. */
+export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill"].includes(toolName);
 
 export const actionLabel = (a: PendingAction): string => toolLabel(a.tool_name);
 
 // ---------- memory ----------
 
-export function fetchMemories(kind = "", q = ""): Promise<MemoryItem[]> {
+export function fetchMemories(kind = "", q = "", botId = ""): Promise<MemoryItem[]> {
   const p = new URLSearchParams();
   if (kind) p.set("kind", kind);
   if (q) p.set("q", q);
+  if (botId) p.set("bot_id", botId);
   const s = p.toString();
   return request<MemoryItem[]>("GET", `/api/v1/memories${s ? `?${s}` : ""}`, "Couldn’t load your memory.");
 }
 export const updateMemory = (id: string, content: string) =>
   request<MemoryItem>("PATCH", `/api/v1/memories/${id}`, "Couldn’t save that change.", { content });
 export const deleteMemory = (id: string) => request<null>("DELETE", `/api/v1/memories/${id}`, "Couldn’t forget that.");
-export const forgetAllMemories = () =>
-  request<{ deleted?: number }>("DELETE", "/api/v1/memories", "Couldn’t forget everything.").then((d) => Number(d?.deleted ?? 0));
+/** One bot's memories, or everything saved about you by any bot. */
+export const forgetAllMemories = (botId = "") =>
+  request<{ deleted?: number }>("DELETE", withBot("/api/v1/memories", botId), "Couldn’t forget everything.").then((d) => Number(d?.deleted ?? 0));
 export const exportMemories = () =>
   request<{ memories: MemoryItem[] }>("GET", "/api/v1/memories/export", "Couldn’t export your memory.");
 
@@ -349,7 +369,7 @@ export const deleteModelKey = (provider: ModelProvider) =>
   request<ModelKeys>("DELETE", `/api/v1/model-keys/${provider}`, "Couldn’t remove that key.");
 
 export type PaidPlan = "own_key" | "pro";
-export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number };
+export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number };
 export type Used = { used: number; limit: number };
 export type Billing = {
   payments: boolean;
@@ -383,6 +403,58 @@ export const fetchUsage = (days = 14) =>
     "Couldn’t load usage.",
   );
 
+// ---------- bots ----------
+
+export type Bot = {
+  id: string;
+  name: string;
+  job: string;
+  color: string;
+  is_main: boolean;
+  paused: boolean;
+  daily_limit_inr: number | null;
+  spent_today_inr: number;
+  unpriced_calls: number;
+  rules: BotRule[];
+};
+export type RuleChoice = "allow" | "ask" | "never";
+export type BotRule = { id: string; label: string; choice: RuleChoice; locked: boolean; warning: string };
+export type BotFields = Pick<Bot, "name" | "job" | "color" | "daily_limit_inr">;
+
+/** The main bot comes first. */
+export const fetchBots = () => request<Bot[]>("GET", "/api/v1/bots", "Couldn’t load your bots.");
+export const createBot = (bot: BotFields) => request<Bot>("POST", "/api/v1/bots", "Couldn’t create that bot.", bot);
+export const updateBot = (id: string, patch: Partial<BotFields & { paused: boolean; rules: Record<string, RuleChoice> }>) =>
+  request<Bot>("PATCH", `/api/v1/bots/${encodeURIComponent(id)}`, "Couldn’t save that bot.", patch);
+export const deleteBot = (id: string) => request<null>("DELETE", `/api/v1/bots/${encodeURIComponent(id)}`, "Couldn’t delete that bot.");
+
+// ---------- skills and routines ----------
+
+/** days: 0 = Monday. time: HH:MM in the user's time zone. */
+export type Schedule = { days: number[]; time: string };
+export type Skill = {
+  id: string;
+  bot_id: string | null;
+  name: string;
+  instructions: string;
+  steps: string[];
+  schedule: Schedule | null;
+  paused: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  last_task_id: string | null;
+  last_error: string | null;
+  runs: number;
+};
+export type SkillFields = Pick<Skill, "name" | "instructions" | "steps" | "schedule">;
+
+export const fetchSkills = () => request<Skill[]>("GET", "/api/v1/skills", "Couldn’t load your skills.");
+export const createSkill = (skill: SkillFields & { bot_id: string | null }) => request<Skill>("POST", "/api/v1/skills", "Couldn’t save that skill.", skill);
+export const updateSkill = (id: string, patch: Partial<SkillFields & { paused: boolean }>) =>
+  request<Skill>("PATCH", `/api/v1/skills/${encodeURIComponent(id)}`, "Couldn’t save that skill.", patch);
+export const deleteSkill = (id: string) => request<null>("DELETE", `/api/v1/skills/${encodeURIComponent(id)}`, "Couldn’t delete that skill.");
+export const runSkill = (id: string) => request<TaskItem>("POST", `/api/v1/skills/${encodeURIComponent(id)}/run`, "Couldn’t start that skill.", {});
+
 // ---------- tasks ----------
 
 export type TaskStatus = "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
@@ -412,6 +484,7 @@ export type TaskItem = {
   status: TaskStatus;
   bot_id: string | null;
   source: string;
+  skill_id: string | null;
   result: string | null;
   error: string | null;
   sources: string[];
@@ -439,8 +512,8 @@ export const fetchTasks = (status?: TaskStatus) =>
   request<TaskItem[]>("GET", `/api/v1/tasks${status ? `?status=${status}` : ""}`, "Couldn’t load your tasks.");
 export const fetchTask = (id: string) =>
   request<TaskItem>("GET", `/api/v1/tasks/${encodeURIComponent(id)}`, "Couldn’t load this task.");
-export const createTask = (text: string) =>
-  request<TaskItem>("POST", "/api/v1/tasks", "Couldn’t start that task.", { request: text });
+export const createTask = (text: string, botId = "") =>
+  request<TaskItem>("POST", "/api/v1/tasks", "Couldn’t start that task.", { request: text, bot_id: botId || null });
 export const cancelTask = (id: string) =>
   request<TaskItem>("POST", `/api/v1/tasks/${encodeURIComponent(id)}/cancel`, "Couldn’t stop the task.", {});
 export const retryTask = (id: string) =>

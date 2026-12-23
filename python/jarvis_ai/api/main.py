@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import asyncpg
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -13,6 +13,10 @@ from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.actions.repository import PendingActionsRepository
 from jarvis_ai.billing import build_billing
 from jarvis_ai.billing.routes import router as billing_router
+from jarvis_ai.bots import build_bots
+from jarvis_ai.skills import Skills, skills_store
+from jarvis_ai.skills.routes import router as skills_router
+from jarvis_ai.bots.routes import router as bots_router, scope_for
 from jarvis_ai.channels.routes import router as channel_router
 from jarvis_ai.channels.service import TelegramService
 from jarvis_ai.config.settings import Settings
@@ -107,6 +111,13 @@ async def lifespan(app: FastAPI):
         jobs = InMemoryJobQueue()
         tasks_store = InMemoryTasksStore()
 
+    saved_skills = skills_store(pool)
+    bots = build_bots(
+        settings, pool, memory=memory, conversations=conversations, tasks=tasks_store, skills=saved_skills
+    )
+    skills = Skills(saved_skills, bots=bots, billing=billing, user_settings=user_settings)
+    app.state.bots = bots
+    app.state.skills = skills
     app.state.db_pool = pool
     app.state.settings = settings
     app.state.google = google
@@ -131,6 +142,8 @@ async def lifespan(app: FastAPI):
         model_keys=model_keys,
         web=web,
         billing=billing,
+        bots=bots,
+        skills=skills,
     )
     task_runner = build_task_runner(
         settings,
@@ -149,10 +162,13 @@ async def lifespan(app: FastAPI):
         model_keys=model_keys,
         web=web,
         billing=billing,
+        bots=bots,
+        skills=skills,
     )
     # With a database the job worker runs tasks; without one they run in this process.
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
-    app.state.tasks = TaskService(tasks_store, task_runner, pending, dispatch, billing)
+    app.state.tasks = TaskService(tasks_store, task_runner, pending, dispatch, billing, bots)
+    skills.tasks = app.state.tasks
     telegram_client = stack.telegram_client if stack is not None else None
     app.state.telegram = None
     app.state.notifier = stack.notifier if stack is not None else None
@@ -194,6 +210,8 @@ app.include_router(tasks_router)
 app.include_router(google_router)
 app.include_router(model_keys_router)
 app.include_router(billing_router)
+app.include_router(bots_router)
+app.include_router(skills_router)
 
 
 def get_orchestrator() -> Orchestrator:
@@ -203,6 +221,8 @@ def get_orchestrator() -> Orchestrator:
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=32000)
     conversation_id: str | None = None
+    # For a new chat. A chat that exists stays with its bot. Empty = the main bot.
+    bot_id: str | None = Field(default=None, max_length=100)
 
 
 class PendingActionResponse(BaseModel):
@@ -339,11 +359,15 @@ class MessageItem(BaseModel):
 
 @app.get("/api/v1/conversations", response_model=list[ConversationSummary])
 async def list_conversations(
+    request: Request,
     x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+    bot_id: str | None = Query(default=None, max_length=100),
 ) -> list[ConversationSummary]:
     user_id = require_user_id(x_user_id)
     orchestrator = get_orchestrator()
-    items = await orchestrator.list_conversations_for_user(user_id)
+    items = await orchestrator.list_conversations_for_user(
+        user_id, bot_id=await scope_for(request, user_id, bot_id)
+    )
     return [ConversationSummary(**item) for item in items]
 
 
@@ -367,7 +391,9 @@ async def chat(
 ) -> ChatResponse:
     user_id = require_user_id(x_user_id) if getattr(app.state, "db_pool", None) else x_user_id
     orchestrator = get_orchestrator()
-    result = await orchestrator.chat(req.message, req.conversation_id, user_id=user_id or None)
+    result = await orchestrator.chat(
+        req.message, req.conversation_id, user_id=user_id or None, bot_id=req.bot_id
+    )
     status_code = result.pop("status_code", None)
     if status_code:
         raise HTTPException(status_code=status_code, detail=result.get("error", "error"))
@@ -384,20 +410,26 @@ async def chat_stream(
 
     async def event_generator() -> AsyncIterator[str]:
         async for payload in orchestrator.stream_chat(
-            req.message, req.conversation_id, user_id=user_id or None
+            req.message, req.conversation_id, user_id=user_id or None, bot_id=req.bot_id
         ):
             yield f"data: {payload}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
+class ApproveRequest(BaseModel):
+    always: bool = False  # also stop asking about this kind of action, for this bot
+
+
 @app.post("/api/v1/actions/{action_id}/approve", response_model=ChatResponse)
 async def approve_action(
     action_id: str,
+    body: ApproveRequest | None = None,
     x_user_id: str | None = Header(default=None, alias="X-User-ID"),
 ) -> ChatResponse:
     user_id = require_user_id(x_user_id) if getattr(app.state, "db_pool", None) else x_user_id
-    task_result = await _task_action("approve", action_id, user_id)
+    always = body is not None and body.always
+    task_result = await _task_action("approve", action_id, user_id, always)
     if task_result is not None:
         return ChatResponse(
             message=task_result["message"],
@@ -406,7 +438,7 @@ async def approve_action(
             task_id=task_result["task_id"],
         )
     orchestrator = get_orchestrator()
-    result = await orchestrator.approve_action(action_id, user_id or None)
+    result = await orchestrator.approve_action(action_id, user_id or None, always=always)
     status_code = result.pop("status_code", None)
     if status_code:
         raise HTTPException(status_code=status_code, detail=result.get("error", "error"))
@@ -442,14 +474,14 @@ async def reject_action(
     )
 
 
-async def _task_action(kind: str, action_id: str, user_id: str | None) -> dict | None:
+async def _task_action(kind: str, action_id: str, user_id: str | None, always: bool = False) -> dict | None:
     """Approvals that belong to a background task go to the task service."""
     service: TaskService | None = getattr(app.state, "tasks", None)
     if service is None or not user_id:
         return None
     try:
         if kind == "approve":
-            return await service.approve_action(action_id, user_id)
+            return await service.approve_action(action_id, user_id, always=always)
         return await service.reject_action(action_id, user_id)
     except TaskConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None

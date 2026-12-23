@@ -5,11 +5,14 @@ import {
   UnauthorizedError,
   actionLabel,
   approveAction,
+  canAlwaysAllow,
+  fetchBots,
   fetchConversations,
   fetchMessages,
   rejectAction,
   streamChat,
   withActionId,
+  type Bot,
   type ChatMessage,
   type Conversation,
   type PendingAction,
@@ -22,12 +25,13 @@ type Line = ChatMessage & { pending?: PendingAction | null };
 
 const STARTERS = ["What’s on my plate today?", "What’s in the news today?", "Remind me to drink water at 3 pm", "Remember that I prefer trains to flights", "What is 18% of 2,450?"];
 
-export default function Chat() {
+export default function Chat({ botId }: { botId: string }) {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { signOut } = useAuth();
   const [chats, setChats] = useState<Conversation[]>([]);
+  const [bots, setBots] = useState<Bot[]>([]);
   const [lines, setLines] = useState<Line[]>([]);
   const [draft, setDraft] = useState(params.get("q") ?? "");
   const [busy, setBusy] = useState(false);
@@ -39,6 +43,9 @@ export default function Chat() {
   const sentFromHome = useRef(false);
   const createdHere = useRef<string | null>(null);
 
+  const bot = bots.find((b) => (botId ? b.id === botId : b.is_main));
+  const toBot = botId ? `?bot=${encodeURIComponent(botId)}` : "";
+
   const fail = (e: unknown) => {
     if (e instanceof UnauthorizedError) signOut();
     else {
@@ -48,7 +55,8 @@ export default function Chat() {
   };
 
   useEffect(() => {
-    fetchConversations().then(setChats).catch(fail);
+    fetchConversations(botId).then(setChats).catch(fail);
+    fetchBots().then(setBots).catch(() => {}); // only for names; chat works without them
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -75,7 +83,7 @@ export default function Chat() {
   useEffect(() => {
     if (params.get("send") === "1" && draft.trim() && !sentFromHome.current) {
       sentFromHome.current = true;
-      setParams({}, { replace: true });
+      setParams(botId ? { bot: botId } : {}, { replace: true });
       void send(draft);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -87,34 +95,37 @@ export default function Chat() {
     setDraft("");
     setError("");
     setBusy(true);
-    const botId = `b${Date.now()}`;
-    setLines((l) => [...l, { id: `u${Date.now()}`, role: "user", content: message }, { id: botId, role: "assistant", content: "" }]);
+    const replyId = `b${Date.now()}`;
+    setLines((l) => [...l, { id: `u${Date.now()}`, role: "user", content: message }, { id: replyId, role: "assistant", content: "" }]);
     try {
-      const res = await streamChat(message, convId.current, (t) =>
-        setLines((l) => l.map((x) => (x.id === botId ? { ...x, content: t } : x))),
+      const res = await streamChat(
+        message,
+        convId.current,
+        (t) => setLines((l) => l.map((x) => (x.id === replyId ? { ...x, content: t } : x))),
+        botId,
       );
       const pending = withActionId(res.pendingAction, res.message);
-      setLines((l) => l.map((x) => (x.id === botId ? { ...x, content: res.message || x.content, pending } : x)));
+      setLines((l) => l.map((x) => (x.id === replyId ? { ...x, content: res.message || x.content, pending } : x)));
       if (res.conversationId && res.conversationId !== convId.current) {
         convId.current = res.conversationId;
         createdHere.current = res.conversationId;
-        navigate(`/chat/${res.conversationId}`, { replace: true });
+        navigate(`/chat/${res.conversationId}${toBot}`, { replace: true });
       }
-      fetchConversations().then(setChats).catch(() => {});
+      fetchConversations(botId).then(setChats).catch(() => {});
     } catch (e) {
-      setLines((l) => l.filter((x) => x.id !== botId || x.content));
+      setLines((l) => l.filter((x) => x.id !== replyId || x.content));
       fail(e);
     } finally {
       setBusy(false);
     }
   }
 
-  async function decide(line: Line, yes: boolean) {
+  async function decide(line: Line, yes: boolean, always = false) {
     const a = line.pending;
     if (!a?.action_id) return;
-    setLines((l) => l.map((x) => (x.id === line.id ? { ...x, pending: null } : x)));
+    setLines((l) => l.map((x) => (x.id === line.id ? { ...x, content: `${actionLabel(a)}: you said ${yes ? "yes" : "no"}.`, pending: null } : x)));
     try {
-      const res: { message?: string; pending_action?: PendingAction | null } = yes ? await approveAction(a.action_id) : await rejectAction(a.action_id);
+      const res: { message?: string; pending_action?: PendingAction | null } = yes ? await approveAction(a.action_id, always) : await rejectAction(a.action_id);
       const reply = res.message ?? (yes ? "Done." : "Okay, I won’t do that.");
       setLines((l) => [...l, { id: `r${Date.now()}`, role: "assistant", content: reply, pending: res.pending_action ?? null }]);
     } catch (e) {
@@ -132,12 +143,27 @@ export default function Chat() {
     <main className="page">
       <div className="chat">
         <aside className={`card chat-list${showList ? " open" : ""}`} style={{ padding: 14 }} aria-label="Your chats">
-          <Link to="/chat" className="btn go" style={{ width: "100%", marginBottom: 10 }} onClick={() => setShowList(false)}>
+          {bots.length > 1 && (
+            <select
+              className="field"
+              aria-label="Which bot to chat with"
+              style={{ marginBottom: 10 }}
+              value={bot?.id ?? ""}
+              onChange={(e) => {
+                const next = bots.find((b) => b.id === e.target.value);
+                navigate(next && !next.is_main ? `/chat?bot=${encodeURIComponent(next.id)}` : "/chat");
+              }}
+            >
+              {!bot && <option value="">Choose a bot</option>}
+              {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          )}
+          <Link to={`/chat${toBot}`} className="btn go" style={{ width: "100%", marginBottom: 10 }} onClick={() => setShowList(false)}>
             New chat
           </Link>
           {chats.length === 0 && <p className="muted small" style={{ padding: 10 }}>Your chats appear here.</p>}
           {chats.map((c) => (
-            <Link key={c.id} to={`/chat/${c.id}`} className={c.id === id ? "active" : ""} title={`${c.title}, ${when(c.updatedAt)}`} onClick={() => setShowList(false)}>
+            <Link key={c.id} to={`/chat/${c.id}${toBot}`} className={c.id === id ? "active" : ""} title={`${c.title}, ${when(c.updatedAt)}`} onClick={() => setShowList(false)}>
               {c.title}
             </Link>
           ))}
@@ -155,9 +181,10 @@ export default function Chat() {
           <div className="msgs" aria-live="polite">
             {lines.length === 0 && (
               <div className="empty">
-                <h2>What can I do for you?</h2>
+                <h2>{bot && !bot.is_main ? `What should ${bot.name} do?` : "What can I do for you?"}</h2>
+                {bot?.job && <p className="muted" style={{ marginTop: 6 }}>{bot.job}</p>}
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", marginTop: 18 }}>
-                  {STARTERS.map((s) => (
+                  {(botId ? [] : STARTERS).map((s) => (
                     <button key={s} className="btn quiet" onClick={() => void send(s)}>
                       {s}
                     </button>
@@ -186,6 +213,11 @@ export default function Chat() {
                       <button className="btn go" onClick={() => void decide(m, true)} disabled={!m.pending.action_id}>
                         Yes, do it
                       </button>
+                      {canAlwaysAllow(m.pending.tool_name) && (
+                        <button className="btn quiet" onClick={() => void decide(m, true, true)} disabled={!m.pending.action_id}>
+                          Yes, and don’t ask again
+                        </button>
+                      )}
                       <button className="btn quiet" onClick={() => void decide(m, false)} disabled={!m.pending.action_id}>
                         Not now
                       </button>
@@ -204,8 +236,8 @@ export default function Chat() {
           <form className="composer" onSubmit={submit}>
             <input
               className="field"
-              aria-label="Message Jarvis"
-              placeholder="Message Jarvis"
+              aria-label={`Message ${bot?.name ?? "Jarvis"}`}
+              placeholder={`Message ${bot?.name ?? "Jarvis"}`}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               autoFocus

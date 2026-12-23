@@ -16,6 +16,7 @@ def _row_to_conversation(row: asyncpg.Record) -> Conversation:
         title=row["title"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
+        bot_id=row["bot_id"],
     )
 
 
@@ -46,16 +47,18 @@ class ConversationsRepository:
         *,
         channel: str = "web",
         channel_chat_id: str | None = None,
+        bot_id: str | None = None,
     ) -> str:
         row = await self._pool.fetchrow(
             """
-            INSERT INTO conversations (user_id, channel, channel_chat_id)
-            VALUES ($1, $2, $3)
+            INSERT INTO conversations (user_id, channel, channel_chat_id, bot_id)
+            VALUES ($1, $2, $3, $4)
             RETURNING id::text
             """,
             user_id,
             channel,
             channel_chat_id,
+            bot_id,
         )
         assert row is not None
         return str(row["id"])
@@ -82,7 +85,7 @@ class ConversationsRepository:
     async def get_conversation(self, user_id: str, conversation_id: str) -> Conversation | None:
         row = await self._pool.fetchrow(
             """
-            SELECT id, user_id, title, created_at, updated_at
+            SELECT id, user_id, title, created_at, updated_at, bot_id
             FROM conversations
             WHERE user_id = $1 AND id = $2::uuid
             """,
@@ -202,16 +205,34 @@ class ConversationsRepository:
             return None
         return str(value)
 
-    async def list_conversations(self, user_id: str, limit: int = 20) -> list[Conversation]:
+    async def delete_for_bot(self, user_id: str, bot_id: str) -> None:
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                """
+                DELETE FROM pending_actions
+                WHERE user_id = $1 AND conversation_id IN (
+                    SELECT id::text FROM conversations WHERE user_id = $1 AND bot_id = $2
+                )
+                """,
+                user_id,
+                bot_id,
+            )
+            await conn.execute("DELETE FROM conversations WHERE user_id = $1 AND bot_id = $2", user_id, bot_id)
+
+    async def list_conversations(
+        self, user_id: str, limit: int = 20, bot_id: str | None = None
+    ) -> list[Conversation]:
+        """One bot's chats. None = the main bot's."""
         rows = await self._pool.fetch(
             """
-            SELECT id, user_id, title, created_at, updated_at
+            SELECT id, user_id, title, created_at, updated_at, bot_id
             FROM conversations
-            WHERE user_id = $1
+            WHERE user_id = $1 AND bot_id IS NOT DISTINCT FROM $3::text
             ORDER BY updated_at DESC
             LIMIT $2
             """,
             user_id,
             limit,
+            bot_id,
         )
         return [_row_to_conversation(row) for row in rows]

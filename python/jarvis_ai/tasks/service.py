@@ -1,11 +1,15 @@
 """Start, cancel, retry and approve tasks. The runner does the work; this decides when."""
 
+from __future__ import annotations
+
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 
-from jarvis_ai.tasks.models import ACTIVE_STATUSES, Task
+from jarvis_ai.bots import BotUnavailable
+from jarvis_ai.policy.rules import always_problem
+from jarvis_ai.tasks.models import ACTIVE_STATUSES, StepSpec, Task
 from jarvis_ai.tasks.planner import short_title
 from jarvis_ai.tasks.runner import TaskRunner
 
@@ -66,12 +70,13 @@ class TaskRunHandler:
 
 
 class TaskService:
-    def __init__(self, store, runner: TaskRunner, pending_actions, dispatch: Dispatch, billing=None) -> None:
+    def __init__(self, store, runner: TaskRunner, pending_actions, dispatch: Dispatch, billing=None, bots=None) -> None:
         self.store = store
         self._runner = runner
         self._pending = pending_actions
         self._dispatch = dispatch
         self._billing = billing
+        self._bots = bots
 
     async def create(
         self,
@@ -80,10 +85,19 @@ class TaskService:
         *,
         bot_id: str | None = None,
         source: str = "user",
+        title: str | None = None,
+        steps: list[StepSpec] | None = None,
+        skill_id: str | None = None,
     ) -> Task:
+        """With steps, the planning call is skipped."""
         text = request.strip()
+        scope = await self._check_bot(user_id, bot_id)
         await self._count(user_id, "task")
-        task = await self.store.create(user_id, short_title(text), text, bot_id=bot_id, source=source)
+        task = await self.store.create(
+            user_id, title or short_title(text), text, bot_id=scope, source=source, skill_id=skill_id
+        )
+        if steps:
+            await self.store.add_steps(task.id, steps)
         await self._dispatch(task)
         return task
 
@@ -112,6 +126,7 @@ class TaskService:
         task = await self._require(user_id, task_id)
         if task.status != "failed":
             raise TaskConflict("only a stopped task can be tried again")
+        await self._check_bot(user_id, task.bot_id)
         await self._count(user_id, "retry")
         for step in task.steps:
             if step.status == "failed":
@@ -122,16 +137,26 @@ class TaskService:
         await self._dispatch(task)
         return task
 
-    async def approve_action(self, action_id: str, user_id: str) -> dict | None:
-        """Approve a task's waiting step. Returns None when the action is not a task's."""
+    async def approve_action(self, action_id: str, user_id: str, *, always: bool = False) -> dict | None:
+        """Approve a task's waiting step. always = and stop asking about this kind of action. Returns None when the action is not a task's."""
         record = await self._task_action(action_id, user_id)
         if record is None:
             return None
         if record.status != "pending":
             raise TaskConflict(f"action already {record.status}")
+        if always and (problem := always_problem(record.tool_name)):
+            raise TaskConflict(problem)
+        task = await self.store.get(user_id, record.task_id)
+        if task is not None:
+            try:
+                await self._check_bot(user_id, task.bot_id)
+            except BotUnavailable as exc:
+                raise TaskConflict(str(exc)) from exc
         if not await self._pending.set_status(action_id, user_id, "executing"):
             raise TaskConflict("action already resolved")
         try:
+            if always and self._bots is not None and task is not None:
+                await self._bots.always_allow(user_id, task.bot_id, record.tool_name)
             outcome = await self._runner.resume_after_approval(record)
         except LookupError as exc:
             await self._pending.set_status(action_id, user_id, "expired", only_if="executing")
@@ -180,6 +205,12 @@ class TaskService:
         if record is None or not getattr(record, "task_id", None):
             return None
         return record
+
+    async def _check_bot(self, user_id: str, bot_id: str | None) -> str | None:
+        """What the task is filed under. Raises LookupError or BotUnavailable if the bot can't take it."""
+        if self._bots is None or not user_id:
+            return bot_id
+        return (await self._bots.ready(user_id, bot_id)).scope
 
     async def _count(self, user_id: str, kind: str) -> None:
         """Raises PlanLimitError once the user's plan has none left today."""

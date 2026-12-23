@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from jarvis_ai.billing.plans import PlanLimitError
+from jarvis_ai.bots import BotUnavailable
 from jarvis_ai.tasks.models import FINAL_STATUSES, Task, TaskStep
 from jarvis_ai.tasks.service import TaskConflict, TaskService
 
@@ -55,6 +56,7 @@ class TaskOut(BaseModel):
     status: str
     bot_id: str | None = None
     source: str
+    skill_id: str | None = None
     result: str | None = None
     error: str | None = None
     sources: list[str]
@@ -102,6 +104,7 @@ def task_out(task: Task) -> TaskOut:
         status=task.status,
         bot_id=task.bot_id,
         source=task.source,
+        skill_id=task.skill_id,
         result=task.result,
         error=task.error,
         sources=task.sources,
@@ -149,6 +152,10 @@ async def create_task(
         task = await _service(request).create(user_id, body.request, bot_id=body.bot_id)
     except PlanLimitError as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from None
+    except LookupError:
+        raise HTTPException(status_code=404, detail="bot not found") from None
+    except BotUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     return task_out(task)
 
 
@@ -200,6 +207,8 @@ async def retry_task(
         return task_out(await _service(request).retry(user_id, task_id))
     except PlanLimitError as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from None
+    except BotUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except LookupError:
         raise HTTPException(status_code=404, detail="task not found") from None
     except TaskConflict as exc:

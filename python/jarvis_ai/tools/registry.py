@@ -15,6 +15,7 @@ from jarvis_ai.tools.remember_fact import remember_fact_tool
 from jarvis_ai.tools.save_note import save_note_tool
 from jarvis_ai.tools.search_memory import search_memory_tool
 from jarvis_ai.tools.set_reminder import set_reminder_tool
+from jarvis_ai.tools.skill_tools import skill_tools
 from jarvis_ai.tools.snooze_reminder import snooze_reminder_tool
 from jarvis_ai.tools.web_tools import web_tools
 
@@ -49,9 +50,9 @@ class ToolRegistry:
             raise ToolNotFoundError(name)
         return await tool.execute(args, ctx)
 
-    def schemas_for_llm(self) -> list[dict[str, Any]]:
+    def schemas_for_llm(self, hidden: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
         """OpenAI-compatible tool definitions for the agent loop (Phase 2.4)."""
-        return [tool.to_openai_schema() for tool in self.list_tools()]
+        return [tool.to_openai_schema() for tool in self.list_tools() if tool.name not in hidden]
 
 
 def build_default_registry(*, google: bool = False, web: bool = False) -> ToolRegistry:
@@ -68,6 +69,8 @@ def build_default_registry(*, google: bool = False, web: bool = False) -> ToolRe
     registry.register(search_memory_tool())
     registry.register(forget_memory_tool())
     registry.register(forget_all_memories_tool())
+    for tool in skill_tools():
+        registry.register(tool)
     if google:
         for tool in google_tools():
             registry.register(tool)

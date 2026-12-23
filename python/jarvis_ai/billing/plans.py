@@ -23,10 +23,11 @@ class Plan:
     id: str
     name: str
     price_inr: int  # per month
-    messages: int  # these are all per day
+    messages: int  # per day, like the next three
     searches: int
     tasks: int
     retries: int
+    routines: int  # turned on at the same time, not per day
 
     def limit(self, kind: str) -> int:
         return {"message": self.messages, "search": self.searches, "task": self.tasks, "retry": self.retries}[kind]
@@ -35,10 +36,10 @@ class Plan:
 PLANS = {
     p.id: p
     for p in (
-        Plan("free", "Free", 0, messages=20, searches=3, tasks=1, retries=3),
+        Plan("free", "Free", 0, messages=20, searches=3, tasks=1, retries=3, routines=2),
         # The higher limits only apply while the user's own key is in use; see Billing.allowance.
-        Plan("own_key", "Own key", 199, messages=300, searches=20, tasks=10, retries=20),
-        Plan("pro", "Pro", 499, messages=100, searches=20, tasks=5, retries=10),
+        Plan("own_key", "Own key", 199, messages=300, searches=20, tasks=10, retries=20, routines=10),
+        Plan("pro", "Pro", 499, messages=100, searches=20, tasks=5, retries=10, routines=30),
     )
 }
 FREE = PLANS["free"]

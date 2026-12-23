@@ -72,6 +72,17 @@ class Billing:
             raise PlanLimitError(f"{words} Its higher limits need your own API key: turn it on in Settings, AI model.")
         raise PlanLimitError(f"{words} You get more after midnight, or you can change plan in Settings, Plans.")
 
+    async def check_routines(self, user_id: str, active: int) -> None:
+        """Raises PlanLimitError when there is no room for one more."""
+        if not self._limits_on:
+            return
+        plan, allowance = await self.allowance(user_id)
+        if active >= allowance.routines:
+            words = f"The {plan.name} plan runs up to {allowance.routines} routines at a time."
+            if plan.id == "own_key" and allowance is FREE:
+                words = f"You can run {allowance.routines} routines until your own API key is turned on in Settings, AI model."
+            raise PlanLimitError(f"{words} Pause one, or change plan in Settings, Plans.")
+
     async def give_back(self, ticket: Ticket | None) -> None:
         if ticket is not None:
             await self._store.give_back(ticket.user_id, ticket.day, ticket.kind)
@@ -142,6 +153,7 @@ class Billing:
                     "messages": p.messages,
                     "searches": p.searches,
                     "tasks": p.tasks,
+                    "routines": p.routines,
                 }
                 for p in PLANS.values()
             ],

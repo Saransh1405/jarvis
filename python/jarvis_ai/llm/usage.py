@@ -26,6 +26,7 @@ class UsageScope:
     user_id: str | None = None
     conversation_id: str | None = None
     task_id: str | None = None
+    bot_id: str | None = None  # None = the main bot
 
 
 _scope: ContextVar[UsageScope] = ContextVar("jarvis_usage_scope", default=UsageScope())

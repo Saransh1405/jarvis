@@ -1,0 +1,76 @@
+"""What each bot may do without asking. The user picks allow, ask or never for each action."""
+
+from dataclasses import dataclass
+
+ALLOW, ASK, NEVER = "allow", "ask", "never"
+
+
+@dataclass(frozen=True)
+class Action:
+    id: str
+    label: str
+    tools: tuple[str, ...]
+    default: str
+    locked: bool = False  # can never be set to allow
+    warning: str = ""  # shown next to allow
+
+
+ACTIONS = (
+    Action("send_email", "Send emails", ("send_email",), ASK,
+           warning="An email or web page it reads could trick it into sending something."),
+    Action("read_email", "Read your email", ("search_email", "read_email"), ALLOW),
+    Action("add_events", "Add calendar events", ("create_calendar_event",), ASK,
+           warning="Guests you name get an invitation straight away."),
+    Action("read_calendar", "See your calendar", ("list_calendar_events",), ALLOW),
+    Action("web", "Search the web and read pages", ("web_search", "read_page"), ALLOW),
+    Action("set_reminders", "Set reminders", ("set_reminder",), ASK),
+    Action("cancel_reminders", "Cancel reminders", ("cancel_reminder",), ASK),
+    Action("save_notes", "Save notes", ("save_note",), ASK),
+    Action("forget", "Forget one memory", ("forget_memory",), ASK),
+    Action("forget_all", "Forget everything", ("forget_all_memories",), ASK, locked=True),
+    Action("save_skills", "Save skills and routines", ("save_skill",), ASK, locked=True),
+)
+BY_ID = {a.id: a for a in ACTIONS}
+_BY_TOOL = {tool: a for a in ACTIONS for tool in a.tools}
+
+
+def action_for(tool_name: str) -> Action | None:
+    return _BY_TOOL.get(tool_name)
+
+
+def choice(rules: dict[str, str] | None, tool_name: str) -> str | None:
+    """The user's own choice for this tool, or None to use the default."""
+    action = action_for(tool_name)
+    if action is None or not rules:
+        return None
+    picked = rules.get(action.id)
+    return ASK if picked == ALLOW and action.locked else picked
+
+
+def never(rules: dict[str, str] | None) -> frozenset[str]:
+    return frozenset(t for t in _BY_TOOL if choice(rules, t) == NEVER) if rules else frozenset()
+
+
+def check(rules: dict[str, str]) -> None:
+    """Raises ValueError, worded for the user."""
+    for action_id, picked in rules.items():
+        action = BY_ID.get(action_id)
+        if action is None or picked not in (ALLOW, ASK, NEVER):
+            raise ValueError("That isn’t a rule a bot can have.")
+        if action.locked and picked == ALLOW:
+            raise ValueError(f"“{action.label}” always needs your OK.")
+
+
+def always_problem(tool_name: str) -> str | None:
+    """Why this tool can't be set to always allow, or None when it can."""
+    action = action_for(tool_name)
+    if action is None or action.locked:
+        return "This one always needs your OK, so I can’t stop asking."
+    return None
+
+
+def view(rules: dict[str, str] | None) -> list[dict]:
+    return [
+        {"id": a.id, "label": a.label, "choice": (rules or {}).get(a.id, a.default), "locked": a.locked, "warning": a.warning}
+        for a in ACTIONS
+    ]

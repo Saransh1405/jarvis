@@ -12,6 +12,7 @@ class Conversation:
     updated_at: datetime
     channel: str = "web"
     channel_chat_id: str | None = None
+    bot_id: str | None = None  # None = the main bot
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from jarvis_ai.actions.models import PendingActionRecord
+from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
 from jarvis_ai.google import GOOGLE_PROMPT
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
@@ -24,6 +25,7 @@ from jarvis_ai.orchestrator.agent_loop import (
 )
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
+from jarvis_ai.policy.rules import never
 from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
 from jarvis_ai.tasks.planner import (
     PLAN_SYSTEM,
@@ -128,6 +130,8 @@ class TaskRunner:
         model_keys=None,
         web=None,
         billing=None,
+        bots=None,
+        skills=None,
         max_turns: int = DEFAULT_MAX_TURNS,
     ) -> None:
         self._store = store
@@ -146,6 +150,8 @@ class TaskRunner:
         self._model_keys = model_keys
         self._web = web
         self._billing = billing
+        self._bots = bots
+        self._skills = skills
         self._max_turns = max_turns
 
     # ---------- public ----------
@@ -153,22 +159,30 @@ class TaskRunner:
     async def run(self, user_id: str, task_id: str) -> None:
         """Run from the first unfinished step until the task waits, fails or is done."""
         try:
-            await self._run(user_id, task_id)
+            settled = await self._run(user_id, task_id)
         except Exception as exc:
             logger.exception("task %s crashed", task_id)
-            await self._store.transition(
+            settled = await self._store.transition(
                 task_id,
                 ("queued", "running"),
                 "failed",
                 error=f"Something went wrong: {exc}"[:500],
                 finished_at=_now(),
             )
+        if settled and self._skills is not None:
+            task = await self._store.get(user_id, task_id)
+            if task is not None and task.source == "routine":
+                try:
+                    await self._skills.settled(task)
+                except Exception:
+                    logger.exception("could not report on routine task %s", task_id)
 
     async def resume_after_approval(self, record: PendingActionRecord) -> StepOutcome:
         """Run the approved call for the waiting step. The caller re-queues the task if done."""
         task, step = await self._waiting_step(record)
-        ctx = await self._tool_context(task.user_id)
-        with usage_scope("task_step", user_id=task.user_id, task_id=task.id, conversation_id=None), usage_tally() as tally:
+        bot = await self._bots.resolve(task.user_id, task.bot_id) if self._bots is not None else MAIN
+        ctx = await self._tool_context(task.user_id, bot)
+        with usage_scope("task_step", user_id=task.user_id, task_id=task.id, conversation_id=None, bot_id=bot.scope), usage_tally() as tally:
             try:
                 if step.tool:
                     output = await self._registry.run(record.tool_name, record.arguments, ctx)
@@ -212,14 +226,15 @@ class TaskRunner:
 
     # ---------- the loop ----------
 
-    async def _run(self, user_id: str, task_id: str) -> None:
+    async def _run(self, user_id: str, task_id: str) -> bool:
+        """True when this call finished the task, stopped it, or left it waiting for the user."""
         task = await self._store.get(user_id, task_id)
         if task is None or task.status not in ("queued", "running"):
-            return
+            return False
         if task.status == "queued":
             started = task.started_at or _now()
             if not await self._store.transition(task_id, ("queued",), "running", started_at=started):
-                return
+                return False
         if not task.steps:
             first = deterministic_plan(task.request, self._registry)
             await self._store.add_steps(
@@ -227,57 +242,59 @@ class TaskRunner:
                 first.steps if first else [StepSpec(name=PLAN_STEP_NAME, model_tier="big")],
             )
 
-        ctx = await self._tool_context(user_id)
         if self._web is not None:
             self._web.allow(user_id, task.request)
         while True:
             task = await self._store.get(user_id, task_id)
             if task is None or task.status != "running":
-                return  # cancelled, or another run moved it on
+                return False  # cancelled, or another run moved it on
             step = next((s for s in task.steps if s.status in ("pending", "running")), None)
             if step is None:
-                await self._finish(task)
-                return
-            outcome = await self._execute(task, step, ctx)
+                return await self._finish(task)
+            try:  # checked before every step, so a pause or the spending limit stops a long task
+                bot = await self._bots.ready(user_id, task.bot_id) if self._bots is not None else MAIN
+            except (BotUnavailable, LookupError) as exc:
+                return await self._store.transition(
+                    task_id, ("running",), "failed", error=str(exc), finished_at=_now()
+                )
+            outcome = await self._execute(task, step, await self._tool_context(user_id, bot), bot)
             if outcome.status == "waiting":
-                await self._store.transition(task_id, ("running",), "waiting")
-                return
+                return await self._store.transition(task_id, ("running",), "waiting")
             if outcome.status == "failed":
-                await self._store.transition(
+                return await self._store.transition(
                     task_id, ("running",), "failed", error=outcome.output, finished_at=_now()
                 )
-                return
 
-    async def _execute(self, task: Task, step: TaskStep, ctx: ToolContext) -> StepOutcome:
+    async def _execute(self, task: Task, step: TaskStep, ctx: ToolContext, bot: Bot) -> StepOutcome:
         await self._store.update_step(step.id, status="running", started_at=_now())
         step_type = "task_plan" if step.model_tier == "big" else "task_step"
-        with usage_scope(step_type, user_id=task.user_id, task_id=task.id, conversation_id=None), usage_tally() as tally:
+        with usage_scope(step_type, user_id=task.user_id, task_id=task.id, conversation_id=None, bot_id=bot.scope), usage_tally() as tally:
             try:
                 if step.model_tier == "big":
-                    outcome = await self._plan(task, ctx)
+                    outcome = await self._plan(task, ctx, bot)
                 elif step.tool:
                     outcome = await self._tool_step(task, step, ctx)
                 else:
-                    outcome = await self._model_step(task, step, ctx)
+                    outcome = await self._model_step(task, step, ctx, bot)
             except Exception as exc:
                 logger.exception("task %s step %s failed", task.id, step.idx)
                 outcome = StepOutcome("failed", await self._why(task.user_id, exc))
         await self._save_step(task, step, outcome, tally)
         return outcome
 
-    async def _finish(self, task: Task) -> None:
+    async def _finish(self, task: Task) -> bool:
         outputs = [s.output for s in task.steps if s.status == "done" and s.output and s.model_tier != "big"]
         result = outputs[-1] if outputs else "Done."
-        await self._store.transition(task.id, ("running",), "done", result=result, finished_at=_now())
+        return await self._store.transition(task.id, ("running",), "done", result=result, finished_at=_now())
 
     # ---------- step kinds ----------
 
-    async def _plan(self, task: Task, ctx: ToolContext) -> StepOutcome:
+    async def _plan(self, task: Task, ctx: ToolContext, bot: Bot) -> StepOutcome:
         llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
-        text = await llm.complete(plan_prompt(task.request, self._registry, now), system=PLAN_SYSTEM)
+        text = await llm.complete(plan_prompt(task.request, self._registry, now, never(ctx.rules)), system="\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot)])))
         plan = parse_plan(text, self._registry)
-        if plan.title:
+        if plan.title and task.skill_id is None:
             await self._store.update(task.id, title=plan.title)
         await self._store.add_steps(task.id, plan.steps)
         count = len(plan.steps)
@@ -286,9 +303,9 @@ class TaskRunner:
     async def _tool_step(self, task: Task, step: TaskStep, ctx: ToolContext) -> StepOutcome:
         name = step.tool or ""
         args = step.arguments or {}
-        decision = self._policy.evaluate(self._registry.get(name), name, task.user_id)
+        decision = self._policy.evaluate(self._registry.get(name), name, task.user_id, ctx.rules)
         if decision == PolicyDecision.DENY:
-            return StepOutcome("failed", f"I'm not allowed to use {name}.")
+            return StepOutcome("failed", f"I'm not allowed to {name.replace('_', ' ')}. You can change that in Bots.")
         if decision == PolicyDecision.NEEDS_CONFIRM:
             if self._pending is None:
                 return StepOutcome("failed", "This step needs your approval, but approvals are not set up.")
@@ -304,9 +321,9 @@ class TaskRunner:
         await self._log_tool(ctx, name, args, output)
         return StepOutcome("done", output, tools_used=[name])
 
-    async def _model_step(self, task: Task, step: TaskStep, ctx: ToolContext) -> StepOutcome:
+    async def _model_step(self, task: Task, step: TaskStep, ctx: ToolContext, bot: Bot) -> StepOutcome:
         messages = [
-            {"role": "system", "content": self._step_system(task, ctx)},
+            {"role": "system", "content": await self._step_system(task, ctx, bot)},
             {"role": "user", "content": self._step_instruction(task, step)},
         ]
         result = await run_agent_with_messages(
@@ -343,7 +360,7 @@ class TaskRunner:
             llm = None  # the key itself is the problem, and exc already says so
         return explain_model_error(exc, llm) or f"This step failed: {exc}"[:500]
 
-    def _step_system(self, task: Task, ctx: ToolContext) -> str:
+    async def _step_system(self, task: Task, ctx: ToolContext, bot: Bot) -> str:
         work = [s for s in task.steps if s.model_tier != "big"]
         plan = "\n".join(f"{i + 1}. {s.name}" for i, s in enumerate(work))
         done = "\n\n".join(
@@ -353,6 +370,7 @@ class TaskRunner:
         )
         sections = [
             DEFAULT_SYSTEM_PROMPT,
+            *filter(None, [bot_prompt(bot)]),
             STEP_SYSTEM,
             f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}",
             f"The task:\n{task.request}",
@@ -362,6 +380,9 @@ class TaskRunner:
             sections.append(GOOGLE_PROMPT)
         if self._web is not None:
             sections.append(WEB_PROMPT)
+        if self._skills is not None and task.skill_id is None:
+            skills = await self._skills.prompt(task.user_id, bot.scope)
+            sections.extend(filter(None, [skills]))
         if done:
             sections.append(f"Done so far:\n{done}")
         return "\n\n".join(sections)
@@ -409,7 +430,7 @@ class TaskRunner:
             raise LookupError("task is not waiting for this approval")
         return task, step
 
-    async def _tool_context(self, user_id: str) -> ToolContext:
+    async def _tool_context(self, user_id: str, bot: Bot) -> ToolContext:
         timezone_name = "UTC"
         if self._user_settings is not None:
             try:
@@ -421,11 +442,14 @@ class TaskRunner:
             timezone=timezone_name,
             notes=self._notes,
             reminders=self._reminders,
-            memory=self._memory,
+            memory=self._memory.for_bot(bot.scope) if bot.scope and self._memory is not None else self._memory,
             jobs=self._jobs,
             google=self._google,
             web=self._web,
             billing=self._billing,
+            skills=self._skills,
+            bot_scope=bot.scope,
+            rules=bot.rules,
         )
 
     async def _log_tool(self, ctx: ToolContext, name: str, args: dict[str, Any], result: str) -> None:

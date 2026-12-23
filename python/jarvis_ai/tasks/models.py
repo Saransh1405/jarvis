@@ -58,7 +58,8 @@ class Task:
     created_at: datetime
     updated_at: datetime
     bot_id: str | None = None
-    source: str = "user"
+    source: str = "user"  # user | skill | routine
+    skill_id: str | None = None
     result: str | None = None
     error: str | None = None
     sources: list[str] = field(default_factory=list)

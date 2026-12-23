@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from jarvis_ai.actions.repository import PendingActionsRepository
 from jarvis_ai.billing import build_billing
+from jarvis_ai.bots import build_bots
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
@@ -25,7 +26,8 @@ from jarvis_ai.observability.usage_meter import PostgresUsageMeter
 from jarvis_ai.notes.repository import NotesRepository
 from jarvis_ai.observability.tool_log import ToolCallLogger
 from jarvis_ai.reminders.repository import RemindersRepository
-from jarvis_ai.tasks import TASK_JOB_KIND, TaskRunHandler, build_task_runner
+from jarvis_ai.skills import Skills, skills_store
+from jarvis_ai.tasks import TASK_JOB_KIND, JobDispatcher, TaskRunHandler, TaskService, build_task_runner
 from jarvis_ai.tasks.repository import TasksRepository
 from jarvis_ai.user_settings.repository import UserSettingsRepository
 from jarvis_ai.web import build_web
@@ -56,9 +58,14 @@ async def _loop() -> None:
     embedder = build_embedder(settings, meter)
     memory = PostgresMemoryStore(pool, embedder=embedder)
     conversations = ConversationsRepository(pool)
+    bots = build_bots(settings, pool)
+    skills = Skills(
+        skills_store(pool), bots=bots, billing=billing, user_settings=user_settings, notifier=stack.notifier
+    )
     handlers = {
         **_task_handlers(
-            settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing
+            settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
+            bots, skills,
         ),
         "ping": ping_handler,
         "reminder_fire": ReminderFireHandler(reminders, stack.notifier, stack.jobs),
@@ -84,6 +91,8 @@ async def _loop() -> None:
                 await stack.jobs.heartbeat()
                 await stack.briefs.ensure_scheduled(datetime.now(timezone.utc))
                 await enqueue_unembedded(memory, stack.jobs)
+                if skills.tasks is not None:
+                    await skills.fire_due()
                 claimed = await run_once(
                     stack.jobs,
                     handlers,
@@ -107,17 +116,19 @@ async def _loop() -> None:
 
 
 def _task_handlers(
-    settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing
+    settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
+    bots, skills,
 ) -> dict:
     planner = stack.briefs._llm
     if planner is None:
         logger.warning("no LLM configured; task_run jobs will fail")
         return {}
+    tasks = TasksRepository(pool)
     runner = build_task_runner(
         settings,
         planner,
         meter,
-        tasks=TasksRepository(pool),
+        tasks=tasks,
         pending_actions=pending,
         tool_logger=ToolCallLogger(pool),
         user_settings=user_settings,
@@ -129,7 +140,10 @@ def _task_handlers(
         model_keys=model_keys,
         web=web,
         billing=billing,
+        bots=bots,
+        skills=skills,
     )
+    skills.tasks = TaskService(tasks, runner, pending, JobDispatcher(stack.jobs), billing, bots)
     return {TASK_JOB_KIND: TaskRunHandler(runner)}
 
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { deleteMemory, exportMemories, fetchMemories, forgetAllMemories, updateMemory, type MemoryItem } from "../lib/api";
+import { useSearchParams } from "react-router-dom";
+import { deleteMemory, exportMemories, fetchBots, fetchMemories, forgetAllMemories, updateMemory, type MemoryItem } from "../lib/api";
 import { when } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
 import { ErrorNote, Loading, Toast } from "../components/ui";
@@ -15,12 +16,16 @@ const KINDS = [
 
 export default function Memory() {
   const [kind, setKind] = useState("");
+  const [params, setParams] = useSearchParams();
+  const botId = params.get("bot") ?? "";
+  const { data: bots } = useLoad(() => fetchBots().catch(() => [])); // only for the picker
+  const other = bots?.find((b) => b.id === botId && !b.is_main);
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
   const { toast, show } = useToast();
-  const { data, setData, error, loading, reload } = useLoad(() => fetchMemories(kind, query), [kind, query]);
+  const { data, setData, error, loading, reload } = useLoad(() => fetchMemories(kind, query, botId), [kind, query, botId]);
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(q.trim()), 300);
@@ -52,7 +57,7 @@ export default function Memory() {
 
   async function forgetEverything() {
     try {
-      const n = await forgetAllMemories();
+      const n = await forgetAllMemories(botId);
       setConfirmAll(false);
       setData([]);
       show(`Forgot ${n} thing${n === 1 ? "" : "s"}.`);
@@ -77,8 +82,8 @@ export default function Memory() {
     <main className="page">
       <div className="between">
         <div>
-          <h1>What I remember</h1>
-          <p className="lead">I save useful things from our chats so you don’t have to repeat yourself. Change or remove anything.</p>
+          <h1>What {other ? other.name : "I"} remember{other ? "s" : ""}</h1>
+          <p className="lead">Each bot saves useful things from its own chats so you don’t have to repeat yourself. Change or remove anything.</p>
         </div>
         <button className="btn quiet" onClick={download}>Download a copy</button>
       </div>
@@ -91,6 +96,11 @@ export default function Memory() {
             </button>
           ))}
         </div>
+        {bots && bots.length > 1 && (
+          <select className="field" style={{ width: "auto", borderRadius: 25 }} aria-label="Whose memory" value={other?.id ?? bots[0]!.id} onChange={(e) => { setConfirmAll(false); setParams(e.target.value === bots[0]!.id ? {} : { bot: e.target.value }); }}>
+            {bots.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        )}
         <input className="field" style={{ maxWidth: 360, borderRadius: 25 }} aria-label="Search memory" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
 
@@ -139,7 +149,7 @@ export default function Memory() {
 
       <section className="card mt" style={{ background: "transparent", boxShadow: "none", border: "1px solid var(--line-strong)" }}>
         <h2>Start fresh</h2>
-        <p className="muted" style={{ margin: "6px 0 14px" }}>Forget everything I’ve saved about you. This can’t be undone.</p>
+        <p className="muted" style={{ margin: "6px 0 14px" }}>{other ? `Forget everything ${other.name} has saved about you. Your other bots keep theirs.` : "Forget everything saved about you, by me and by your other bots."} This can’t be undone.</p>
         {!confirmAll ? (
           <button className="btn quiet" onClick={() => setConfirmAll(true)}>Forget everything</button>
         ) : (

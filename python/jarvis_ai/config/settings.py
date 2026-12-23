@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     plan_limits_enabled: bool = True
     # Daily counts restart at midnight here.
     plan_limits_timezone: str = "Asia/Kolkata"
+    # Rupees per US dollar, for bots' daily spending limits. The web app reads the same variable.
+    usd_inr: float = Field(default=88, gt=0, validation_alias=AliasChoices("USD_INR", "VITE_USD_INR"))
     # Paid plans. Off until all five are set; see docs/Payments_Setup.md.
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""

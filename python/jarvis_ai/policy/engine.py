@@ -2,6 +2,7 @@
 
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.policy import Tier
+from jarvis_ai.policy.rules import ALLOW, ASK, NEVER, choice
 from jarvis_ai.tools.base import Tool
 
 
@@ -14,6 +15,7 @@ class PolicyEngine:
     - CONFIRM_REQUIRED / ALWAYS_CONFIRM: block until user approves (Phase 2.7)
     - unknown tool: deny
     - confirm-tier tools require a user_id (no anonymous writes)
+    - the user's own rule for the bot (allow, ask, never) comes before the tier
     """
 
     def evaluate(
@@ -21,9 +23,18 @@ class PolicyEngine:
         tool: Tool | None,
         tool_name: str,
         user_id: str | None = None,
+        rules: dict[str, str] | None = None,
     ) -> PolicyDecision:
         if tool is None:
             return PolicyDecision.DENY
+
+        picked = choice(rules, tool_name)
+        if picked == NEVER:
+            return PolicyDecision.DENY
+        if picked == ALLOW and user_id:
+            return PolicyDecision.ALLOW
+        if picked == ASK and user_id:
+            return PolicyDecision.NEEDS_CONFIRM
 
         if tool.tier == Tier.SAFE:
             return PolicyDecision.ALLOW

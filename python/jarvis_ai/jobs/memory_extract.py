@@ -7,6 +7,7 @@ from jarvis_ai.channels.base import OutboundMessage
 from jarvis_ai.jobs.models import ScheduledJob
 from jarvis_ai.memory.candidates import candidates_from_turns
 from jarvis_ai.memory.consolidate import consolidate, llm_judge
+from jarvis_ai.llm.usage import bind_usage
 from jarvis_ai.memory.schedule import learns_from_conversations
 from jarvis_ai.model_keys import llm_for
 
@@ -48,6 +49,13 @@ class MemoryExtractHandler:
         conversation_id = str(job.payload.get("conversation_id") or "")
         if not conversation_id or self._conversations is None:
             return
+        conversation = await self._conversations.get_conversation(job.user_id, conversation_id)
+        if conversation is None:
+            return  # deleted since
+        memory = self._memory
+        if conversation.bot_id:
+            memory = memory.for_bot(conversation.bot_id)
+            bind_usage(bot_id=conversation.bot_id)
         messages = await self._conversations.list_messages(job.user_id, conversation_id, limit=40)
         turns = [message.content for message in messages if message.role == "user" and message.content]
         llm = await llm_for(self._model_keys, job.user_id, self._llm)
@@ -59,7 +67,7 @@ class MemoryExtractHandler:
         stored: list[str] = []
         for candidate in candidates:
             result = await consolidate(
-                self._memory,
+                memory,
                 job.user_id,
                 candidate,
                 judge,

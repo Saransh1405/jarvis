@@ -140,7 +140,8 @@ export default function Plans() {
                 <ul style={{ margin: 0, paddingLeft: 20 }}>
                   <li>{num(p.messages)} messages a day</li>
                   <li>{p.searches} web searches a day</li>
-                  <li>{p.tasks} background {p.tasks === 1 ? "task" : "tasks"} a day</li>
+                  <li>{p.tasks} background {p.tasks === 1 ? "task" : "tasks"} a day, routine runs included</li>
+                  <li>{p.routines} routines turned on at once</li>
                 </ul>
                 {p.id === "own_key" && <p className="small muted">These limits apply while your key is turned on. On Jarvis’s own model you get the Free limits.</p>}
                 {p.id !== "free" && p.id !== data.plan && (

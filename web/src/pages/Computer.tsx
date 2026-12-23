@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Chip, PreviewNote } from "../components/ui";
-import { usePreview } from "../lib/preview";
+import { fetchBots } from "../lib/api";
+import { useLoad } from "../lib/hooks";
 
 const TRAINS = [
   ["Coast Express", "8:10 pm to 7:05 am", "42 sleeper left", "₹1,170"],
@@ -21,8 +22,8 @@ const CURSOR = [[60, 60], [120, 158], [150, 210], [300, 112], [470, 112], [470, 
 
 export default function Computer() {
   const { id } = useParams();
-  const { bots } = usePreview();
-  const bot = bots.find((b) => b.id === id) ?? bots[0];
+  const { data: bots } = useLoad(() => fetchBots().catch(() => []));
+  const bot = bots?.find((b) => b.id === id) ?? bots?.[0] ?? { name: "Jarvis" };
   const [step, setStep] = useState(0);
   const [control, setControl] = useState(false);
   const [tab, setTab] = useState<"browser" | "term" | "files">("browser");

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
 from jarvis_ai.billing.plans import PlanLimitError
+from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.conversations.history import (
     apply_pending_confirm_to_messages,
@@ -37,6 +38,7 @@ from jarvis_ai.orchestrator.agent_loop import (
     _try_confirm_tool_shortcut,
 )
 from jarvis_ai.policy.engine import PolicyEngine
+from jarvis_ai.policy.rules import always_problem
 from jarvis_ai.tools.context import (
     MemoryStore,
     NotesStore,
@@ -54,6 +56,7 @@ from jarvis_ai.web import WEB_PROMPT
 HISTORY_MESSAGE_LIMIT = 40
 SUMMARY_VERBATIM = 8
 PENDING_ACTION_TTL = timedelta(hours=24)
+STUB_CONVERSATION = "conv-stub"  # used when chats aren't stored; a bot's id may follow
 _accessed_ids: ContextVar[list[str] | None] = ContextVar("jarvis_memory_accessed", default=None)
 
 
@@ -113,7 +116,9 @@ class ConversationsStore(Protocol):
         self, user_id: str, conversation_id: str, limit: int = 100
     ) -> list[Any]: ...
 
-    async def list_conversations(self, user_id: str, limit: int = 20) -> list[Any]: ...
+    async def list_conversations(
+        self, user_id: str, limit: int = 20, bot_id: str | None = None
+    ) -> list[Any]: ...
 
 
 class Orchestrator:
@@ -138,6 +143,8 @@ class Orchestrator:
         model_keys=None,
         web=None,
         billing=None,
+        bots=None,
+        skills=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
@@ -157,6 +164,8 @@ class Orchestrator:
         self._model_keys = model_keys
         self._web = web
         self._billing = billing
+        self._bots = bots
+        self._skills = skills
 
     @property
     def llm(self) -> LLMProvider:
@@ -182,6 +191,22 @@ class Orchestrator:
         if ticket is not None:
             await self._billing.give_back(ticket)
 
+    async def _bot_for(self, user_id: str | None, conversation_id: str | None, bot_id: str | None = None) -> Bot:
+        """Who answers. A chat stays with the bot it was started with, whatever the request says."""
+        if self._bots is None or not user_id:
+            return MAIN
+        if conversation_id and self._uses_persistence():
+            conv = await self._conversations.get_conversation(user_id, conversation_id)
+            if conv is None:
+                raise LookupError("conversation not found")
+            bot_id = conv.bot_id
+        elif conversation_id and conversation_id.startswith(STUB_CONVERSATION):
+            bot_id = conversation_id.removeprefix(STUB_CONVERSATION).lstrip(":") or None
+        return await self._bots.ready(user_id, bot_id)
+
+    def _memory_for(self, bot: Bot):
+        return self._memory.for_bot(bot.scope) if bot.scope and self._memory is not None else self._memory
+
     def _uses_persistence(self) -> bool:
         return self._conversations is not None
 
@@ -190,17 +215,20 @@ class Orchestrator:
             return UserSettings()
         return await self._user_settings.get(user_id)
 
-    def _tool_context(self, user_id: str | None, timezone: str = "UTC") -> ToolContext:
+    def _tool_context(self, user_id: str | None, timezone: str = "UTC", bot: Bot = MAIN) -> ToolContext:
         return ToolContext(
             user_id=user_id,
             timezone=timezone,
             notes=self._notes,
             reminders=self._reminders,
-            memory=self._memory,
+            memory=self._memory_for(bot),
             jobs=self._jobs,
             google=self._google,
             web=self._web,
             billing=self._billing,
+            skills=self._skills,
+            bot_scope=bot.scope,
+            rules=bot.rules,
         )
 
     async def _build_system_prompt(
@@ -211,8 +239,13 @@ class Orchestrator:
         channel: str | None = None,
         previous_user_message: str = "",
         conversation_summary: str = "",
+        bot: Bot = MAIN,
     ) -> str:
         sections = [DEFAULT_SYSTEM_PROMPT]
+        persona = bot_prompt(bot)
+        if persona:
+            sections.append(persona)
+        memory = self._memory_for(bot)
         cfg = user_cfg if user_cfg is not None else await self._user_settings_for(user_id)
         active_channel = channel or cfg.preferred_channel or "web"
         sections.append(
@@ -225,6 +258,10 @@ class Orchestrator:
             sections.append(GOOGLE_PROMPT)
         if self._web is not None:
             sections.append(WEB_PROMPT)
+        if self._skills is not None and user_id:
+            skills = await self._skills.prompt(user_id, bot.scope)
+            if skills:
+                sections.append(skills)
         if active_channel == "telegram":
             sections.append(
                 "You are replying on Telegram. Keep answers short. Do not use wide tables."
@@ -243,8 +280,8 @@ class Orchestrator:
                 ]
                 sections.append("Due reminders for this user:\n" + "\n".join(lines))
 
-        if user_id and self._memory is not None:
-            retrieve = getattr(self._memory, "retrieve_for_prompt", None)
+        if user_id and memory is not None:
+            retrieve = getattr(memory, "retrieve_for_prompt", None)
             if retrieve is not None:
                 facts = await retrieve(
                     user_id,
@@ -255,7 +292,7 @@ class Orchestrator:
                 facts = []
                 seen: set[str] = set()
                 for term in _memory_search_terms(user_message):
-                    for fact in await self._memory.search(user_id, term, limit=5):
+                    for fact in await memory.search(user_id, term, limit=5):
                         if fact.id not in seen:
                             seen.add(fact.id)
                             facts.append(fact)
@@ -311,6 +348,7 @@ class Orchestrator:
         user_message: str,
         result: AgentResult,
         conversation_id: str | None = None,
+        bot: Bot = MAIN,
     ) -> None:
         if not user_id or self._memory is None:
             return
@@ -329,7 +367,7 @@ class Orchestrator:
         facts = extract_chat_facts(user_message, result.message)
         if not facts:
             return
-        await store_extracted_facts(self._memory, user_id, facts, source="chat")
+        await store_extracted_facts(self._memory_for(bot), user_id, facts, source="chat")
 
     async def _schedule_memory_extract(self, user_id: str, conversation_id: str) -> None:
         settings = await self._user_settings_for(user_id)
@@ -353,14 +391,14 @@ class Orchestrator:
         )
 
     async def _finish_memory(
-        self, user_id: str | None, conversation_id: str | None, llm: LLMProvider
+        self, user_id: str | None, conversation_id: str | None, llm: LLMProvider, bot: Bot = MAIN
     ) -> None:
         accessed = _accessed_ids.get() or []
         if user_id and self._memory is not None and accessed and hasattr(self._memory, "mark_accessed"):
             await self._memory.mark_accessed(user_id, accessed)
         if user_id and conversation_id and conversation_id != "conv-stub":
             await maybe_roll_summary(
-                self._conversations, llm, self._memory, user_id, conversation_id
+                self._conversations, llm, self._memory_for(bot), user_id, conversation_id
             )
 
     async def _after_chat(
@@ -370,11 +408,13 @@ class Orchestrator:
         result: AgentResult,
         conversation_id: str,
         llm: LLMProvider,
+        bot: Bot = MAIN,
     ) -> None:
-        with usage_scope("memory_capture", user_id=user_id, conversation_id=conversation_id):
-            await self._capture_chat_memory(user_id, message, result, conversation_id)
-        with usage_scope("summary", user_id=user_id, conversation_id=conversation_id):
-            await self._finish_memory(user_id, conversation_id, llm)
+        who = {"user_id": user_id, "conversation_id": conversation_id, "bot_id": bot.scope}
+        with usage_scope("memory_capture", **who):
+            await self._capture_chat_memory(user_id, message, result, conversation_id, bot)
+        with usage_scope("summary", **who):
+            await self._finish_memory(user_id, conversation_id, llm, bot)
 
     async def _run_chat_agent(
         self,
@@ -383,9 +423,10 @@ class Orchestrator:
         user_id: str | None,
         llm: LLMProvider,
         channel: str | None = None,
+        bot: Bot = MAIN,
     ):
-        with usage_scope("chat", user_id=user_id, conversation_id=conversation_id):
-            return await self._chat_turn(message, conversation_id, user_id, llm, channel)
+        with usage_scope("chat", user_id=user_id, conversation_id=conversation_id, bot_id=bot.scope):
+            return await self._chat_turn(message, conversation_id, user_id, llm, channel, bot)
 
     async def _chat_turn(
         self,
@@ -394,15 +435,16 @@ class Orchestrator:
         user_id: str | None,
         llm: LLMProvider,
         channel: str | None,
+        bot: Bot,
     ):
         user_cfg = await self._user_settings_for(user_id)
-        tool_ctx = self._tool_context(user_id, user_cfg.timezone)
+        tool_ctx = self._tool_context(user_id, user_cfg.timezone, bot)
         if self._web is not None:
             self._web.allow(user_id, message)
         if not self._uses_persistence():
-            conv_id = conversation_id or "conv-stub"
+            conv_id = conversation_id or (f"{STUB_CONVERSATION}:{bot.scope}" if bot.scope else STUB_CONVERSATION)
             system_prompt = await self._build_system_prompt(
-                user_id, message, user_cfg, channel=channel
+                user_id, message, user_cfg, channel=channel, bot=bot
             )
             result = await run_agent(
                 llm,
@@ -428,7 +470,9 @@ class Orchestrator:
                 raise LookupError("conversation not found")
             conv_id = conversation_id
         else:
-            conv_id = await self._conversations.create_conversation(user_id)
+            conv_id = await self._conversations.create_conversation(
+                user_id, **({"bot_id": bot.scope} if bot.scope else {})
+            )
             bind_usage(conversation_id=conv_id)
 
         history = await self._conversations.list_messages(
@@ -453,6 +497,7 @@ class Orchestrator:
             channel=channel,
             previous_user_message=previous_user,
             conversation_summary=summary,
+            bot=bot,
         )
         llm_messages = stored_messages_to_llm(history, system_prompt)
         await self._conversations.append_message(user_id, conv_id, "user", message)
@@ -511,6 +556,8 @@ class Orchestrator:
     def _chat_error_response(self, exc: Exception, llm: LLMProvider | None) -> dict:
         if isinstance(exc, PlanLimitError):
             return {"error": str(exc), "status_code": 402}
+        if isinstance(exc, BotUnavailable):
+            return {"error": str(exc), "status_code": 409}
         if isinstance(exc, ValueError):
             return {"error": str(exc), "status_code": 401}
         if isinstance(exc, LookupError):
@@ -552,22 +599,24 @@ class Orchestrator:
         conversation_id: str | None = None,
         user_id: str | None = None,
         channel: str | None = None,
+        bot_id: str | None = None,
     ) -> dict:
         token = _accessed_ids.set([])
         try:
             llm: LLMProvider | None = None
             ticket = None
             try:
+                bot = await self._bot_for(user_id, conversation_id, bot_id)
                 ticket = await self._take_message(user_id)
                 llm = await self._llm_for(user_id)
                 conv_id, result = await self._run_chat_agent(
-                    message, conversation_id, user_id, llm, channel=channel
+                    message, conversation_id, user_id, llm, channel=channel, bot=bot
                 )
             except Exception as exc:
                 await self._give_back(ticket)
                 return self._chat_error_response(exc, llm)
 
-            await self._after_chat(user_id, message, result, conv_id, llm)
+            await self._after_chat(user_id, message, result, conv_id, llm, bot)
         finally:
             _accessed_ids.reset(token)
 
@@ -587,6 +636,7 @@ class Orchestrator:
         conversation_id: str | None = None,
         user_id: str | None = None,
         channel: str | None = None,
+        bot_id: str | None = None,
     ) -> AsyncIterator[str]:
         yield json.dumps({"type": "status", "phase": "thinking"})
 
@@ -595,10 +645,11 @@ class Orchestrator:
             llm: LLMProvider | None = None
             ticket = None
             try:
+                bot = await self._bot_for(user_id, conversation_id, bot_id)
                 ticket = await self._take_message(user_id)
                 llm = await self._llm_for(user_id)
                 conv_id, result = await self._run_chat_agent(
-                    message, conversation_id, user_id, llm, channel=channel
+                    message, conversation_id, user_id, llm, channel=channel, bot=bot
                 )
             except Exception as exc:
                 await self._give_back(ticket)
@@ -606,7 +657,7 @@ class Orchestrator:
                 yield json.dumps({"type": "error", "error": err["error"], "status_code": err["status_code"]})
                 return
 
-            await self._after_chat(user_id, message, result, conv_id, llm)
+            await self._after_chat(user_id, message, result, conv_id, llm, bot)
         finally:
             _accessed_ids.reset(token)
 
@@ -634,7 +685,8 @@ class Orchestrator:
             }
         )
 
-    async def approve_action(self, action_id: str, user_id: str | None) -> dict:
+    async def approve_action(self, action_id: str, user_id: str | None, *, always: bool = False) -> dict:
+        """always = and stop asking this bot's user about this kind of action."""
         if not user_id:
             return {"error": "user_id required", "status_code": 401}
         if self._pending_actions is None:
@@ -648,6 +700,13 @@ class Orchestrator:
         if _action_expired(record.created_at):
             await self._pending_actions.set_status(action_id, user_id, "expired")
             return {"error": "action expired", "status_code": 409}
+        if always and (problem := always_problem(record.tool_name)):
+            return {"error": problem, "status_code": 409}
+
+        try:
+            bot = await self._bot_for(user_id, record.conversation_id)
+        except (BotUnavailable, LookupError) as exc:
+            return self._chat_error_response(exc, None)
 
         claimed = await self._pending_actions.set_status(action_id, user_id, "executing")
         if not claimed:
@@ -663,15 +722,18 @@ class Orchestrator:
         user_cfg = await self._user_settings_for(user_id)
         try:
             llm = await self._llm_for(user_id)
+            if always and self._bots is not None:
+                await self._bots.always_allow(user_id, bot.scope, record.tool_name)
+                bot = await self._bots.resolve(user_id, bot.scope)
             with usage_scope(
-                "approval", user_id=user_id, conversation_id=record.conversation_id
+                "approval", user_id=user_id, conversation_id=record.conversation_id, bot_id=bot.scope
             ):
                 result = await resume_agent_after_approval(
                     llm,
                     self._tools,
                     messages,
                     approved_call,
-                    self._tool_context(user_id, user_cfg.timezone),
+                    self._tool_context(user_id, user_cfg.timezone, bot),
                     policy=self._policy,
                     pending_store=self._pending_actions,
                     conversation_id=record.conversation_id,
@@ -730,10 +792,12 @@ class Orchestrator:
             "message": f"Cancelled `{record.tool_name}`.",
         }
 
-    async def list_conversations_for_user(self, user_id: str, limit: int = 20) -> list[dict]:
+    async def list_conversations_for_user(
+        self, user_id: str, limit: int = 20, bot_id: str | None = None
+    ) -> list[dict]:
         if self._conversations is None:
             return []
-        convs = await self._conversations.list_conversations(user_id, limit=limit)
+        convs = await self._conversations.list_conversations(user_id, limit=limit, bot_id=bot_id)
         return [
             {
                 "id": c.id,

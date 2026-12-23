@@ -11,6 +11,7 @@ from jarvis_ai.llm.messages import append_assistant_turn, append_tool_results, i
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.policy import Tier
+from jarvis_ai.policy.rules import ASK, choice, never
 from jarvis_ai.observability.tool_log import (
     log_tool_confirm_required,
     log_tool_policy_denied,
@@ -47,7 +48,9 @@ class AgentResult:
     pending_action: PendingAction | None = None
 
 
-def _policy_denied_message(tool_name: str) -> str:
+def _policy_denied_message(tool_name: str, turned_off: bool = False) -> str:
+    if turned_off:
+        return f"Error: the user has turned off '{tool_name}' for you. Tell them they can change it in Bots."
     return f"Error: tool '{tool_name}' is not allowed by policy."
 
 
@@ -109,8 +112,11 @@ async def _try_confirm_tool_shortcut(
     if not ctx.user_id or pending_store is None:
         return None
 
+    def asks(tool_name: str) -> bool:  # otherwise the loop applies the user's rule
+        return registry.get(tool_name) is not None and choice(ctx.rules, tool_name) in (None, ASK)
+
     note_content = try_extract_save_note_content(user_message)
-    if note_content and registry.get("save_note") is not None:
+    if note_content and asks("save_note"):
         return await _start_pending_tool(
             "save_note",
             {"content": note_content},
@@ -121,7 +127,7 @@ async def _try_confirm_tool_shortcut(
         )
 
     reminder_args = try_extract_set_reminder_args(user_message, timezone_name=ctx.timezone)
-    if reminder_args and registry.get("set_reminder") is not None:
+    if reminder_args and asks("set_reminder"):
         return await _start_pending_tool(
             "set_reminder",
             reminder_args,
@@ -184,7 +190,8 @@ async def _agent_loop(
     tool_logger: ToolCallLogStore | None,
     policy_override: set[str] | None = None,
 ) -> AgentResult:
-    tool_schemas = registry.schemas_for_llm()
+    turned_off = never(ctx.rules)
+    tool_schemas = registry.schemas_for_llm(turned_off) if turned_off else registry.schemas_for_llm()
     override = policy_override or set()
 
     for _ in range(max_turns):
@@ -197,17 +204,20 @@ async def _agent_loop(
                 tool = registry.get(call.name)
                 # One yes covers one send: ALWAYS_CONFIRM tools ask again every time.
                 skip_policy = (
-                    call.name in override and tool is not None and tool.tier != Tier.ALWAYS_CONFIRM
+                    call.name in override
+                    and tool is not None
+                    and tool.tier != Tier.ALWAYS_CONFIRM
+                    and call.name not in turned_off
                 )
                 decision = (
                     PolicyDecision.ALLOW
                     if skip_policy
-                    else policy.evaluate(tool, call.name, ctx.user_id)
+                    else policy.evaluate(tool, call.name, ctx.user_id, ctx.rules)
                 )
 
                 if decision == PolicyDecision.DENY:
                     log_tool_policy_denied(ctx.user_id, call.name)
-                    results.append(_policy_denied_message(call.name))
+                    results.append(_policy_denied_message(call.name, call.name in turned_off))
                     continue
 
                 if decision == PolicyDecision.NEEDS_CONFIRM:

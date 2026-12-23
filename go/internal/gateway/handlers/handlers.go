@@ -111,6 +111,35 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/tasks/"+c.Param("id")+"/retry")
 		})
 
+		api.GET("/bots", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/bots")
+		})
+		api.POST("/bots", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/bots")
+		})
+		api.PATCH("/bots/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/bots/"+url.PathEscape(c.Param("id")))
+		})
+		api.DELETE("/bots/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/bots/"+url.PathEscape(c.Param("id")))
+		})
+
+		api.GET("/skills", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/skills")
+		})
+		api.POST("/skills", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/skills")
+		})
+		api.PATCH("/skills/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id")))
+		})
+		api.DELETE("/skills/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id")))
+		})
+		api.POST("/skills/:id/run", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id"))+"/run")
+		})
+
 		api.GET("/model-keys", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/model-keys")
 		})

@@ -3,7 +3,9 @@ import { Link, useParams } from "react-router-dom";
 import { Bar, Chip, ErrorNote, Linked, Loading, Toast } from "../components/ui";
 import {
   approveAction,
+  canAlwaysAllow,
   cancelTask,
+  createSkill,
   fetchTask,
   isTaskWorking,
   rejectAction,
@@ -18,7 +20,6 @@ import {
 import { useAuth } from "../lib/auth";
 import { describeArgs, inr, num, when } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
-import { usePreview } from "../lib/preview";
 import { statusLabel, workSteps } from "./Tasks";
 
 const TIER_LABEL: Record<ModelTier, string> = { big: "Bigger model", small: "Smaller model", none: "No AI" };
@@ -43,10 +44,10 @@ function stepState(s: TaskStepItem): { cls: string; label: string } {
 export default function TaskDetail() {
   const { id = "" } = useParams();
   const { signOut } = useAuth();
-  const { skills, setSkills } = usePreview();
   const { data: t, setData, error, loading, reload } = useLoad(() => fetchTask(id), [id]);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [saved, setSaved] = useState(false);
   const { toast, show } = useToast();
   const working = t ? isTaskWorking(t.status) : false;
 
@@ -93,7 +94,6 @@ export default function TaskDetail() {
 
   const steps = workSteps(t);
   const top = Math.max(1, ...t.steps.map((s) => s.tokens));
-  const skill = skills.find((k) => k.from === t.id);
   const ask = t.status === "waiting" ? t.pending_action : null;
 
   return (
@@ -105,7 +105,7 @@ export default function TaskDetail() {
       </div>
       <p className="muted" style={{ marginTop: 10 }}>
         {when(t.created_at)}
-        {t.title !== t.request && <> · “{t.request}”</>}
+        {t.skill_id ? <> · from a <Link to="/skills">{t.source === "routine" ? "routine" : "skill"}</Link></> : t.title !== t.request && <> · “{t.request}”</>}
       </p>
       <ErrorNote text={actionError} />
 
@@ -119,6 +119,11 @@ export default function TaskDetail() {
                 <button className="btn go" disabled={busy} onClick={() => act(() => approveAction(ask.action_id), "Approved. Carrying on.")}>
                   Yes, go ahead
                 </button>
+                {canAlwaysAllow(ask.tool_name) && (
+                  <button className="btn quiet" disabled={busy} onClick={() => act(() => approveAction(ask.action_id, true), "Approved. I won’t ask about this again.")}>
+                    Yes, and don’t ask again
+                  </button>
+                )}
                 <button className="btn quiet" disabled={busy} onClick={() => act(() => rejectAction(ask.action_id), "Stopped. Nothing was done.")}>
                   No
                 </button>
@@ -192,17 +197,20 @@ export default function TaskDetail() {
               <p key={s} className="small" style={{ padding: "6px 0 6px 12px", borderLeft: "3px solid #cfd8ee", marginBottom: 6 }}>{s}</p>
             ))}
           </section>
-          {t.status === "done" && (
+          {t.status === "done" && !t.skill_id && steps.length > 0 && (
             <section className="card">
               <h2>Do this again?</h2>
-              <p className="muted small" style={{ margin: "6px 0 14px" }}>Saved skills repeat the same steps with far fewer tokens. (Skills are still a preview.)</p>
-              <button
-                className={skill ? "btn ink" : "btn go"}
-                disabled={!!skill}
-                onClick={() => setSkills((k) => [...k, { id: `k${Date.now()}`, name: t.title, steps: steps.length, first: t.tokens || 1200, again: Math.round((t.tokens || 1200) * 0.24), when: "Only when I ask", runs: 0, from: t.id }])}
-              >
-                {skill ? "Saved as a skill" : "Save as a skill"}
-              </button>
+              <p className="muted small" style={{ margin: "6px 0 14px" }}>A skill repeats these steps without planning them again, which costs less. You can also put it on a schedule.</p>
+              {saved ? (
+                <Link to="/skills" className="btn ink">Saved. See it in Skills</Link>
+              ) : (
+                <button className="btn go" disabled={busy} onClick={() => act(async () => {
+                  await createSkill({ name: t.title.slice(0, 80), instructions: t.request, steps: steps.slice(0, 6).map((s) => s.name), schedule: null, bot_id: t.bot_id });
+                  setSaved(true);
+                })}>
+                  Save as a skill
+                </button>
+              )}
             </section>
           )}
         </aside>

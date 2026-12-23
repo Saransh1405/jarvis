@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from jarvis_ai.bots.routes import scope_for
 from jarvis_ai.llm.usage import usage_scope
 
 router = APIRouter()
@@ -17,6 +18,7 @@ class MemoryItem(BaseModel):
     confidence: float
     created_at: str
     updated_at: str | None = None
+    bot_id: str | None = None
 
 
 class MemoryPatch(BaseModel):
@@ -41,6 +43,7 @@ def _item(fact) -> MemoryItem:
         confidence=fact.confidence,
         created_at=_iso(fact.created_at) or "",
         updated_at=_iso(fact.updated_at),
+        bot_id=getattr(fact, "bot_id", None),
     )
 
 
@@ -66,13 +69,18 @@ async def list_memories(
     x_user_id: str | None = Header(default=None, alias="X-User-ID"),
     kind: str | None = Query(default=None),
     q: str | None = Query(default=None),
+    bot_id: str | None = Query(default=None, max_length=100),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> list[MemoryItem]:
     user_id = _user_id(request, x_user_id)
     if not user_id:
         return []
-    rows = await _store(request).list(user_id, kind=kind, query=q, limit=limit, offset=offset)
+    store = _store(request)
+    scope = await scope_for(request, user_id, bot_id)
+    if scope:
+        store = store.for_bot(scope)
+    rows = await store.list(user_id, kind=kind, query=q, limit=limit, offset=offset)
     return [_item(row) for row in rows]
 
 
@@ -84,7 +92,7 @@ async def export_memories(
     user_id = _user_id(request, x_user_id)
     if not user_id:
         return {"memories": []}
-    rows = await _store(request).list(user_id, limit=500, offset=0)
+    rows = await _store(request).list(user_id, limit=500, offset=0, every_bot=True)
     return {"memories": [_item(row).model_dump() for row in rows]}
 
 
@@ -140,9 +148,17 @@ async def delete_memory(
 async def forget_everything(
     request: Request,
     x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+    bot_id: str | None = Query(default=None, max_length=100),
 ) -> dict:
+    """One bot's memories, or with no bot_id everything saved for this user."""
     user_id = _user_id(request, x_user_id)
     if not user_id:
         raise HTTPException(status_code=401, detail="user_id required")
-    count = await _store(request).forget_all(user_id)
+    store = _store(request)
+    if bot_id:
+        scope = await scope_for(request, user_id, bot_id)
+        if scope is None:
+            raise HTTPException(status_code=400, detail="Leave out bot_id to forget everything.")
+        store = store.for_bot(scope)
+    count = await store.forget_all(user_id)
     return {"deleted": count}

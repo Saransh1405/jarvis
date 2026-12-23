@@ -33,6 +33,9 @@ def test_registry_llm_schemas() -> None:
     schemas = registry.schemas_for_llm()
     names = {schema["function"]["name"] for schema in schemas}
     assert names == {
+        "use_skill",
+        "save_skill",
+        "pause_routine",
         "calculator",
         "cancel_reminder",
         "forget_all_memories",
@@ -56,6 +59,9 @@ EXPECTED_TOOL_TIERS: dict[str, Tier] = {
     "forget_memory": Tier.CONFIRM_REQUIRED,
     "remember_fact": Tier.SAFE,
     "search_memory": Tier.SAFE,
+    "use_skill": Tier.SAFE,
+    "save_skill": Tier.ALWAYS_CONFIRM,
+    "pause_routine": Tier.SAFE,
     "save_note": Tier.CONFIRM_REQUIRED,
     "set_reminder": Tier.CONFIRM_REQUIRED,
     "snooze_reminder": Tier.SAFE,

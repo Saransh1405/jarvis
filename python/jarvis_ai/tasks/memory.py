@@ -47,6 +47,7 @@ class InMemoryTasksStore:
         *,
         bot_id: str | None = None,
         source: str = "user",
+        skill_id: str | None = None,
     ) -> Task:
         now = _now()
         task = Task(
@@ -59,6 +60,7 @@ class InMemoryTasksStore:
             updated_at=now,
             bot_id=bot_id,
             source=source,
+            skill_id=skill_id,
         )
         self._tasks[task.id] = task
         return copy.deepcopy(task)
@@ -68,6 +70,11 @@ class InMemoryTasksStore:
         if task is None or task.user_id != user_id:
             return None
         return copy.deepcopy(task)
+
+    async def delete_for_bot(self, user_id: str, bot_id: str) -> None:
+        for task in list(self._tasks.values()):
+            if task.user_id == user_id and task.bot_id == bot_id:
+                del self._tasks[task.id]
 
     async def list_for_user(
         self, user_id: str, status: str | None = None, limit: int = 50

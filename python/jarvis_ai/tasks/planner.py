@@ -54,8 +54,8 @@ def deterministic_plan(request: str, registry: ToolRegistry) -> Plan | None:
     return None
 
 
-def plan_prompt(request: str, registry: ToolRegistry, now: str = "") -> str:
-    tools = "\n".join(f"- {t.name}: {t.description}" for t in registry.list_tools())
+def plan_prompt(request: str, registry: ToolRegistry, now: str = "", hidden: frozenset[str] = frozenset()) -> str:
+    tools = "\n".join(f"- {t.name}: {t.description}" for t in registry.list_tools() if t.name not in hidden)
     clock = f"The user's time now: {now}\n\n" if now else ""
     return f"Tools you can name:\n{tools}\n\n{clock}Request:\n{request}"
 

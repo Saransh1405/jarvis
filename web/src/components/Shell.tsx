@@ -76,12 +76,12 @@ export default function Shell() {
           {open && (
             <div className="popover page" role="dialog" aria-label="Notifications">
               <h2 style={{ fontSize: 20, padding: "4px 6px 10px" }}>What I sent you</h2>
-              {items.length === 0 && <p className="muted" style={{ padding: 6 }}>Nothing yet. Reminders and your morning brief show up here.</p>}
+              {items.length === 0 && <p className="muted" style={{ padding: 6 }}>Nothing yet. Reminders, routines and your morning brief show up here.</p>}
               {items.map((n) => (
                 <div key={n.id} className="list-row" style={{ padding: "12px 6px", alignItems: "flex-start" }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <strong style={{ fontWeight: 600 }}>{KIND[n.kind] ?? n.kind.replace(/_/g, " ")}</strong>
-                    {n.body && <p className="small" style={{ overflowWrap: "anywhere" }}>{n.body}</p>}
+                    {n.body && <p className="small" style={{ overflowWrap: "anywhere", whiteSpace: "pre-line" }}>{n.body}</p>}
                     <span className="muted small">
                       {when(n.sent_at ?? n.created_at)} by {n.channel === "telegram" ? "Telegram" : n.channel}
                     </span>

@@ -13,7 +13,7 @@ _JSON_FIELDS = frozenset({"sources", "ask", "arguments"})
 
 _TASK_COLUMNS = """
     id::text, user_id, bot_id, title, request, source, status, result, error, sources,
-    created_at, updated_at, started_at, finished_at
+    created_at, updated_at, started_at, finished_at, skill_id
 """
 _STEP_COLUMNS = """
     id::text, task_id::text, idx, name, model_tier, tool, arguments, status, output, calls,
@@ -49,6 +49,7 @@ def _task(row: asyncpg.Record, steps: list[TaskStep]) -> Task:
         title=row["title"],
         request=row["request"],
         source=row["source"],
+        skill_id=row["skill_id"],
         status=row["status"],
         result=row["result"],
         error=row["error"],
@@ -95,11 +96,12 @@ class TasksRepository:
         *,
         bot_id: str | None = None,
         source: str = "user",
+        skill_id: str | None = None,
     ) -> Task:
         row = await self._pool.fetchrow(
             f"""
-            INSERT INTO tasks (user_id, title, request, bot_id, source)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO tasks (user_id, title, request, bot_id, source, skill_id)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING {_TASK_COLUMNS}
             """,
             user_id,
@@ -107,6 +109,7 @@ class TasksRepository:
             request,
             bot_id,
             source,
+            skill_id,
         )
         assert row is not None
         return _task(row, [])
@@ -124,6 +127,20 @@ class TasksRepository:
             return None
         steps = await self._steps_for([task_id])
         return _task(row, steps.get(task_id, []))
+
+    async def delete_for_bot(self, user_id: str, bot_id: str) -> None:
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                """
+                DELETE FROM pending_actions
+                WHERE user_id = $1 AND task_id IN (
+                    SELECT id::text FROM tasks WHERE user_id = $1 AND bot_id = $2
+                )
+                """,
+                user_id,
+                bot_id,
+            )
+            await conn.execute("DELETE FROM tasks WHERE user_id = $1 AND bot_id = $2", user_id, bot_id)
 
     async def list_for_user(
         self, user_id: str, status: str | None = None, limit: int = 50

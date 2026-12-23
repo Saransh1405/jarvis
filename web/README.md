@@ -27,6 +27,8 @@ Settings come from the repo-root `.env` (`envDir` is the repo root):
 | Now | `/now` | `GET /reminders`, `GET /tasks?status=waiting`, `GET /usage`, `GET /conversations`, `GET /me/settings`, `GET /channels/telegram` |
 | Chat | `/chat`, `/chat/:id` | `POST /chat/stream` (SSE), `GET /conversations`, `GET /conversations/:id/messages`, `POST /actions/:id/approve`, `POST /actions/:id/reject` |
 | Usage | `/usage` | `GET /usage?days=&tz=` |
+| Bots | `/bots` | `GET/POST /bots`, `PATCH/DELETE /bots/:id`, `GET /tasks`. Chat, Tasks and Memory take `?bot=<id>` and send it on as `bot_id`; without it they show the main bot |
+| Skills and routines | `/skills` | `GET/POST /skills`, `PATCH/DELETE /skills/:id`, `POST /skills/:id/run`, `GET /bots`. A routine is a skill with a schedule; the job worker starts it |
 | Memory | `/memory` | `GET/PATCH/DELETE /memories`, `GET /memories/export` |
 | Apps | `/apps` | `GET/DELETE /channels/telegram`, `POST /channels/telegram/link`, `GET/DELETE /connections/google`, `POST /connections/google/start` |
 | Back from Google | `/apps/google` | `POST /connections/google/finish` |
@@ -42,10 +44,9 @@ These run on sample data from `src/lib/preview.tsx` and show a yellow **Preview*
 
 | Screen | Route | Phase in the full plan |
 |---|---|---|
-| Skills (weekly schedule, run now) and Teach a task | `/skills`, `/skills/teach` | 0 / 1 |
+| Teach a task by recording it | `/skills/teach` | 1 |
 | Files | `/files` | 0 |
 | Now: "Needs you" and "I noticed" cards | `/now` | 1 |
-| Bots (limits, owner, pause, search, new bot) | `/bots` | 1 |
 | A bot's computer (browser, terminal, files, Take control, approval before paying) | `/bots/:id/computer` | 2 |
 | Apps: Slack/Teams/calls, sites signed in to, MCP tool permissions | `/apps` | 2 / 3 |
 | Team (channel feed, deadlines, team memory, people, audit log) | `/team` | 3 |
