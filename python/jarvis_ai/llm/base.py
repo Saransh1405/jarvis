@@ -24,11 +24,17 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 
+class ModelKeyError(Exception):
+    """A problem with a user's own model key, worded so it can be shown to them."""
+
+
 class LLMProvider(ABC):
     """Vendor-agnostic LLM boundary used by the orchestrator."""
 
     # Where token usage is stored. None still logs each call.
     meter: UsageMeter | None = None
+    # True when this runs on the user's own API key.
+    user_key: bool = False
 
     async def _record_usage(self, operation: str, usage: TokenUsage | None) -> None:
         """Every vendor implementation calls this after a billed request."""
@@ -49,6 +55,10 @@ class LLMProvider(ABC):
     @abstractmethod
     def model(self) -> str:
         """Active model name for this provider instance."""
+
+    async def list_models(self) -> list[str]:
+        """Model names this key can use."""
+        return [self.model]
 
     @abstractmethod
     async def complete(self, message: str, system: str | None = None) -> str:

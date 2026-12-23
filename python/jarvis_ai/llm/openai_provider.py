@@ -11,6 +11,16 @@ from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
 from jarvis_ai.llm.usage import from_openai
 
 
+def _without_vendor_fields(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop Gemini's extra tool-call fields, left in a chat's history after switching models."""
+    return [
+        {**m, "tool_calls": [{k: v for k, v in c.items() if k != "extra_content"} for c in m["tool_calls"]]}
+        if m.get("tool_calls")
+        else m
+        for m in messages
+    ]
+
+
 class OpenAIProvider(LLMProvider):
     """OpenAI Chat Completions API (streaming + tool calling)."""
 
@@ -42,6 +52,14 @@ class OpenAIProvider(LLMProvider):
             {"role": "system", "content": system or DEFAULT_SYSTEM_PROMPT},
             {"role": "user", "content": message},
         ]
+
+    async def list_models(self) -> list[str]:
+        names = []
+        async for m in self._client.models.list():
+            supported = getattr(m, "supported_parameters", None)  # OpenRouter says what each can do
+            if supported is None or "tools" in supported:
+                names.append(m.id.removeprefix("models/"))
+        return names
 
     async def complete(self, message: str, system: str | None = None) -> str:
         response = await self._client.chat.completions.create(
@@ -76,7 +94,7 @@ class OpenAIProvider(LLMProvider):
     ) -> AgentTurn:
         response = await self._client.chat.completions.create(
             model=self._model,
-            messages=messages,
+            messages=_without_vendor_fields(messages),
             tools=tools or None,
         )
         await self._record_usage("agent_turn", from_openai(response.usage))

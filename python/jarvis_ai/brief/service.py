@@ -22,6 +22,7 @@ from jarvis_ai.brief.sections import (
 from jarvis_ai.channels.base import OutboundMessage
 from jarvis_ai.jobs.models import ScheduledJob
 from jarvis_ai.llm.usage import usage_scope
+from jarvis_ai.model_keys import llm_for
 from jarvis_ai.user_settings.formatting import format_datetime_local
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,7 @@ class BriefService:
         jobs,
         sections: list[BriefSection],
         llm=None,
+        model_keys=None,
         clock: Callable[[], datetime] | None = None,
         section_timeout: float = 5,
         rewrite_timeout: float = 5,
@@ -59,6 +61,7 @@ class BriefService:
         self._jobs = jobs
         self._sections = sections
         self._llm = llm
+        self._model_keys = model_keys
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._section_timeout = section_timeout
         self._rewrite_timeout = rewrite_timeout
@@ -76,7 +79,7 @@ class BriefService:
 
         template = await self.compose(user_id, moment, settings)
         with usage_scope("daily_brief", user_id=user_id):
-            text = await self._rewrite(template)
+            text = await self._rewrite(template, user_id)
         dedupe_key = None if immediate else f"brief:{user_id}:{day.isoformat()}"
         result = await self._notifier.notify(
             user_id,
@@ -132,11 +135,11 @@ class BriefService:
             logger.exception("brief section %s failed", section.key)
             return None
 
-    async def _rewrite(self, text: str) -> str:
-        llm = self._llm
-        if llm is None or getattr(llm, "name", "stub") == "stub":
-            return text
+    async def _rewrite(self, text: str, user_id: str) -> str:
         try:
+            llm = await llm_for(self._model_keys, user_id, self._llm)
+            if llm is None or getattr(llm, "name", "stub") == "stub":
+                return text
             rewritten = await asyncio.wait_for(
                 llm.complete(text, system=_REWRITE_SYSTEM),
                 timeout=self._rewrite_timeout,

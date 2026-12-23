@@ -19,6 +19,8 @@ from jarvis_ai.conversations import ConversationsRepository, InMemoryConversatio
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.google import build_google
 from jarvis_ai.google.routes import router as google_router
+from jarvis_ai.model_keys import build_model_keys
+from jarvis_ai.model_keys.routes import router as model_keys_router
 from jarvis_ai.memory.embeddings import build_embedder
 from jarvis_ai.memory.routes import router as memory_router
 from jarvis_ai.observability.usage_routes import router as usage_router
@@ -72,10 +74,11 @@ async def lifespan(app: FastAPI):
     if settings.database_url:
         pool = await create_pool(settings.database_url)
         await run_migrations(pool)
+        meter = PostgresUsageMeter(pool)
     google = build_google(settings, pool)
+    model_keys = build_model_keys(settings, pool, meter)
 
     if pool is not None:
-        meter = PostgresUsageMeter(pool)
         notes = NotesRepository(pool)
         pending = PendingActionsRepository(pool)
         reminders = RemindersRepository(pool)
@@ -83,7 +86,9 @@ async def lifespan(app: FastAPI):
         tool_logger = ToolCallLogger(pool)
         conversations = ConversationsRepository(pool)
         user_settings = UserSettingsRepository(pool)
-        stack = build_delivery_stack(pool, settings, user_settings, reminders, pending, meter, google)
+        stack = build_delivery_stack(
+            pool, settings, user_settings, reminders, pending, meter, google, model_keys
+        )
         jobs = stack.jobs
         tasks_store = TasksRepository(pool)
     else:
@@ -100,6 +105,7 @@ async def lifespan(app: FastAPI):
     app.state.db_pool = pool
     app.state.settings = settings
     app.state.google = google
+    app.state.model_keys = model_keys
     app.state.memory = memory
     app.state.reminders = reminders
     app.state.jobs = jobs
@@ -116,6 +122,7 @@ async def lifespan(app: FastAPI):
         jobs=jobs,
         usage_meter=meter,
         google=google,
+        model_keys=model_keys,
     )
     task_runner = build_task_runner(
         settings,
@@ -131,6 +138,7 @@ async def lifespan(app: FastAPI):
         memory=memory,
         jobs=jobs,
         google=google,
+        model_keys=model_keys,
     )
     # With a database the job worker runs tasks; without one they run in this process.
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
@@ -171,6 +179,7 @@ app.include_router(usage_router)
 app.include_router(reminders_router)
 app.include_router(tasks_router)
 app.include_router(google_router)
+app.include_router(model_keys_router)
 
 
 def get_orchestrator() -> Orchestrator:

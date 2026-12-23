@@ -319,6 +319,21 @@ export const finishGoogle = (code: string, state: string) =>
 export const disconnectGoogle = () =>
   request<{ revoked: boolean }>("DELETE", "/api/v1/connections/google", "Couldn’t disconnect Google.");
 
+export type ModelProvider = "openai" | "anthropic" | "gemini" | "openrouter";
+export type SavedModelKey = { provider: ModelProvider; model: string; hint: string; active: boolean };
+export type ModelKeys = { configured: boolean; default: { provider: string; model: string }; keys: SavedModelKey[] };
+
+const keyBody = (key: string) => (key.trim() ? { key: key.trim() } : {}); // left out = use the saved one
+export const fetchModelKeys = () => request<ModelKeys>("GET", "/api/v1/model-keys", "Couldn’t load your AI models.");
+export const listModels = (provider: ModelProvider, key: string) =>
+  request<{ models: string[] }>("POST", "/api/v1/model-keys/models", "Couldn’t check that key.", { provider, ...keyBody(key) });
+export const saveModelKey = (provider: ModelProvider, model: string, key: string) =>
+  request<ModelKeys>("PUT", `/api/v1/model-keys/${provider}`, "Couldn’t save that key.", { model: model.trim(), ...keyBody(key) });
+export const switchModel = (provider: ModelProvider | null) =>
+  request<ModelKeys>("POST", "/api/v1/model-keys/active", "Couldn’t switch models.", { provider });
+export const deleteModelKey = (provider: ModelProvider) =>
+  request<ModelKeys>("DELETE", `/api/v1/model-keys/${provider}`, "Couldn’t remove that key.");
+
 export const fetchNotifications = (limit = 30) =>
   request<NotificationItem[]>("GET", `/api/v1/notifications?limit=${limit}`, "Couldn’t load notifications.");
 

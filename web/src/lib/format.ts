@@ -54,4 +54,5 @@ export const stepName = (s: string): string =>
     memory_forget: "Forgetting",
     approval: "After you approve",
     embedding: "Search index",
+    key_check: "Checking your API key",
   })[s] ?? s.replace(/_/g, " ");

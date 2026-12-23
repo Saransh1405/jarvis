@@ -14,7 +14,9 @@ from jarvis_ai.actions.models import PendingActionRecord
 from jarvis_ai.google import GOOGLE_PROMPT
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
+from jarvis_ai.llm.errors import explain_model_error
 from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
+from jarvis_ai.model_keys import llm_for
 from jarvis_ai.orchestrator.agent_loop import (
     DEFAULT_MAX_TURNS,
     resume_agent_after_approval,
@@ -120,6 +122,7 @@ class TaskRunner:
         memory=None,
         jobs=None,
         google=None,
+        model_keys=None,
         max_turns: int = DEFAULT_MAX_TURNS,
     ) -> None:
         self._store = store
@@ -135,6 +138,7 @@ class TaskRunner:
         self._memory = memory
         self._jobs = jobs
         self._google = google
+        self._model_keys = model_keys
         self._max_turns = max_turns
 
     # ---------- public ----------
@@ -165,7 +169,7 @@ class TaskRunner:
                     outcome = StepOutcome("done", output, tools_used=[record.tool_name])
                 else:
                     result = await resume_agent_after_approval(
-                        self._step_llm,
+                        await llm_for(self._model_keys, task.user_id, self._step_llm),
                         self._registry,
                         list(record.messages),
                         ToolCall(id=record.tool_call_id, name=record.tool_name, arguments=record.arguments),
@@ -178,7 +182,7 @@ class TaskRunner:
                     outcome = self._agent_outcome(result)
             except Exception as exc:
                 logger.exception("task %s step %s failed after approval", task.id, step.idx)
-                outcome = StepOutcome("failed", f"This step failed: {exc}"[:500])
+                outcome = StepOutcome("failed", await self._why(task.user_id, exc))
         await self._save_step(task, step, outcome, tally)
         if outcome.status == "failed":
             await self._store.transition(
@@ -248,7 +252,7 @@ class TaskRunner:
                     outcome = await self._model_step(task, step, ctx)
             except Exception as exc:
                 logger.exception("task %s step %s failed", task.id, step.idx)
-                outcome = StepOutcome("failed", f"This step failed: {exc}"[:500])
+                outcome = StepOutcome("failed", await self._why(task.user_id, exc))
         await self._save_step(task, step, outcome, tally)
         return outcome
 
@@ -260,8 +264,9 @@ class TaskRunner:
     # ---------- step kinds ----------
 
     async def _plan(self, task: Task, ctx: ToolContext) -> StepOutcome:
+        llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
-        text = await self._planner.complete(plan_prompt(task.request, self._registry, now), system=PLAN_SYSTEM)
+        text = await llm.complete(plan_prompt(task.request, self._registry, now), system=PLAN_SYSTEM)
         plan = parse_plan(text, self._registry)
         if plan.title:
             await self._store.update(task.id, title=plan.title)
@@ -296,7 +301,7 @@ class TaskRunner:
             {"role": "user", "content": self._step_instruction(task, step)},
         ]
         result = await run_agent_with_messages(
-            self._step_llm,
+            await llm_for(self._model_keys, task.user_id, self._step_llm),
             self._registry,
             messages,
             max_turns=self._max_turns,
@@ -321,6 +326,13 @@ class TaskRunner:
         )
 
     # ---------- helpers ----------
+
+    async def _why(self, user_id: str, exc: Exception) -> str:
+        try:
+            llm = await llm_for(self._model_keys, user_id, self._step_llm)
+        except Exception:
+            llm = None  # the key itself is the problem, and exc already says so
+        return explain_model_error(exc, llm) or f"This step failed: {exc}"[:500]
 
     def _step_system(self, task: Task, ctx: ToolContext) -> str:
         work = [s for s in task.steps if s.model_tier != "big"]

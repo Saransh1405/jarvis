@@ -10,6 +10,7 @@ import (
 
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -108,6 +109,22 @@ func RegisterRoutes(
 		})
 		api.POST("/tasks/:id/retry", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/tasks/"+c.Param("id")+"/retry")
+		})
+
+		api.GET("/model-keys", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/model-keys")
+		})
+		api.POST("/model-keys/models", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/model-keys/models")
+		})
+		api.POST("/model-keys/active", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/model-keys/active")
+		})
+		api.PUT("/model-keys/:provider", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/model-keys/"+url.PathEscape(c.Param("provider")))
+		})
+		api.DELETE("/model-keys/:provider", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/model-keys/"+url.PathEscape(c.Param("provider")))
 		})
 
 		api.GET("/connections/google", func(c *gin.Context) {

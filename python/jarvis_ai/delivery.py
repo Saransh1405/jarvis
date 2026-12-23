@@ -31,6 +31,7 @@ def build_delivery_stack(
     pending,
     meter: UsageMeter | None = None,
     google=None,
+    model_keys=None,
 ) -> DeliveryStack:
     channels = _channels(pool)
     notifications = NotificationsRepository(pool)
@@ -48,6 +49,7 @@ def build_delivery_stack(
         jobs=jobs,
         sections=default_sections(reminders, pending, google),
         llm=_optional_llm(settings, meter),
+        model_keys=model_keys,
     )
     return DeliveryStack(
         jobs=jobs,

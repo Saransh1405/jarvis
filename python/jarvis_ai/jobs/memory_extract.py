@@ -8,6 +8,7 @@ from jarvis_ai.jobs.models import ScheduledJob
 from jarvis_ai.memory.candidates import candidates_from_turns
 from jarvis_ai.memory.consolidate import consolidate, llm_judge
 from jarvis_ai.memory.schedule import learns_from_conversations
+from jarvis_ai.model_keys import llm_for
 
 logger = logging.getLogger(__name__)
 
@@ -31,11 +32,12 @@ class MemoryEmbedHandler:
 
 
 class MemoryExtractHandler:
-    def __init__(self, memory, conversations, settings_store, llm, notifier) -> None:
+    def __init__(self, memory, conversations, settings_store, llm, notifier, model_keys=None) -> None:
         self._memory = memory
         self._conversations = conversations
         self._settings = settings_store
         self._llm = llm
+        self._model_keys = model_keys
         self._notifier = notifier
 
     async def __call__(self, job: ScheduledJob) -> None:
@@ -48,10 +50,11 @@ class MemoryExtractHandler:
             return
         messages = await self._conversations.list_messages(job.user_id, conversation_id, limit=40)
         turns = [message.content for message in messages if message.role == "user" and message.content]
-        candidates = await candidates_from_turns(self._llm, turns[-12:])
+        llm = await llm_for(self._model_keys, job.user_id, self._llm)
+        candidates = await candidates_from_turns(llm, turns[-12:])
 
         async def judge(new: str, old: str) -> str:
-            return await llm_judge(self._llm, new, old)
+            return await llm_judge(llm, new, old)
 
         stored: list[str] = []
         for candidate in candidates:

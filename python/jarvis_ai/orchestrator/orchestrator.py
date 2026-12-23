@@ -21,9 +21,11 @@ from jarvis_ai.memory.summary import maybe_roll_summary
 from jarvis_ai.observability.tool_log import log_agent_tools_summary
 from jarvis_ai.observability.usage_meter import UsageMeter
 from jarvis_ai.llm.agent_types import ToolCall
-from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
+from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider, ModelKeyError
+from jarvis_ai.llm.errors import explain_model_error
 from jarvis_ai.llm.factory import create_llm_provider
 from jarvis_ai.llm.usage import bind_usage, usage_scope
+from jarvis_ai.model_keys import llm_for
 from jarvis_ai.orchestrator.agent_loop import (
     AgentResult,
     PendingAction,
@@ -131,6 +133,7 @@ class Orchestrator:
         jobs=None,
         usage_meter: UsageMeter | None = None,
         google=None,
+        model_keys=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
@@ -145,9 +148,11 @@ class Orchestrator:
         self._user_settings = user_settings
         self._jobs = jobs
         self._google = google
+        self._model_keys = model_keys
 
     @property
     def llm(self) -> LLMProvider:
+        """The server's own model. Requests use _llm_for, which prefers the user's."""
         return self._llm
 
     @property
@@ -157,6 +162,9 @@ class Orchestrator:
     @property
     def conversations(self) -> ConversationsStore | None:
         return self._conversations
+
+    async def _llm_for(self, user_id: str | None) -> LLMProvider:
+        return await llm_for(self._model_keys, user_id, self._llm)
 
     def _uses_persistence(self) -> bool:
         return self._conversations is not None
@@ -324,13 +332,15 @@ class Orchestrator:
             now=datetime.now(timezone.utc),
         )
 
-    async def _finish_memory(self, user_id: str | None, conversation_id: str | None) -> None:
+    async def _finish_memory(
+        self, user_id: str | None, conversation_id: str | None, llm: LLMProvider
+    ) -> None:
         accessed = _accessed_ids.get() or []
         if user_id and self._memory is not None and accessed and hasattr(self._memory, "mark_accessed"):
             await self._memory.mark_accessed(user_id, accessed)
         if user_id and conversation_id and conversation_id != "conv-stub":
             await maybe_roll_summary(
-                self._conversations, self._llm, self._memory, user_id, conversation_id
+                self._conversations, llm, self._memory, user_id, conversation_id
             )
 
     async def _after_chat(
@@ -339,27 +349,30 @@ class Orchestrator:
         message: str,
         result: AgentResult,
         conversation_id: str,
+        llm: LLMProvider,
     ) -> None:
         with usage_scope("memory_capture", user_id=user_id, conversation_id=conversation_id):
             await self._capture_chat_memory(user_id, message, result, conversation_id)
         with usage_scope("summary", user_id=user_id, conversation_id=conversation_id):
-            await self._finish_memory(user_id, conversation_id)
+            await self._finish_memory(user_id, conversation_id, llm)
 
     async def _run_chat_agent(
         self,
         message: str,
         conversation_id: str | None,
         user_id: str | None,
+        llm: LLMProvider,
         channel: str | None = None,
     ):
         with usage_scope("chat", user_id=user_id, conversation_id=conversation_id):
-            return await self._chat_turn(message, conversation_id, user_id, channel)
+            return await self._chat_turn(message, conversation_id, user_id, llm, channel)
 
     async def _chat_turn(
         self,
         message: str,
         conversation_id: str | None,
         user_id: str | None,
+        llm: LLMProvider,
         channel: str | None,
     ):
         user_cfg = await self._user_settings_for(user_id)
@@ -370,7 +383,7 @@ class Orchestrator:
                 user_id, message, user_cfg, channel=channel
             )
             result = await run_agent(
-                self._llm,
+                llm,
                 self._tools,
                 message,
                 policy=self._policy,
@@ -455,7 +468,7 @@ class Orchestrator:
         agent_start = len(llm_messages)
 
         result = await run_agent_with_messages(
-            self._llm,
+            llm,
             self._tools,
             llm_messages,
             policy=self._policy,
@@ -471,19 +484,23 @@ class Orchestrator:
         log_agent_tools_summary(user_id, conv_id, result.tools_used)
         return conv_id, result
 
-    def _chat_error_response(self, exc: Exception) -> dict:
+    def _chat_error_response(self, exc: Exception, llm: LLMProvider | None) -> dict:
         if isinstance(exc, ValueError):
             return {"error": str(exc), "status_code": 401}
         if isinstance(exc, LookupError):
             return {"error": str(exc), "status_code": 404}
-        llm_err = self._llm_provider_error(exc)
+        llm_err = self._llm_provider_error(exc, llm)
         if llm_err is not None:
             return llm_err
         raise exc
 
     @staticmethod
-    def _llm_provider_error(exc: Exception) -> dict | None:
+    def _llm_provider_error(exc: Exception, llm: LLMProvider | None) -> dict | None:
         """Map vendor SDK errors to a client-safe chat error payload."""
+        explained = explain_model_error(exc, llm)
+        if explained is not None:
+            return {"error": explained, "status_code": 400}
+
         try:
             from anthropic import APIError as AnthropicAPIError
         except ImportError:
@@ -496,7 +513,9 @@ class Orchestrator:
 
         if isinstance(exc, (OpenAIAPIError, AnthropicAPIError)):
             status = getattr(exc, "status_code", None)
-            if not isinstance(status, int) or status < 400 or status > 599:
+            # 401 tells our client to sign in again, and 400 means the user's own key is at
+            # fault (Telegram shows those words), so the server's own key must not use either.
+            if not isinstance(status, int) or status in (400, 401, 403) or status < 400 or status > 599:
                 status = 502
             return {"error": str(exc), "status_code": status}
         return None
@@ -510,27 +529,29 @@ class Orchestrator:
     ) -> dict:
         token = _accessed_ids.set([])
         try:
+            llm: LLMProvider | None = None
             try:
+                llm = await self._llm_for(user_id)
                 conv_id, result = await self._run_chat_agent(
-                    message, conversation_id, user_id, channel=channel
+                    message, conversation_id, user_id, llm, channel=channel
                 )
             except (ValueError, LookupError) as exc:
-                return self._chat_error_response(exc)
+                return self._chat_error_response(exc, llm)
             except Exception as exc:
-                llm_err = self._llm_provider_error(exc)
+                llm_err = self._llm_provider_error(exc, llm)
                 if llm_err is not None:
                     return llm_err
                 raise
 
-            await self._after_chat(user_id, message, result, conv_id)
+            await self._after_chat(user_id, message, result, conv_id, llm)
         finally:
             _accessed_ids.reset(token)
 
         return {
             "message": result.message,
             "conversation_id": conv_id,
-            "provider": self._llm.name,
-            "model": self._llm.model,
+            "provider": llm.name,
+            "model": llm.model,
             "source": self._source_label(result.tools_used, result.pending_action),
             "tools_used": result.tools_used or None,
             "pending_action": self._pending_action_payload(result.pending_action),
@@ -547,16 +568,18 @@ class Orchestrator:
 
         token = _accessed_ids.set([])
         try:
+            llm: LLMProvider | None = None
             try:
+                llm = await self._llm_for(user_id)
                 conv_id, result = await self._run_chat_agent(
-                    message, conversation_id, user_id, channel=channel
+                    message, conversation_id, user_id, llm, channel=channel
                 )
             except Exception as exc:
-                err = self._chat_error_response(exc)
+                err = self._chat_error_response(exc, llm)
                 yield json.dumps({"type": "error", "error": err["error"], "status_code": err["status_code"]})
                 return
 
-            await self._after_chat(user_id, message, result, conv_id)
+            await self._after_chat(user_id, message, result, conv_id, llm)
         finally:
             _accessed_ids.reset(token)
 
@@ -576,8 +599,8 @@ class Orchestrator:
             {
                 "type": "done",
                 "conversation_id": conv_id,
-                "provider": self._llm.name,
-                "model": self._llm.model,
+                "provider": llm.name,
+                "model": llm.model,
                 "source": self._source_label(result.tools_used, result.pending_action),
                 "tools_used": result.tools_used or None,
                 "pending_action": self._pending_action_payload(result.pending_action),
@@ -612,11 +635,12 @@ class Orchestrator:
         resume_start = len(messages)
         user_cfg = await self._user_settings_for(user_id)
         try:
+            llm = await self._llm_for(user_id)
             with usage_scope(
                 "approval", user_id=user_id, conversation_id=record.conversation_id
             ):
                 result = await resume_agent_after_approval(
-                    self._llm,
+                    llm,
                     self._tools,
                     messages,
                     approved_call,
@@ -626,10 +650,12 @@ class Orchestrator:
                     conversation_id=record.conversation_id,
                     tool_logger=self._tool_logger,
                 )
-        except Exception:
+        except Exception as exc:
             await self._pending_actions.set_status(
                 action_id, user_id, "pending", only_if="executing"
             )
+            if isinstance(exc, ModelKeyError):
+                return {"error": str(exc), "status_code": 400}
             raise
         await self._pending_actions.set_status(
             action_id, user_id, "executed", only_if="executing"
@@ -644,8 +670,8 @@ class Orchestrator:
         return {
             "message": result.message,
             "conversation_id": conv_id,
-            "provider": self._llm.name,
-            "model": self._llm.model,
+            "provider": llm.name,
+            "model": llm.model,
             "source": self._source_label(result.tools_used, result.pending_action),
             "tools_used": result.tools_used or None,
             "pending_action": self._pending_action_payload(result.pending_action),

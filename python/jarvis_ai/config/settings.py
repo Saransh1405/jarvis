@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     # A page of the web app. Must match the redirect URI in Google Cloud exactly.
     google_redirect_uri: str = "http://localhost:5173/apps/google"
-    # Encrypts saved Google access. Changing it means users must reconnect.
+    # Encrypts saved Google access and users' own AI keys. Changing it makes both unreadable.
     token_encryption_key: str = ""
 
     worker_poll_interval_seconds: int = Field(default=5, ge=1, le=60)

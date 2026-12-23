@@ -14,8 +14,10 @@ from jarvis_ai.llm.usage import from_anthropic
 class AnthropicProvider(LLMProvider):
     """Anthropic Claude Messages API (streaming + tool use)."""
 
-    def __init__(self, api_key: str, model: str, max_tokens: int = 4096) -> None:
-        self._client = AsyncAnthropic(api_key=api_key)
+    def __init__(
+        self, api_key: str, model: str, max_tokens: int = 4096, base_url: str | None = None
+    ) -> None:
+        self._client = AsyncAnthropic(api_key=api_key, base_url=base_url)
         self._model = model
         self._max_tokens = max_tokens
 
@@ -90,6 +92,9 @@ class AnthropicProvider(LLMProvider):
                 )
 
         return system, anthropic_messages
+
+    async def list_models(self) -> list[str]:
+        return [m.id async for m in self._client.models.list(limit=1000)]
 
     async def complete(self, message: str, system: str | None = None) -> str:
         response = await self._client.messages.create(

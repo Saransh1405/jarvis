@@ -299,7 +299,9 @@ class TelegramService:
             text, conversation_id, user_id=row.user_id, channel="telegram"
         )
         if result.get("status_code"):
-            await self._send(row, OutboundMessage(text="Something went wrong. Try again.", format="plain"))
+            # 400 is a problem with the user's own model key, already worded for them.
+            text = str(result.get("error")) if result["status_code"] == 400 else "Something went wrong. Try again."
+            await self._send(row, OutboundMessage(text=text, format="plain"))
             return
         await self._send(row, _reply(result))
 
@@ -330,6 +332,10 @@ class TelegramService:
         else:
             result = await self._orchestrator.reject_action(action_id, row.user_id)
         error = str(result.get("error") or "")
+        if result.get("status_code") == 400:  # nothing ran; keep the buttons so they can retry
+            await self._answer(callback_id)
+            await self._send(row, OutboundMessage(text=error, format="plain"))
+            return
         if result.get("status_code"):
             if "not found" in error:
                 notice = "That action is not yours."

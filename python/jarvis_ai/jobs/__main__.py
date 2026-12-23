@@ -19,6 +19,7 @@ from jarvis_ai.jobs.reminder_fire import ReminderFireHandler
 from jarvis_ai.jobs.worker import ping_handler, run_once
 from jarvis_ai.memory.embeddings import build_embedder
 from jarvis_ai.memory.store import PostgresMemoryStore
+from jarvis_ai.model_keys import build_model_keys
 from jarvis_ai.observability.usage_meter import PostgresUsageMeter
 from jarvis_ai.notes.repository import NotesRepository
 from jarvis_ai.observability.tool_log import ToolCallLogger
@@ -44,12 +45,15 @@ async def _loop() -> None:
     pending = PendingActionsRepository(pool)
     meter = PostgresUsageMeter(pool)
     google = build_google(settings, pool)
-    stack = build_delivery_stack(pool, settings, user_settings, reminders, pending, meter, google)
+    model_keys = build_model_keys(settings, pool, meter)
+    stack = build_delivery_stack(
+        pool, settings, user_settings, reminders, pending, meter, google, model_keys
+    )
     embedder = build_embedder(settings, meter)
     memory = PostgresMemoryStore(pool, embedder=embedder)
     conversations = ConversationsRepository(pool)
     handlers = {
-        **_task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory, google),
+        **_task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys),
         "ping": ping_handler,
         "reminder_fire": ReminderFireHandler(reminders, stack.notifier, stack.jobs),
         "daily_brief": stack.briefs.handle,
@@ -60,6 +64,7 @@ async def _loop() -> None:
             user_settings,
             stack.briefs._llm,
             stack.notifier,
+            model_keys,
         ),
     }
     logger.info(
@@ -92,7 +97,9 @@ async def _loop() -> None:
         await pool.close()
 
 
-def _task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory, google) -> dict:
+def _task_handlers(
+    settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys
+) -> dict:
     planner = stack.briefs._llm
     if planner is None:
         logger.warning("no LLM configured; task_run jobs will fail")
@@ -110,6 +117,7 @@ def _task_handlers(settings, stack, pool, meter, reminders, pending, user_settin
         memory=memory,
         jobs=stack.jobs,
         google=google,
+        model_keys=model_keys,
     )
     return {TASK_JOB_KIND: TaskRunHandler(runner)}
 

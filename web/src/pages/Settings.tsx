@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { fetchSettings, updateSettings, type BriefSections, type UserSettings, type UserSettingsPatch } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { compact } from "../lib/format";
@@ -139,6 +140,14 @@ export default function Settings() {
                 <option value="web">This app</option>
               </select>
             </div>
+          </section>
+
+          <section className="card mt between" style={{ alignItems: "center" }}>
+            <div>
+              <h2>AI model</h2>
+              <p className="muted">Use your own API key and choose the model I run on.</p>
+            </div>
+            <Link to="/settings/models" className="btn go">Choose model</Link>
           </section>
 
           <section className="card mt between" style={{ alignItems: "center" }}>
