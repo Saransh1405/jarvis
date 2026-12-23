@@ -14,6 +14,7 @@ Settings come from the repo-root `.env` (`envDir` is the repo root):
 | Variable | Default | What it does |
 |---|---|---|
 | `GATEWAY_PORT` / `VITE_GATEWAY_URL` | `8080` | Where `/api` is proxied in dev |
+| `VITE_SHOW_HARDCODED_UI` | `false` | `true` runs every screen on the sample data in `src/lib/hardcoded.ts`, already signed in, with no API calls. `false` uses the backend |
 | `VITE_PORT` | `5173` | Dev server port |
 | `VITE_USD_INR` | `88` | Rupees per dollar for cost display (costs are stored in USD) |
 

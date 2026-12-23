@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import GoogleCard from "../components/GoogleCard";
-import { fetchTelegram, linkTelegram, unlinkTelegram } from "../lib/api";
+import { fetchTelegram, linkTelegram, SHOW_HARDCODED_UI, unlinkTelegram } from "../lib/api";
 import { useLoad, useToast } from "../lib/hooks";
 import { ErrorNote, Loading, PreviewNote, Toast } from "../components/ui";
 
@@ -25,7 +25,7 @@ export default function Apps() {
     try {
       const r = await linkTelegram();
       setLink(r.url);
-      window.open(r.url, "_blank", "noopener");
+      if (!SHOW_HARDCODED_UI) window.open(r.url, "_blank", "noopener");
     } catch (e) {
       show(e instanceof Error ? e.message : "Couldn’t start linking.");
     }

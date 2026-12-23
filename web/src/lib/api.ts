@@ -1,6 +1,10 @@
 // Client for the Go gateway. Every call goes to /api/v1/*, which Vite proxies in dev.
 
-export const TOKEN_KEY = "jarvis_token";
+/** VITE_SHOW_HARDCODED_UI=true in .env: every screen runs on sample data and nothing calls the backend. */
+export const SHOW_HARDCODED_UI = import.meta.env.VITE_SHOW_HARDCODED_UI === "true";
+
+// Kept apart so trying the sample UI never touches a real sign-in.
+export const TOKEN_KEY = SHOW_HARDCODED_UI ? "jarvis_sample_token" : "jarvis_token";
 
 export class UnauthorizedError extends Error {
   constructor() {
@@ -122,6 +126,11 @@ function errorMessage(data: unknown, fallback: string): string {
   return fallback;
 }
 
+async function callApi(path: string, init?: RequestInit): Promise<Response> {
+  if (SHOW_HARDCODED_UI) return (await import("./hardcoded")).hardcodedFetch(path, init);
+  return fetch(path, init);
+}
+
 async function parse(res: Response): Promise<unknown> {
   const text = await res.text();
   if (!text) return null;
@@ -144,7 +153,7 @@ function headers(json = false): Record<string, string> {
 export class PlanLimitError extends Error {}
 
 async function request<T>(method: string, path: string, fallback: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
+  const res = await callApi(path, {
     method,
     headers: headers(body !== undefined),
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -161,7 +170,7 @@ async function request<T>(method: string, path: string, fallback: string, body?:
 export async function authRequest(mode: AuthMode, email: string, password: string): Promise<string> {
   const body: Record<string, string> = { email, password };
   if (mode === "signup") body.timezone = browserTimezone();
-  const res = await fetch(mode === "signup" ? "/api/v1/auth/signup" : "/api/v1/auth/login", {
+  const res = await callApi(mode === "signup" ? "/api/v1/auth/signup" : "/api/v1/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -220,7 +229,7 @@ export async function streamChat(
   conversationId: string | null,
   onText: (text: string) => void,
 ): Promise<StreamResult> {
-  const res = await fetch("/api/v1/chat/stream", {
+  const res = await callApi("/api/v1/chat/stream", {
     method: "POST",
     headers: headers(true),
     body: JSON.stringify({ message, conversation_id: conversationId }),
@@ -439,7 +448,7 @@ export const retryTask = (id: string) =>
 
 /** Follow a task over SSE until it finishes or waits for you. Resolves when the stream ends. */
 export async function watchTask(id: string, onTask: (t: TaskItem) => void, signal: AbortSignal): Promise<void> {
-  const res = await fetch(`/api/v1/tasks/${encodeURIComponent(id)}/stream`, { headers: headers(), signal });
+  const res = await callApi(`/api/v1/tasks/${encodeURIComponent(id)}/stream`, { headers: headers(), signal });
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok || !res.body) throw new Error(errorMessage(await parse(res), "Lost touch with this task."));
   const reader = res.body.getReader();

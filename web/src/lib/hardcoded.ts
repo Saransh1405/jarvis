@@ -1,0 +1,410 @@
+// Sample answers for every backend call, used only when VITE_SHOW_HARDCODED_UI=true.
+// Changes last until the page is reloaded. Nothing here reaches the network.
+import type {
+  Billing, ChatMessage, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
+  ReminderItem, TaskItem, TaskStatus, TaskStepItem, TelegramStatus, UsageDay, UsageSummary, UserSettings,
+} from "./api";
+
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const ahead = (ms: number) => new Date(Date.now() + ms).toISOString();
+/** A clock time some days from now, in the user's own time zone. */
+function at(days: number, hour: number, minute = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  d.setHours(hour, minute, 0, 0);
+  return d.toISOString();
+}
+let lastId = 0;
+const newId = (kind: string) => `${kind}-${++lastId}`;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- sample data ----------
+
+let settings: UserSettings = {
+  user_id: "sample", timezone: "Asia/Kolkata", locale: "en-IN", preferred_channel: "web",
+  quiet_hours_start: "23:00", quiet_hours_end: "07:00", brief_enabled: true, brief_time_local: "08:00",
+  brief_sections: { reminders: true, calendar: true, email: true, weather: false },
+  feature_flags: { daily_token_budget: 40000 },
+};
+
+const reminders: ReminderItem[] = [
+  ["Call the bank about the card", ahead(90 * MIN), false],
+  ["Water the plants", at(1, 19), true],
+  ["Pay the electricity bill", at(2, 10), false],
+  ["Send Nisha the signed contract", at(4, 9, 30), false],
+].map(([message, due_at, recurring], i) => ({
+  id: `rem-${i}`, message: message as string, due_at: due_at as string, recurring: recurring as boolean,
+  timezone: "Asia/Kolkata", status: "scheduled", done: false,
+}));
+
+const notifications: NotificationItem[] = [
+  ["task", "I need your OK to reply to Arjun about the rent.", 20 * MIN],
+  ["brief", "Good morning. Two reminders today, and one task needs you.", 5 * 60 * MIN],
+  ["reminder", "Bills due this week: electricity on Monday, broadband on Thursday.", DAY],
+].map(([kind, body, before], i) => ({
+  id: `note-${i}`, kind: kind as string, body: body as string, channel: "web", status: "sent", ref_id: null, error: null,
+  created_at: ago(before as number), sent_at: ago(before as number),
+}));
+
+let memories: MemoryItem[] = [
+  ["preference", "You prefer trains to flights when the trip is under 12 hours.", "chat", 2],
+  ["person", "Nisha runs the vendor contracts.", "chat", 4],
+  ["person", "Arjun is your landlord. Rent goes out on the 1st.", "chat", 9],
+  ["goal", "You want to run a half marathon in March.", "chat", 12],
+  ["fact", "You’re vegetarian and allergic to peanuts.", "manual", 20],
+  ["episode", "You visited Goa with your sister last year and liked Assagao.", "chat", 31],
+].map(([kind, content, source, days], i) => ({
+  id: `mem-${i}`, kind: kind as string, content: content as string, source: source as string,
+  importance: 0.7, confidence: 0.9, created_at: ago((days as number) * DAY), updated_at: null,
+}));
+
+type Chat = { id: string; title: string; updated_at: string; messages: ChatMessage[] };
+const chat = (id: string, title: string, updated_at: string, ...said: string[]): Chat => ({
+  id, title, updated_at, messages: said.map((content, i) => ({ id: `${id}-${i}`, role: i % 2 ? "assistant" : "user", content })),
+});
+let chats: Chat[] = [
+  chat("goa-trains", "Trains to Goa in March", ago(40 * MIN), "Which trains go from Bangalore to Goa on 13 March?",
+    "The evening sleeper fits your day best: it leaves at 8:10 pm and arrives by 10 am.\n\nSources: [Train timetable](https://example.com/trains)",
+    "Is it cheaper than flying?", "Yes, by about ₹2,900 each way for a sleeper berth."),
+  chat("tip", "18% of 2,450", ago(DAY), "What is 18% of 2,450?", "18% of 2,450 is 441."),
+  chat("diet", "Dinner ideas", ago(3 * DAY), "Give me three quick dinner ideas", "1. Paneer and pepper stir-fry\n2. Lemon rice with a cucumber salad\n3. Masala omelette on toast\n\nAll of them take under 25 minutes, and none have peanuts."),
+];
+
+const step = (name: string, model_tier: ModelTier, tokens: number, status: TaskStepItem["status"] = "done", tool: string | null = null): TaskStepItem => ({
+  id: newId("step"), idx: 0, name, model_tier, tool, status, output: null, calls: status === "done" && model_tier !== "none" ? 1 : 0,
+  input_tokens: Math.round(tokens * 0.8), output_tokens: Math.round(tokens * 0.2), tokens, cost_usd: tokens * 0.0000009,
+  started_at: null, finished_at: null,
+});
+function task(id: string, title: string, status: TaskStatus, created_at: string, steps: TaskStepItem[], more: Partial<TaskItem> = {}): TaskItem {
+  return withTotals({
+    id, title, request: title, status, bot_id: null, source: "web", result: null, error: null, sources: [], tokens: 0, cost_usd: 0,
+    steps: steps.map((s, idx) => ({ ...s, idx })), pending_action: null, created_at, updated_at: created_at, started_at: created_at,
+    finished_at: status === "done" || status === "failed" ? created_at : null, ...more,
+  });
+}
+function withTotals(t: TaskItem): TaskItem {
+  const tokens = t.steps.reduce((sum, s) => sum + (s.status === "done" ? s.tokens : 0), 0);
+  return { ...t, tokens, cost_usd: tokens * 0.0000009 };
+}
+
+// The ids match the ones the Files and Skills screens link to (lib/preview.tsx).
+let tasks: TaskItem[] = [
+  task("arjun", "Reply to Arjun about the rent", "waiting", ago(20 * MIN),
+    [step("Plan the steps", "big", 980), step("Read the thread", "small", 620, "done", "search_email"), step("Draft a reply", "small", 540), step("Send it", "none", 0, "waiting", "send_email")],
+    {
+      sources: ["3 emails from Arjun", "Memory: Arjun is your landlord"],
+      pending_action: {
+        action_id: "act-arjun", tool_name: "send_email",
+        arguments: { to: ["arjun@example.com"], subject: "Re: Rent for January", body: "Hi Arjun,\n\nRent will go out on the 1st as usual. Could someone look at the kitchen tap this week? It’s still dripping.\n\nThanks" },
+      },
+    }),
+  task("nisha", "Sum up this week’s emails from Nisha", "waiting", ago(9 * 60 * MIN),
+    [step("Plan the work", "big", 2140), step("Read 23 emails, keep 6", "small", 1900, "done", "search_email"), step("Write the summary", "small", 1240), step("Book the follow-up", "none", 0, "waiting", "create_calendar_event")],
+    {
+      sources: ["23 emails from Nisha", "Your calendar for today", "Memory: Nisha runs the vendor contracts"],
+      pending_action: { action_id: "act-nisha", tool_name: "create_calendar_event", arguments: { title: "Follow-up with Nisha", start: at(1, 16), end: at(1, 16, 30), attendees: ["nisha@example.com"] } },
+    }),
+  task("goa", "Plan the Goa trip for March", "running", ago(2 * MIN),
+    [step("Plan the steps", "big", 1900), step("Compare train times", "small", 820, "running", "web_search"), step("Check your calendar", "none", 0, "pending"), step("Draft the itinerary", "small", 1450, "pending")],
+    { sources: ["Train timetables for Bangalore to Goa", "Memory: you’d rather take the train"] }),
+  task("dentist", "Find a dentist nearby", "failed", ago(DAY),
+    [step("Plan the steps", "big", 980), step("Read clinic websites", "small", 410, "failed", "read_page"), step("Compare opening hours", "small", 360, "pending")],
+    { error: "The clinic’s website didn’t load after three tries.", sources: ["Three clinic websites, one of which didn’t load"] }),
+  task("bills", "Bills due this week", "done", ago(DAY + 60 * MIN),
+    [step("Plan the steps", "big", 760), step("Search mail for bills", "none", 0, "done", "search_email"), step("List the due dates", "small", 380)],
+    { result: "Electricity ₹1,840 due Monday.\nBroadband ₹799 due Thursday.", sources: ["Bill emails from the last 30 days"] }),
+  task("laptops", "Compare three laptops under ₹80,000", "done", ago(4 * DAY),
+    [step("Plan the steps", "big", 1300), step("Read three product pages", "small", 1240, "done", "read_page"), step("Write the comparison", "small", 560)],
+    { result: "Best for travel: Nimbus 13, at 1.1 kg with a 13-hour battery.\nBest screen: Vector 15.\n\nSources: [Laptop reviews](https://example.com/laptops)", sources: ["Three product pages", "Two review sites"] }),
+];
+
+let telegram: TelegramStatus = { linked: false, status: null, username: null };
+let telegramOpened = false;
+let google: GoogleStatus = { configured: true, status: "active", email: "you@example.com", calendar: true, gmail: false, gmail_send: false };
+let models: ModelKeys = {
+  configured: true, default: { provider: "openai", model: "Jarvis standard model" },
+  keys: [{ provider: "anthropic", model: "claude-sonnet-5-6", hint: "4f2a", active: false }],
+};
+const MODEL_LIST: Record<string, string[]> = {
+  openai: ["sample-openai-large", "sample-openai-small"], anthropic: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
+  gemini: ["sample-gemini-pro", "sample-gemini-flash"], openrouter: ["sample/open-model", "sample/fast-model"],
+};
+
+// Same prices and limits as python/jarvis_ai/billing/plans.py.
+const PLANS: Plan[] = [
+  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 1 },
+  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10 },
+  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 5 },
+];
+let plan: Plan["id"] = "free";
+let buying: Plan["id"] = "free";
+let renewsAt: string | null = null;
+let planCancelled = false;
+const used = { messages: 14, searches: 2, tasks: 0 };
+
+function billing(): Billing {
+  const ownKeyNeeded = plan === "own_key" && !models.keys.some((k) => k.active);
+  const limits = PLANS.find((p) => p.id === (ownKeyNeeded ? "free" : plan))!;
+  return {
+    payments: true, limits_on: true, plan, own_key_needed: ownKeyNeeded, renews_at: renewsAt, cancelled: planCancelled, payment_failed: false,
+    today: {
+      messages: { used: used.messages, limit: limits.messages },
+      searches: { used: used.searches, limit: limits.searches },
+      tasks: { used: used.tasks, limit: limits.tasks },
+    },
+    plans: PLANS,
+  };
+}
+function limitReached(what: "messages" | "tasks"): string | null {
+  const now = billing();
+  if (now.today[what].used < now.today[what].limit) return null;
+  const name = PLANS.find((p) => p.id === (now.own_key_needed ? "free" : plan))!.name;
+  return `You’ve used all ${now.today[what].limit} ${what === "tasks" ? "background tasks" : what} for today on the ${name} plan. You get more after midnight, or you can change plan in Settings, Plans.`;
+}
+
+function usage(days: number): UsageSummary {
+  const list: UsageDay[] = Array.from({ length: days }, (_, i) => {
+    const back = days - 1 - i;
+    const d = new Date();
+    d.setDate(d.getDate() - back);
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const input = 9000 + ((back * 3701) % 11000);
+    const output = 2100 + ((back * 977) % 2600);
+    return { date, calls: 12 + ((back * 7) % 19), input_tokens: input, cached_tokens: Math.round(input * 0.42), output_tokens: output, cost_usd: (input + output * 4) * 0.0000012 };
+  });
+  const total = list.reduce((a, d) => ({
+    date: "", calls: a.calls + d.calls, input_tokens: a.input_tokens + d.input_tokens, cached_tokens: a.cached_tokens + d.cached_tokens,
+    output_tokens: a.output_tokens + d.output_tokens, cost_usd: a.cost_usd + d.cost_usd,
+  }));
+  const all = total.input_tokens + total.output_tokens;
+  const by_step = ([["chat", 0.58], ["memory_capture", 0.16], ["daily_brief", 0.12], ["summary", 0.09], ["embedding", 0.05]] as const).map(
+    ([step_type, share]) => ({ step_type, calls: Math.round(total.calls * share), tokens: Math.round(all * share), cost_usd: total.cost_usd * share }),
+  );
+  return { days: list, by_step, today: list[list.length - 1]!, total, unpriced_calls: 0 };
+}
+
+// ---------- tasks that move on their own ----------
+
+const working = (t: TaskItem) => t.status === "queued" || t.status === "running";
+const change = (id: string, f: (t: TaskItem) => TaskItem) => {
+  tasks = tasks.map((t) => (t.id === id ? withTotals({ ...f(t), updated_at: ago(0) }) : t));
+};
+/** Finish the current step and start the next one. */
+function advance(t: TaskItem): TaskItem {
+  const now = t.steps.findIndex((s) => s.status === "running");
+  const next = t.steps.findIndex((s, i) => i > now && s.status === "pending");
+  const steps = t.steps.map((s, i) => (i === now ? { ...s, status: "done" as const, calls: s.model_tier === "none" ? 0 : 1 } : i === next ? { ...s, status: "running" as const } : s));
+  if (next >= 0) return { ...t, status: "running", steps };
+  return { ...t, status: "done", steps, finished_at: ago(0), result: t.result ?? "All done. This is a sample result, so nothing real was looked up or changed." };
+}
+setInterval(() => tasks.filter(working).forEach((t) => change(t.id, advance)), 4000);
+
+// ---------- chat ----------
+
+type Reply = { text: string; pending?: PendingAction };
+const ask = (tool_name: string, args: Record<string, unknown>): PendingAction => ({ action_id: newId("act"), tool_call_id: newId("call"), tool_name, arguments: args });
+
+function replyTo(message: string): Reply {
+  const m = message.toLowerCase();
+  if (/\b(e-?mail|send)\b/.test(m)) return { text: "", pending: ask("send_email", { to: ["nisha@example.com"], subject: "Quick update", body: "Hi Nisha,\n\nThe contract is signed. I’ll send it over today.\n\nThanks" }) };
+  if (/\b(calendar|meeting|book)\b/.test(m)) return { text: "", pending: ask("create_calendar_event", { title: "Catch-up with Nisha", start: at(1, 16), end: at(1, 16, 30) }) };
+  if (/\bremind\b/.test(m)) return { text: "Done. I’ll remind you." };
+  if (/\bremember\b/.test(m)) return { text: "Got it. I’ll remember that." };
+  if (/\bplate\b|\btoday\?/.test(m) && !m.includes("news")) return { text: "Three things today:\n\n1. Call the bank about the card\n2. Reply to Arjun about the rent, which needs your OK\n3. The Goa plan, which I’m still working on" };
+  if (/\bnews\b|\bsearch\b/.test(m)) {
+    used.searches = Math.min(used.searches + 1, billing().today.searches.limit);
+    return { text: "Here’s a sample of how web answers look:\n\n1. A city opens a new metro line [Sample News](https://example.com/metro)\n2. Rain expected over the weekend [Sample Weather](https://example.com/rain)\n\nMore at https://example.com/news." };
+  }
+  if (m.includes("18%")) return { text: "18% of 2,450 is 441." };
+  return { text: "This is a sample reply, so no AI model was used. Try “send an email to Nisha” to see an approval, “news” to see links, or “show an error” to see an error." };
+}
+
+const events = (run: (send: (event: unknown) => void) => Promise<void>, signal?: AbortSignal | null): Response => {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async start(c) {
+      const stop = () => c.error(new DOMException("Aborted", "AbortError"));
+      signal?.addEventListener("abort", stop);
+      try {
+        await run((e) => {
+          if (!signal?.aborted) c.enqueue(encoder.encode(`data: ${JSON.stringify(e)}\n\n`));
+        });
+      } finally {
+        signal?.removeEventListener("abort", stop);
+        if (!signal?.aborted) c.close();
+      }
+    },
+  });
+  return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+};
+
+function streamReply(message: string, conversationId: string | null): Response {
+  return events(async (send) => {
+    await pause(500);
+    if (/show an error/i.test(message)) return send({ type: "error", error: "This is a sample error. Jarvis couldn’t answer.", status_code: 502 });
+    const limit = limitReached("messages");
+    if (limit) return send({ type: "error", error: limit, status_code: 402 });
+    used.messages += 1;
+    const { text, pending } = replyTo(message);
+    for (const word of text.match(/\S+\s*/g) ?? []) {
+      send({ type: "token", content: word });
+      await pause(35);
+    }
+    let c = chats.find((x) => x.id === conversationId);
+    if (!c) {
+      c = { id: newId("chat"), title: message.slice(0, 60), updated_at: "", messages: [] };
+      chats = [c, ...chats];
+    }
+    c.updated_at = ago(0);
+    c.messages.push({ id: newId("m"), role: "user", content: message }, { id: newId("m"), role: "assistant", content: text || "Before I do this, I need your OK." });
+    send({ type: pending ? "confirm_required" : "done", conversation_id: c.id, pending_action: pending ?? null });
+  });
+}
+
+// Stands in for Razorpay's window: the payment simply succeeds. Set up front so the Plans screen never loads the real one.
+window.Razorpay = class {
+  constructor(private options: Record<string, unknown>) {}
+  open() {
+    const paid = this.options.handler as (p: { razorpay_payment_id: string; razorpay_signature: string }) => void;
+    setTimeout(() => paid({ razorpay_payment_id: "sample", razorpay_signature: "sample" }), 600);
+  }
+};
+
+// ---------- the pretend server ----------
+
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+const fail = (status: number, message: string) => json({ error: { message } }, status);
+const nothing = () => new Response(null, { status: 204 });
+
+/** Stands in for fetch(): answers any /api/v1 call from the sample data above. */
+export async function hardcodedFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const url = new URL(input, window.location.origin);
+  const method = init.method ?? "GET";
+  const [area = "", id = "", action = ""] = url.pathname.replace("/api/v1/", "").split("/").map(decodeURIComponent);
+  const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+  await pause(250); // long enough to see the loading states
+
+  switch (area) {
+    case "auth":
+      return json({ access_token: "sample" });
+    case "me":
+      if (method === "PATCH") settings = { ...settings, ...body };
+      return json(settings);
+    case "conversations":
+      if (id) return json(chats.find((c) => c.id === id)?.messages ?? []);
+      return json(chats.map((c) => ({ id: c.id, title: c.title, created_at: c.updated_at, updated_at: c.updated_at })));
+    case "chat":
+      return streamReply(String(body.message), body.conversation_id as string | null);
+    case "actions": {
+      const yes = action === "approve";
+      const owner = tasks.find((t) => t.pending_action?.action_id === id);
+      if (owner) {
+        const steps = owner.steps.map((s) => (s.status === "waiting" ? { ...s, status: yes ? ("running" as const) : ("skipped" as const) } : s));
+        change(owner.id, (t) => ({ ...t, status: yes ? "running" : "cancelled", steps, pending_action: null }));
+      }
+      return json({ message: yes ? "Done. This is a sample, so nothing was really sent." : "Okay, I won’t do that.", conversation_id: "", pending_action: null });
+    }
+    case "memories": {
+      if (id === "export") return json({ memories });
+      if (method === "DELETE") {
+        const before = memories.length;
+        memories = id ? memories.filter((m) => m.id !== id) : [];
+        return id ? nothing() : json({ deleted: before });
+      }
+      if (method === "PATCH") {
+        memories = memories.map((m) => (m.id === id ? { ...m, content: String(body.content), updated_at: ago(0) } : m));
+        return json(memories.find((m) => m.id === id));
+      }
+      const kind = url.searchParams.get("kind");
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      return json(memories.filter((m) => (!kind || m.kind === kind) && m.content.toLowerCase().includes(q)));
+    }
+    case "channels":
+      if (action === "link") {
+        telegramOpened = true;
+        return json({ url: "https://t.me/", expires_at: ahead(10 * MIN) });
+      }
+      if (method === "DELETE") {
+        telegram = { linked: false, status: null, username: null };
+        telegramOpened = false;
+        return nothing();
+      }
+      if (telegramOpened) telegram = { linked: true, status: "active", username: "sample_user" };
+      return json(telegram);
+    case "connections":
+      // Straight back to our own callback screen, as if you had said yes on Google's page.
+      if (action === "start") return json({ url: `/apps/google?code=sample&state=${String(body.service)}` });
+      if (action === "finish") google = { ...google, status: "active", email: "you@example.com", calendar: true, gmail: google.gmail || body.state === "gmail", gmail_send: google.gmail_send || body.state === "gmail" };
+      if (method === "DELETE") {
+        google = { ...google, status: null, email: null, calendar: false, gmail: false, gmail_send: false };
+        return json({ revoked: true });
+      }
+      return json(google);
+    case "model-keys":
+      if (id === "models") return json({ models: MODEL_LIST[String(body.provider)] ?? [] });
+      if (id === "active") models = { ...models, keys: models.keys.map((k) => ({ ...k, active: k.provider === body.provider })) };
+      else if (method === "DELETE") models = { ...models, keys: models.keys.filter((k) => k.provider !== id) };
+      else if (method === "PUT") {
+        const provider = id as ModelKeys["keys"][number]["provider"];
+        const hint = body.key ? String(body.key).slice(-4) : (models.keys.find((k) => k.provider === id)?.hint ?? "");
+        models = { ...models, keys: [...models.keys.filter((k) => k.provider !== id).map((k) => ({ ...k, active: false })), { provider, model: String(body.model), hint, active: true }] };
+      }
+      return json(models);
+    case "billing":
+      if (id === "checkout") {
+        buying = body.plan as Plan["id"];
+        return json({ key_id: "sample", subscription_id: "sample", name: PLANS.find((p) => p.id === buying)!.name });
+      }
+      if (id === "confirm") {
+        plan = buying;
+        planCancelled = false;
+        renewsAt = ahead(30 * DAY);
+      }
+      if (id === "cancel") planCancelled = true;
+      return json(billing());
+    case "notifications":
+      return json(notifications);
+    case "reminders":
+      return json(reminders);
+    case "usage":
+      return json(usage(Number(url.searchParams.get("days")) || 14));
+    case "tasks": {
+      if (!id && method === "POST") {
+        const limit = limitReached("tasks");
+        if (limit) return fail(402, limit);
+        used.tasks += 1;
+        const made = task(newId("task"), String(body.request), "running", ago(0),
+          [step("Plan the steps", "big", 1200, "running"), step("Do the work", "small", 900, "pending"), step("Write it up", "small", 600, "pending")], { sources: ["Your request"] });
+        tasks = [made, ...tasks];
+        return json(made, 201);
+      }
+      if (!id) {
+        const status = url.searchParams.get("status");
+        return json(tasks.filter((t) => !status || t.status === status));
+      }
+      const found = tasks.find((t) => t.id === id);
+      if (!found) return fail(404, "That task doesn’t exist any more.");
+      if (action === "stream") {
+        return events(async (send) => {
+          for (;;) {
+            const now = tasks.find((t) => t.id === id);
+            if (!now || init.signal?.aborted) return;
+            send({ type: "task", task: now });
+            if (!working(now)) return;
+            await pause(700);
+          }
+        }, init.signal);
+      }
+      if (action === "cancel") change(id, (t) => ({ ...t, status: "cancelled", pending_action: null, steps: t.steps.map((s) => (s.status === "done" ? s : { ...s, status: "skipped" })) }));
+      if (action === "retry") {
+        const from = found.steps.findIndex((s) => s.status !== "done");
+        change(id, (t) => ({ ...t, status: "running", error: null, finished_at: null, steps: t.steps.map((s, i) => (i < from ? s : { ...s, status: i === from ? "running" : "pending" })) }));
+      }
+      return json(tasks.find((t) => t.id === id));
+    }
+    default:
+      return fail(404, `There’s no sample data for ${url.pathname} yet.`);
+  }
+}
