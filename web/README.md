@@ -27,7 +27,8 @@ Settings come from the repo-root `.env` (`envDir` is the repo root):
 | Chat | `/chat`, `/chat/:id` | `POST /chat/stream` (SSE), `GET /conversations`, `GET /conversations/:id/messages`, `POST /actions/:id/approve`, `POST /actions/:id/reject` |
 | Usage | `/usage` | `GET /usage?days=&tz=` |
 | Memory | `/memory` | `GET/PATCH/DELETE /memories`, `GET /memories/export` |
-| Apps | `/apps` | `GET/DELETE /channels/telegram`, `POST /channels/telegram/link` |
+| Apps | `/apps` | `GET/DELETE /channels/telegram`, `POST /channels/telegram/link`, `GET/DELETE /connections/google`, `POST /connections/google/start` |
+| Back from Google | `/apps/google` | `POST /connections/google/finish` |
 | Settings | `/settings` | `GET/PATCH /me/settings` (daily token budget is stored in `feature_flags.daily_token_budget`) |
 | Bell | header | `GET /notifications` |
 | Tasks, Task detail | `/tasks`, `/tasks/:id` | `GET/POST /tasks`, `GET /tasks/:id`, `GET /tasks/:id/stream` (SSE), `POST /tasks/:id/cancel`, `POST /tasks/:id/retry`, approvals via `POST /actions/:id/approve` and `/reject` |

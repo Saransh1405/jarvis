@@ -51,6 +51,16 @@ export type MemoryItem = {
 
 export type TelegramStatus = { linked: boolean; status: string | null; username: string | null };
 
+export type GoogleService = "calendar" | "gmail";
+export type GoogleStatus = {
+  configured: boolean;
+  status: "active" | "expired" | null;
+  email: string | null;
+  calendar: boolean;
+  gmail: boolean;
+  gmail_send: boolean;
+};
+
 export type NotificationItem = {
   id: string;
   kind: string;
@@ -252,7 +262,7 @@ export async function streamChat(
 }
 
 export const approveAction = (id: string) =>
-  request<{ message: string; conversation_id: string; task_id?: string | null }>(
+  request<{ message: string; conversation_id: string; task_id?: string | null; pending_action?: PendingAction | null }>(
     "POST",
     `/api/v1/actions/${encodeURIComponent(id)}/approve`,
     "Couldn’t approve that.",
@@ -269,6 +279,8 @@ export function toolLabel(toolName: string): string {
     snooze_reminder: "Snooze a reminder",
     forget_memory: "Forget something",
     forget_all_memories: "Forget everything",
+    send_email: "Send this email",
+    create_calendar_event: "Add this to your calendar",
   };
   return names[toolName] ?? toolName.replace(/_/g, " ");
 }
@@ -298,6 +310,14 @@ export const fetchTelegram = () => request<TelegramStatus>("GET", "/api/v1/chann
 export const linkTelegram = () =>
   request<{ url: string; expires_at: string }>("POST", "/api/v1/channels/telegram/link", "Couldn’t start linking Telegram.", {});
 export const unlinkTelegram = () => request<null>("DELETE", "/api/v1/channels/telegram", "Couldn’t disconnect Telegram.");
+
+export const fetchGoogle = () => request<GoogleStatus>("GET", "/api/v1/connections/google", "Couldn’t check Google.");
+export const startGoogle = (service: GoogleService) =>
+  request<{ url: string }>("POST", "/api/v1/connections/google/start", "Couldn’t start connecting Google.", { service });
+export const finishGoogle = (code: string, state: string) =>
+  request<GoogleStatus>("POST", "/api/v1/connections/google/finish", "Couldn’t finish connecting Google.", { code, state });
+export const disconnectGoogle = () =>
+  request<{ revoked: boolean }>("DELETE", "/api/v1/connections/google", "Couldn’t disconnect Google.");
 
 export const fetchNotifications = (limit = 30) =>
   request<NotificationItem[]>("GET", `/api/v1/notifications?limit=${limit}`, "Couldn’t load notifications.");

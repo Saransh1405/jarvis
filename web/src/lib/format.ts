@@ -22,6 +22,20 @@ export function when(iso: string): string {
   return d.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" }) + `, ${time}`;
 }
 
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/;
+
+/** Everything an approval will do, one detail per line. Nothing is shortened or left out. */
+export function describeArgs(args: Record<string, unknown>): string {
+  const lines = Object.entries(args)
+    .filter(([, v]) => v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
+    .map(([k, v]) => {
+      const text = Array.isArray(v) ? v.join(", ") : typeof v === "string" ? (ZONED_TIME.test(v) ? when(v) : v) : JSON.stringify(v);
+      const label = k.replace(/_/g, " ");
+      return `${label.charAt(0).toUpperCase()}${label.slice(1)}:${text.includes("\n") ? "\n" : " "}${text}`;
+    });
+  return lines.join("\n") || "No details.";
+}
+
 export function greeting(): string {
   const h = new Date().getHours();
   if (h < 5) return "Up late";

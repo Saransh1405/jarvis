@@ -54,9 +54,10 @@ def deterministic_plan(request: str, registry: ToolRegistry) -> Plan | None:
     return None
 
 
-def plan_prompt(request: str, registry: ToolRegistry) -> str:
+def plan_prompt(request: str, registry: ToolRegistry, now: str = "") -> str:
     tools = "\n".join(f"- {t.name}: {t.description}" for t in registry.list_tools())
-    return f"Tools you can name:\n{tools}\n\nRequest:\n{request}"
+    clock = f"The user's time now: {now}\n\n" if now else ""
+    return f"Tools you can name:\n{tools}\n\n{clock}Request:\n{request}"
 
 
 def _json_object(text: str) -> dict[str, Any] | None:

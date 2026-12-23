@@ -8,6 +8,7 @@ from jarvis_ai.actions.repository import PendingActionsRepository
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
+from jarvis_ai.google import build_google
 from jarvis_ai.conversations.repository import ConversationsRepository
 from jarvis_ai.jobs.memory_extract import (
     MemoryEmbedHandler,
@@ -42,12 +43,13 @@ async def _loop() -> None:
     user_settings = UserSettingsRepository(pool)
     pending = PendingActionsRepository(pool)
     meter = PostgresUsageMeter(pool)
-    stack = build_delivery_stack(pool, settings, user_settings, reminders, pending, meter)
+    google = build_google(settings, pool)
+    stack = build_delivery_stack(pool, settings, user_settings, reminders, pending, meter, google)
     embedder = build_embedder(settings, meter)
     memory = PostgresMemoryStore(pool, embedder=embedder)
     conversations = ConversationsRepository(pool)
     handlers = {
-        **_task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory),
+        **_task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory, google),
         "ping": ping_handler,
         "reminder_fire": ReminderFireHandler(reminders, stack.notifier, stack.jobs),
         "daily_brief": stack.briefs.handle,
@@ -85,10 +87,12 @@ async def _loop() -> None:
     finally:
         if stack.telegram_client is not None:
             await stack.telegram_client.aclose()
+        if google is not None:
+            await google.aclose()
         await pool.close()
 
 
-def _task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory) -> dict:
+def _task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory, google) -> dict:
     planner = stack.briefs._llm
     if planner is None:
         logger.warning("no LLM configured; task_run jobs will fail")
@@ -105,12 +109,14 @@ def _task_handlers(settings, stack, pool, meter, reminders, pending, user_settin
         reminders=reminders,
         memory=memory,
         jobs=stack.jobs,
+        google=google,
     )
     return {TASK_JOB_KIND: TaskRunHandler(runner)}
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # its INFO lines include full URLs
     asyncio.run(_loop())
 
 

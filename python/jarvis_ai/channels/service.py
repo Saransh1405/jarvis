@@ -6,6 +6,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from jarvis_ai.actions.describe import describe_action
 from jarvis_ai.channels.base import Button, OutboundMessage, UserChannel
 from jarvis_ai.channels.limits import SlidingWindowLimiter
 from jarvis_ai.channels.parse import hash_link_token, parse_callback, parse_command
@@ -34,6 +35,23 @@ HELP_TEXT = (
     "/unlink — disconnect this chat\n"
     "/help — this message"
 )
+
+
+def _reply(result: dict) -> OutboundMessage:
+    """The assistant's reply, or what exactly it wants approved, with buttons."""
+    pending = result.get("pending_action") or {}
+    action_id = pending.get("action_id")
+    if not action_id:
+        return OutboundMessage(text=str(result.get("message") or ""))
+    return OutboundMessage(
+        text="I need your OK first.\n\n"
+        + describe_action(str(pending.get("tool_name") or ""), pending.get("arguments") or {}),
+        buttons=[[
+            Button(text="✅ Approve", callback_data=f"a:{action_id}"),
+            Button(text="❌ Reject", callback_data=f"r:{action_id}"),
+        ]],
+        format="plain",
+    )
 
 
 class TelegramService:
@@ -283,18 +301,7 @@ class TelegramService:
         if result.get("status_code"):
             await self._send(row, OutboundMessage(text="Something went wrong. Try again.", format="plain"))
             return
-        pending = result.get("pending_action") or {}
-        action_id = pending.get("action_id")
-        buttons = None
-        if action_id:
-            buttons = [[
-                Button(text="✅ Approve", callback_data=f"a:{action_id}"),
-                Button(text="❌ Reject", callback_data=f"r:{action_id}"),
-            ]]
-        await self._send(
-            row,
-            OutboundMessage(text=str(result.get("message") or ""), buttons=buttons),
-        )
+        await self._send(row, _reply(result))
 
     async def _handle_callback(self, callback: dict, external_id: str) -> None:
         callback_id = str(callback.get("id") or "")
@@ -338,6 +345,8 @@ class TelegramService:
         outcome = str(result.get("message") or "Done.")
         if isinstance(message_id, int) and self._telegram is not None:
             await self._telegram.edit_message(external_id, message_id, outcome)
+        if result.get("pending_action"):  # the next step needs its own yes
+            await self._send(row, _reply(result))
 
     async def _memory_page(self, user_id: str, arg: str) -> OutboundMessage:
         if self._memory is None or not hasattr(self._memory, "list"):

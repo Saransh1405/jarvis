@@ -37,6 +37,14 @@ class Settings(BaseSettings):
     internal_api_token: str = ""
     feature_telegram: bool = True
 
+    # Google Calendar + Gmail. Off until the client id, secret and encryption key are set.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    # A page of the web app. Must match the redirect URI in Google Cloud exactly.
+    google_redirect_uri: str = "http://localhost:5173/apps/google"
+    # Encrypts saved Google access. Changing it means users must reconnect.
+    token_encryption_key: str = ""
+
     worker_poll_interval_seconds: int = Field(default=5, ge=1, le=60)
     worker_batch_size: int = Field(default=20, ge=1, le=100)
     job_lease_seconds: int = Field(default=60, ge=5, le=600)

@@ -1,5 +1,6 @@
 """Agent loop — LLM picks tools, orchestrator runs them, LLM answers."""
 
+import logging
 import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -9,6 +10,7 @@ from jarvis_ai.llm.base import LLMProvider
 from jarvis_ai.llm.messages import append_assistant_turn, append_tool_results, initial_messages
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
+from jarvis_ai.policy.policy import Tier
 from jarvis_ai.observability.tool_log import (
     log_tool_confirm_required,
     log_tool_policy_denied,
@@ -20,6 +22,8 @@ from jarvis_ai.orchestrator.routing import (
 )
 from jarvis_ai.tools.context import PendingActionsStore, ToolCallLogStore, ToolContext
 from jarvis_ai.tools.registry import ToolRegistry
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_TURNS = 5
 
@@ -189,12 +193,16 @@ async def _agent_loop(
         if turn.wants_tools:
             append_assistant_turn(messages, turn)
             results: list[str] = []
-            for call in turn.tool_calls:
-                skip_policy = call.name in override
+            for index, call in enumerate(turn.tool_calls):
+                tool = registry.get(call.name)
+                # One yes covers one send: ALWAYS_CONFIRM tools ask again every time.
+                skip_policy = (
+                    call.name in override and tool is not None and tool.tier != Tier.ALWAYS_CONFIRM
+                )
                 decision = (
                     PolicyDecision.ALLOW
                     if skip_policy
-                    else policy.evaluate(registry.get(call.name), call.name, ctx.user_id)
+                    else policy.evaluate(tool, call.name, ctx.user_id)
                 )
 
                 if decision == PolicyDecision.DENY:
@@ -203,6 +211,10 @@ async def _agent_loop(
                     continue
 
                 if decision == PolicyDecision.NEEDS_CONFIRM:
+                    # Keep results of calls that already ran and drop calls after this one, so
+                    # every tool call in the saved messages has a result once this is approved.
+                    messages[-1]["tool_calls"] = messages[-1]["tool_calls"][: index + 1]
+                    append_tool_results(messages, turn.tool_calls[:index], results)
                     action_id: str | None = None
                     if pending_store is not None and ctx.user_id:
                         action_id = await pending_store.create(
@@ -341,16 +353,23 @@ async def resume_agent_after_approval(
     result = await registry.run(approved_call.name, approved_call.arguments, ctx)
     await _log_tool_call(tool_logger, ctx, approved_call.name, approved_call.arguments, result)
     append_tool_results(messages, [approved_call], [result])
-    return await _agent_loop(
-        llm,
-        registry,
-        messages,
-        ctx,
-        tools_used,
-        max_turns,
-        engine,
-        pending_store,
-        conversation_id,
-        tool_logger,
-        policy_override={approved_call.name},
-    )
+    try:
+        return await _agent_loop(
+            llm,
+            registry,
+            messages,
+            ctx,
+            tools_used,
+            max_turns,
+            engine,
+            pending_store,
+            conversation_id,
+            tool_logger,
+            policy_override={approved_call.name},
+        )
+    except Exception:
+        # The approved action already happened. Raising would offer it for approval again,
+        # and a second yes would send the same email twice.
+        logger.exception("follow-up after approved %s failed", approved_call.name)
+        messages.append({"role": "assistant", "content": result})
+        return AgentResult(message=result, tools_used=tools_used)

@@ -30,7 +30,8 @@ def build_task_runner(settings: Settings, planner: LLMProvider, meter=None, **st
         stores.pop("tasks"),
         planner_llm=planner,
         step_llm=step_llm_for(settings, planner, meter),
-        registry=stores.pop("registry", None) or build_default_registry(),
+        registry=stores.pop("registry", None)
+        or build_default_registry(google=stores.get("google") is not None),
         **stores,
     )
 

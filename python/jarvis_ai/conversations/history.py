@@ -70,6 +70,19 @@ def stored_messages_to_llm(
                 if not open_tool_call_ids:
                     open_tool_call_ids = None
             # Skip orphan tool rows (e.g. legacy history missing assistant tool_calls).
+    return _drop_unanswered_calls(messages)
+
+
+def _drop_unanswered_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Providers reject a tool call with no result, e.g. one the user said no to."""
+    answered = {m["tool_call_id"] for m in messages if m["role"] == "tool"}
+    for msg in messages:
+        if "tool_calls" in msg:
+            calls = [c for c in msg["tool_calls"] if str(c.get("id", "")) in answered]
+            if calls:
+                msg["tool_calls"] = calls
+            else:
+                del msg["tool_calls"]
     return messages
 
 

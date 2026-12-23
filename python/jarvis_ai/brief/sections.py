@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from typing import Protocol
 
+from jarvis_ai.google import calendar, gmail
 from jarvis_ai.user_settings.formatting import format_datetime_local
 from jarvis_ai.user_settings.models import UserSettings
 from jarvis_ai.user_settings.tz import resolve_zone
@@ -82,6 +83,45 @@ class PendingApprovalsSection:
             else:
                 lines.append(f"• {row.tool_name}")
         return "\n".join(lines)
+
+
+class CalendarTodaySection:
+    key = "calendar"
+    title = "Your calendar today"
+
+    def __init__(self, google) -> None:
+        self._google = google
+
+    async def collect(self, ctx: BriefContext) -> str | None:
+        if not ctx.settings.brief_sections.get("calendar", True):
+            return None
+        status = await self._google.status(ctx.user_id)
+        if not status["calendar"]:
+            return None
+        if status["status"] == "expired":
+            return "Google access has ended. Reconnect it in Apps."
+        start, end = _local_day(ctx.now, ctx.settings.timezone, offset_days=0)
+        events = await calendar.list_events(self._google, ctx.user_id, start, end)
+        return "\n".join(f"• {calendar.event_line(e, ctx.settings.timezone)}" for e in events) or None
+
+
+class UnreadEmailSection:
+    key = "email"
+    title = "Unread email"
+
+    def __init__(self, google) -> None:
+        self._google = google
+
+    async def collect(self, ctx: BriefContext) -> str | None:
+        if not ctx.settings.brief_sections.get("email", True):
+            return None
+        status = await self._google.status(ctx.user_id)
+        if not status["gmail"] or status["status"] != "active":
+            return None
+        found = await gmail.search(
+            self._google, ctx.user_id, "is:unread in:inbox category:primary newer_than:1d", 5
+        )
+        return "\n".join(f"• {m['from']}: {m['subject']}" for m in found) or None
 
 
 class WeatherSection:

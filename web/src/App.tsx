@@ -4,6 +4,7 @@ import Shell from "./components/Shell";
 import { useAuth } from "./lib/auth";
 import Apps from "./pages/Apps";
 import Chat from "./pages/Chat";
+import GoogleCallback from "./pages/GoogleCallback";
 import Home from "./pages/Home";
 import Landing from "./pages/Landing";
 import Memory from "./pages/Memory";
@@ -58,6 +59,7 @@ export default function App() {
         <Route path="/team" element={<Team />} />
         <Route path="/files" element={<Files />} />
         <Route path="/apps" element={<Apps />} />
+        <Route path="/apps/google" element={<GoogleCallback />} />
         <Route path="/settings" element={<Settings />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

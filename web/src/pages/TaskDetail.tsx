@@ -16,7 +16,7 @@ import {
   type TaskStepItem,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { inr, num, when } from "../lib/format";
+import { describeArgs, inr, num, when } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
 import { usePreview } from "../lib/preview";
 import { statusLabel, workSteps } from "./Tasks";
@@ -38,11 +38,6 @@ function stepState(s: TaskStepItem): { cls: string; label: string } {
     default:
       return { cls: "", label: "" };
   }
-}
-
-function describeArgs(args: Record<string, unknown>): string {
-  const lines = Object.entries(args).map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
-  return lines.join("\n") || "No details.";
 }
 
 export default function TaskDetail() {
@@ -119,7 +114,7 @@ export default function TaskDetail() {
           {ask && (
             <section className="card alert page">
               <h2>{toolLabel(ask.tool_name)}?</h2>
-              <p style={{ margin: "6px 0 0", whiteSpace: "pre-wrap" }}>{describeArgs(ask.arguments)}</p>
+              <p style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{describeArgs(ask.arguments)}</p>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
                 <button className="btn go" disabled={busy} onClick={() => act(() => approveAction(ask.action_id), "Approved. Carrying on.")}>
                   Yes, go ahead

@@ -110,6 +110,19 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/tasks/"+c.Param("id")+"/retry")
 		})
 
+		api.GET("/connections/google", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google")
+		})
+		api.POST("/connections/google/start", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google/start")
+		})
+		api.POST("/connections/google/finish", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google/finish")
+		})
+		api.DELETE("/connections/google", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google")
+		})
+
 		api.POST("/channels/telegram/link", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/channels/telegram/link")
 		})

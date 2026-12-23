@@ -9,9 +9,11 @@ from datetime import datetime, timezone
 from jarvis_ai.brief.sections import (
     BriefContext,
     BriefSection,
+    CalendarTodaySection,
     MissedRemindersSection,
     PendingApprovalsSection,
     RemindersTodaySection,
+    UnreadEmailSection,
     WeatherSection,
     local_date,
     next_brief_at,
@@ -146,8 +148,10 @@ class BriefService:
         return cleaned or text
 
 
-def default_sections(reminders, pending) -> list[BriefSection]:
+def default_sections(reminders, pending, google=None) -> list[BriefSection]:
+    from_google = [CalendarTodaySection(google), UnreadEmailSection(google)] if google else []
     return [
+        *from_google,
         RemindersTodaySection(reminders),
         MissedRemindersSection(reminders),
         PendingApprovalsSection(pending),

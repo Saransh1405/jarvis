@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from jarvis_ai.actions.models import PendingActionRecord
+from jarvis_ai.google import GOOGLE_PROMPT
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
 from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
@@ -53,6 +54,11 @@ _SOURCE_LABELS = {
     "search_memory": "What I remember about you",
     "remember_fact": "What I remember about you",
     "calculator": "Calculator",
+    "list_calendar_events": "Your Google Calendar",
+    "create_calendar_event": "Your Google Calendar",
+    "search_email": "Your Gmail",
+    "read_email": "Your Gmail",
+    "send_email": "Your Gmail",
 }
 
 
@@ -113,6 +119,7 @@ class TaskRunner:
         reminders=None,
         memory=None,
         jobs=None,
+        google=None,
         max_turns: int = DEFAULT_MAX_TURNS,
     ) -> None:
         self._store = store
@@ -127,6 +134,7 @@ class TaskRunner:
         self._reminders = reminders
         self._memory = memory
         self._jobs = jobs
+        self._google = google
         self._max_turns = max_turns
 
     # ---------- public ----------
@@ -233,7 +241,7 @@ class TaskRunner:
         with usage_scope(step_type, user_id=task.user_id, task_id=task.id, conversation_id=None), usage_tally() as tally:
             try:
                 if step.model_tier == "big":
-                    outcome = await self._plan(task)
+                    outcome = await self._plan(task, ctx)
                 elif step.tool:
                     outcome = await self._tool_step(task, step, ctx)
                 else:
@@ -251,8 +259,9 @@ class TaskRunner:
 
     # ---------- step kinds ----------
 
-    async def _plan(self, task: Task) -> StepOutcome:
-        text = await self._planner.complete(plan_prompt(task.request, self._registry), system=PLAN_SYSTEM)
+    async def _plan(self, task: Task, ctx: ToolContext) -> StepOutcome:
+        now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
+        text = await self._planner.complete(plan_prompt(task.request, self._registry, now), system=PLAN_SYSTEM)
         plan = parse_plan(text, self._registry)
         if plan.title:
             await self._store.update(task.id, title=plan.title)
@@ -328,6 +337,8 @@ class TaskRunner:
             f"The task:\n{task.request}",
             f"The plan:\n{plan}",
         ]
+        if self._google is not None:
+            sections.append(GOOGLE_PROMPT)
         if done:
             sections.append(f"Done so far:\n{done}")
         return "\n\n".join(sections)
@@ -389,6 +400,7 @@ class TaskRunner:
             reminders=self._reminders,
             memory=self._memory,
             jobs=self._jobs,
+            google=self._google,
         )
 
     async def _log_tool(self, ctx: ToolContext, name: str, args: dict[str, Any], result: str) -> None:

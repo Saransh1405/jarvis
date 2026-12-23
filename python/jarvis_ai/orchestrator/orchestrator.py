@@ -12,6 +12,7 @@ from jarvis_ai.conversations.history import (
     stored_messages_to_llm,
     tool_calls_metadata_for_pending,
 )
+from jarvis_ai.google import GOOGLE_PROMPT
 from jarvis_ai.memory.extraction import extract_chat_facts
 from jarvis_ai.memory.helpers import store_extracted_facts
 from jarvis_ai.memory.rank import render_memory_block
@@ -129,10 +130,11 @@ class Orchestrator:
         user_settings: UserSettingsStore | None = None,
         jobs=None,
         usage_meter: UsageMeter | None = None,
+        google=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
-        self._tools = tools or build_default_registry()
+        self._tools = tools or build_default_registry(google=google is not None)
         self._policy = policy or PolicyEngine()
         self._notes = notes
         self._reminders = reminders
@@ -142,6 +144,7 @@ class Orchestrator:
         self._conversations = conversations
         self._user_settings = user_settings
         self._jobs = jobs
+        self._google = google
 
     @property
     def llm(self) -> LLMProvider:
@@ -171,6 +174,7 @@ class Orchestrator:
             reminders=self._reminders,
             memory=self._memory,
             jobs=self._jobs,
+            google=self._google,
         )
 
     async def _build_system_prompt(
@@ -191,6 +195,8 @@ class Orchestrator:
             f"- now_local: {now_local_iso(cfg.timezone)}\n"
             f"- channel: {active_channel}"
         )
+        if self._google is not None:
+            sections.append(GOOGLE_PROMPT)
         if active_channel == "telegram":
             sections.append(
                 "You are replying on Telegram. Keep answers short. Do not use wide tables."
@@ -629,6 +635,8 @@ class Orchestrator:
             action_id, user_id, "executed", only_if="executing"
         )
 
+        if result.pending_action is not None:
+            apply_pending_confirm_to_messages(messages, result.message)
         conv_id = record.conversation_id or "conv-stub"
         if self._conversations is not None and record.conversation_id:
             await self._persist_llm_slice(user_id, record.conversation_id, messages, resume_start)
@@ -638,8 +646,9 @@ class Orchestrator:
             "conversation_id": conv_id,
             "provider": self._llm.name,
             "model": self._llm.model,
-            "source": self._source_label(result.tools_used, None),
+            "source": self._source_label(result.tools_used, result.pending_action),
             "tools_used": result.tools_used or None,
+            "pending_action": self._pending_action_payload(result.pending_action),
             "action_id": action_id,
             "status": "executed",
         }

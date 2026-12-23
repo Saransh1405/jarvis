@@ -19,6 +19,27 @@ def _preview(text: str, limit: int) -> str:
     return one_line[: limit - 3] + "..."
 
 
+_PRIVATE_RESULTS = {
+    "list_calendar_events",
+    "create_calendar_event",
+    "search_email",
+    "read_email",
+}
+_PRIVATE_ARGS = {"body", "description"}
+
+
+def redact(tool_name: str, arguments: dict[str, Any], result: str) -> tuple[dict[str, Any], str]:
+    """Keep mail and calendar content out of the logs; who, when and errors stay."""
+    if tool_name not in _PRIVATE_RESULTS and tool_name != "send_email":
+        return arguments, result
+    args = {
+        k: f"[{len(str(v))} characters]" if k in _PRIVATE_ARGS else v for k, v in arguments.items()
+    }
+    if tool_name in _PRIVATE_RESULTS and not result.startswith("Error:"):
+        result = f"[{len(result)} characters, not logged]"
+    return args, result
+
+
 def log_tool_executed(
     user_id: str | None,
     tool_name: str,
@@ -26,6 +47,7 @@ def log_tool_executed(
     result: str,
 ) -> None:
     """INFO log when a tool runs successfully (shows in API / docker compose logs)."""
+    arguments, result = redact(tool_name, arguments, result)
     args_json = _preview(json.dumps(arguments, default=str), _ARGS_LOG_MAX)
     logger.info(
         "tool_executed user_id=%s tool=%s args=%s result_preview=%s",
@@ -95,6 +117,7 @@ class ToolCallLogger:
                 tool_name,
             )
             return
+        arguments, result = redact(tool_name, arguments, result)
         await self._pool.execute(
             """
             INSERT INTO tool_call_logs (user_id, tool_name, arguments, result)

@@ -1,13 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import GoogleCard from "../components/GoogleCard";
 import { fetchTelegram, linkTelegram, unlinkTelegram } from "../lib/api";
 import { useLoad, useToast } from "../lib/hooks";
 import { ErrorNote, Loading, PreviewNote, Toast } from "../components/ui";
 
-const SOON = [
-  ["Gmail", "Read and sum up your mail, draft replies you approve."],
-  ["Google Calendar", "See your day, find free time, add events you approve."],
-];
 const CHANNELS: [string, string, string][] = [
   ["slack", "Slack", "Following #launch and #ops"],
   ["teams", "Microsoft Teams", "Added to Product team"],
@@ -89,15 +86,7 @@ export default function Apps() {
             )}
           </section>
         )}
-        {SOON.map(([name, text]) => (
-          <section key={name} className="card" style={{ display: "flex", flexDirection: "column", gap: 12, opacity: 0.85 }}>
-            <div className="between" style={{ alignItems: "center" }}>
-              <h2>{name}</h2>
-              <span className="chip run">Coming soon</span>
-            </div>
-            <p className="muted">{text}</p>
-          </section>
-        ))}
+        <GoogleCard show={show} />
       </div>
 
       <h2 style={{ marginTop: 48 }}>Coming next</h2>

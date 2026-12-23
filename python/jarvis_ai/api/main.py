@@ -17,6 +17,8 @@ from jarvis_ai.config.settings import Settings
 from jarvis_ai.delivery import build_delivery_stack
 from jarvis_ai.conversations import ConversationsRepository, InMemoryConversationsStore
 from jarvis_ai.db import create_pool, run_migrations
+from jarvis_ai.google import build_google
+from jarvis_ai.google.routes import router as google_router
 from jarvis_ai.memory.embeddings import build_embedder
 from jarvis_ai.memory.routes import router as memory_router
 from jarvis_ai.observability.usage_routes import router as usage_router
@@ -54,6 +56,8 @@ def _configure_logging() -> None:
         force=True,
     )
     logging.getLogger("jarvis_ai").setLevel(level)
+    # httpx logs full URLs at INFO, which would include Gmail searches and the Telegram token.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 _configure_logging()
@@ -68,6 +72,9 @@ async def lifespan(app: FastAPI):
     if settings.database_url:
         pool = await create_pool(settings.database_url)
         await run_migrations(pool)
+    google = build_google(settings, pool)
+
+    if pool is not None:
         meter = PostgresUsageMeter(pool)
         notes = NotesRepository(pool)
         pending = PendingActionsRepository(pool)
@@ -76,7 +83,7 @@ async def lifespan(app: FastAPI):
         tool_logger = ToolCallLogger(pool)
         conversations = ConversationsRepository(pool)
         user_settings = UserSettingsRepository(pool)
-        stack = build_delivery_stack(pool, settings, user_settings, reminders, pending, meter)
+        stack = build_delivery_stack(pool, settings, user_settings, reminders, pending, meter, google)
         jobs = stack.jobs
         tasks_store = TasksRepository(pool)
     else:
@@ -92,6 +99,7 @@ async def lifespan(app: FastAPI):
 
     app.state.db_pool = pool
     app.state.settings = settings
+    app.state.google = google
     app.state.memory = memory
     app.state.reminders = reminders
     app.state.jobs = jobs
@@ -107,6 +115,7 @@ async def lifespan(app: FastAPI):
         user_settings=user_settings,
         jobs=jobs,
         usage_meter=meter,
+        google=google,
     )
     task_runner = build_task_runner(
         settings,
@@ -121,6 +130,7 @@ async def lifespan(app: FastAPI):
         reminders=reminders,
         memory=memory,
         jobs=jobs,
+        google=google,
     )
     # With a database the job worker runs tasks; without one they run in this process.
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
@@ -148,6 +158,8 @@ async def lifespan(app: FastAPI):
     yield
     if telegram_client is not None:
         await telegram_client.aclose()
+    if google is not None:
+        await google.aclose()
     if pool is not None:
         await pool.close()
 
@@ -158,6 +170,7 @@ app.include_router(memory_router)
 app.include_router(usage_router)
 app.include_router(reminders_router)
 app.include_router(tasks_router)
+app.include_router(google_router)
 
 
 def get_orchestrator() -> Orchestrator:
@@ -381,7 +394,7 @@ async def approve_action(
         model=result.get("model"),
         source=result.get("source"),
         tools_used=result.get("tools_used"),
-        pending_action=None,
+        pending_action=result.get("pending_action"),
     )
 
 

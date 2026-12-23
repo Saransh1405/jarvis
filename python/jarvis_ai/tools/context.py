@@ -94,3 +94,4 @@ class ToolContext:
     reminders: RemindersStore | None = None
     memory: MemoryStore | None = None
     jobs: JobQueue | None = None
+    google: Any | None = None  # GoogleService, when set up

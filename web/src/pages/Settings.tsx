@@ -10,8 +10,8 @@ const ZONES = ["Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Europe/London", 
 const SECTIONS: [keyof BriefSections, string, string][] = [
   ["reminders", "Reminders", "What’s due today"],
   ["weather", "Weather", "For your city"],
-  ["calendar", "Calendar", "Needs Google, coming soon"],
-  ["email", "Email", "Needs Google, coming soon"],
+  ["calendar", "Calendar", "Today’s events, once connected in Apps"],
+  ["email", "Email", "New unread mail, once connected in Apps"],
 ];
 
 export default function Settings() {

@@ -14,7 +14,7 @@ import {
   type PendingAction,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { when } from "../lib/format";
+import { describeArgs, when } from "../lib/format";
 
 type Line = ChatMessage & { pending?: PendingAction | null };
 
@@ -108,8 +108,9 @@ export default function Chat() {
     if (!a?.action_id) return;
     setLines((l) => l.map((x) => (x.id === line.id ? { ...x, pending: null } : x)));
     try {
-      const reply = yes ? (await approveAction(a.action_id)).message : (await rejectAction(a.action_id)).message ?? "Okay, I won’t do that.";
-      setLines((l) => [...l, { id: `r${Date.now()}`, role: "assistant", content: reply ?? "" }]);
+      const res: { message?: string; pending_action?: PendingAction | null } = yes ? await approveAction(a.action_id) : await rejectAction(a.action_id);
+      const reply = res.message ?? (yes ? "Done." : "Okay, I won’t do that.");
+      setLines((l) => [...l, { id: `r${Date.now()}`, role: "assistant", content: reply, pending: res.pending_action ?? null }]);
     } catch (e) {
       setLines((l) => l.map((x) => (x.id === line.id ? { ...x, pending: a } : x)));
       fail(e);
@@ -172,10 +173,8 @@ export default function Chat() {
                 {m.pending && (
                   <div className="card alert page" style={{ alignSelf: "flex-start", maxWidth: 520, padding: 22 }}>
                     <h3>{actionLabel(m.pending)}?</h3>
-                    <p className="small muted" style={{ margin: "6px 0 14px", overflowWrap: "anywhere" }}>
-                      {Object.entries(m.pending.arguments ?? {})
-                        .map(([k, v]) => `${k.replace(/_/g, " ")}: ${String(v)}`)
-                        .join(" · ")}
+                    <p className="small muted" style={{ margin: "6px 0 14px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                      {describeArgs(m.pending.arguments ?? {})}
                     </p>
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                       <button className="btn go" onClick={() => void decide(m, true)} disabled={!m.pending.action_id}>
