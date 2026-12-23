@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Bar, Chip, ErrorNote, Loading, Toast } from "../components/ui";
+import { Bar, Chip, ErrorNote, Linked, Loading, Toast } from "../components/ui";
 import {
   approveAction,
   cancelTask,
@@ -135,7 +135,7 @@ export default function TaskDetail() {
           {(t.status === "done" || t.status === "cancelled") && t.result && (
             <section className="card page" style={{ background: t.status === "done" ? "var(--green-soft)" : undefined, boxShadow: "none" }}>
               <h2>{t.status === "done" ? "Done" : "Stopped"}</h2>
-              <p style={{ marginTop: 6, whiteSpace: "pre-wrap" }}>{t.result}</p>
+              <p style={{ marginTop: 6, whiteSpace: "pre-wrap" }}><Linked text={t.result} /></p>
             </section>
           )}
 

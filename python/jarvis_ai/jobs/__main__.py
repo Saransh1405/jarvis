@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timezone
 
 from jarvis_ai.actions.repository import PendingActionsRepository
+from jarvis_ai.billing import build_billing
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
@@ -27,6 +28,7 @@ from jarvis_ai.reminders.repository import RemindersRepository
 from jarvis_ai.tasks import TASK_JOB_KIND, TaskRunHandler, build_task_runner
 from jarvis_ai.tasks.repository import TasksRepository
 from jarvis_ai.user_settings.repository import UserSettingsRepository
+from jarvis_ai.web import build_web
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,8 @@ async def _loop() -> None:
     meter = PostgresUsageMeter(pool)
     google = build_google(settings, pool)
     model_keys = build_model_keys(settings, pool, meter)
+    web = build_web(settings)
+    billing = build_billing(settings, pool, model_keys)
     stack = build_delivery_stack(
         pool, settings, user_settings, reminders, pending, meter, google, model_keys
     )
@@ -53,7 +57,9 @@ async def _loop() -> None:
     memory = PostgresMemoryStore(pool, embedder=embedder)
     conversations = ConversationsRepository(pool)
     handlers = {
-        **_task_handlers(settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys),
+        **_task_handlers(
+            settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing
+        ),
         "ping": ping_handler,
         "reminder_fire": ReminderFireHandler(reminders, stack.notifier, stack.jobs),
         "daily_brief": stack.briefs.handle,
@@ -94,11 +100,14 @@ async def _loop() -> None:
             await stack.telegram_client.aclose()
         if google is not None:
             await google.aclose()
+        if web is not None:
+            await web.aclose()
+        await billing.aclose()
         await pool.close()
 
 
 def _task_handlers(
-    settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys
+    settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing
 ) -> dict:
     planner = stack.briefs._llm
     if planner is None:
@@ -118,6 +127,8 @@ def _task_handlers(
         jobs=stack.jobs,
         google=google,
         model_keys=model_keys,
+        web=web,
+        billing=billing,
     )
     return {TASK_JOB_KIND: TaskRunHandler(runner)}
 

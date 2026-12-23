@@ -144,6 +144,14 @@ export default function Settings() {
 
           <section className="card mt between" style={{ alignItems: "center" }}>
             <div>
+              <h2>Plan</h2>
+              <p className="muted">See what you’ve used today, change plan or cancel.</p>
+            </div>
+            <Link to="/settings/plans" className="btn go">See plans</Link>
+          </section>
+
+          <section className="card mt between" style={{ alignItems: "center" }}>
+            <div>
               <h2>AI model</h2>
               <p className="muted">Use your own API key and choose the model I run on.</p>
             </div>

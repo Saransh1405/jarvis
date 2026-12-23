@@ -16,6 +16,7 @@ from jarvis_ai.tools.save_note import save_note_tool
 from jarvis_ai.tools.search_memory import search_memory_tool
 from jarvis_ai.tools.set_reminder import set_reminder_tool
 from jarvis_ai.tools.snooze_reminder import snooze_reminder_tool
+from jarvis_ai.tools.web_tools import web_tools
 
 
 class ToolNotFoundError(KeyError):
@@ -53,8 +54,8 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.list_tools()]
 
 
-def build_default_registry(*, google: bool = False) -> ToolRegistry:
-    """Registry with all built-in tools. Google tools only when Google is set up."""
+def build_default_registry(*, google: bool = False, web: bool = False) -> ToolRegistry:
+    """Registry with all built-in tools. Google and web tools only when set up."""
     registry = ToolRegistry()
     registry.register(calculator_tool())
     registry.register(save_note_tool())
@@ -69,5 +70,8 @@ def build_default_registry(*, google: bool = False) -> ToolRegistry:
     registry.register(forget_all_memories_tool())
     if google:
         for tool in google_tools():
+            registry.register(tool)
+    if web:
+        for tool in web_tools():
             registry.register(tool)
     return registry

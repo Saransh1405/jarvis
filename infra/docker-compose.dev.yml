@@ -42,6 +42,10 @@ services:
   #   ports:
   #     - "${POSTGRES_PORT:-5432}:5432"
 
+  searxng:
+    ports:
+      - "127.0.0.1:8888:8080"
+
   redis:
     ports:
       - "${REDIS_PORT:-6379}:6379"

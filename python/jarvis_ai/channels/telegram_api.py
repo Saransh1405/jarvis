@@ -66,6 +66,11 @@ def _send_result_from_error(exc: TelegramAPIError) -> SendResult:
     )
 
 
+# Telegram opens links to build previews, before the user taps them. A link written by a model
+# that was tricked by a web page could carry private details, so nothing may open it on its own.
+_NO_PREVIEW = {"is_disabled": True}
+
+
 class TelegramAdapter:
     name = "telegram"
     capabilities = ChannelCapabilities(
@@ -94,6 +99,7 @@ class TelegramAdapter:
             payload: dict[str, Any] = {
                 "chat_id": user_channel.external_id,
                 "text": chunk or " ",
+                "link_preview_options": _NO_PREVIEW,
             }
             if parse_mode:
                 payload["parse_mode"] = parse_mode
@@ -119,6 +125,7 @@ class TelegramAdapter:
             "chat_id": chat_id,
             "message_id": message_id,
             "text": chunks[0],
+            "link_preview_options": _NO_PREVIEW,
             "reply_markup": {"inline_keyboard": []},
         }
         if rich:

@@ -127,6 +127,23 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/model-keys/"+url.PathEscape(c.Param("provider")))
 		})
 
+		api.GET("/billing", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/billing")
+		})
+		api.POST("/billing/checkout", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/billing/checkout")
+		})
+		api.POST("/billing/confirm", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/billing/confirm")
+		})
+		api.POST("/billing/cancel", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/billing/cancel")
+		})
+		// Public: Razorpay signs the body and the Python service checks that signature.
+		api.POST("/billing/webhook", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/billing/webhook")
+		})
+
 		api.GET("/connections/google", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/connections/google")
 		})

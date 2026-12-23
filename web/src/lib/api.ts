@@ -140,6 +140,9 @@ function headers(json = false): Record<string, string> {
   return h;
 }
 
+/** The user's plan has none left today. */
+export class PlanLimitError extends Error {}
+
 async function request<T>(method: string, path: string, fallback: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
@@ -148,6 +151,7 @@ async function request<T>(method: string, path: string, fallback: string, body?:
   });
   const data = await parse(res);
   if (res.status === 401) throw new UnauthorizedError();
+  if (res.status === 402) throw new PlanLimitError(errorMessage(data, fallback));
   if (!res.ok) throw new Error(errorMessage(data, fallback));
   return data as T;
 }
@@ -241,7 +245,7 @@ export async function streamChat(
     for (const block of blocks) {
       const line = block.split("\n").find((l) => l.startsWith("data: "));
       if (!line) continue;
-      let ev: { type: string; content?: string; conversation_id?: string; error?: string; pending_action?: unknown };
+      let ev: { type: string; content?: string; conversation_id?: string; error?: string; status_code?: number; pending_action?: unknown };
       try {
         ev = JSON.parse(line.slice(6));
       } catch {
@@ -254,7 +258,8 @@ export async function streamChat(
         if (ev.conversation_id) convId = ev.conversation_id;
         pendingAction = asPending(ev.pending_action) ?? pendingAction;
       } else if (ev.type === "error") {
-        throw new Error(ev.error ?? "Jarvis hit an error.");
+        const text = ev.error ?? "Jarvis hit an error.";
+        throw ev.status_code === 402 ? new PlanLimitError(text) : new Error(text);
       }
     }
   }
@@ -333,6 +338,28 @@ export const switchModel = (provider: ModelProvider | null) =>
   request<ModelKeys>("POST", "/api/v1/model-keys/active", "Couldn’t switch models.", { provider });
 export const deleteModelKey = (provider: ModelProvider) =>
   request<ModelKeys>("DELETE", `/api/v1/model-keys/${provider}`, "Couldn’t remove that key.");
+
+export type PaidPlan = "own_key" | "pro";
+export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number };
+export type Used = { used: number; limit: number };
+export type Billing = {
+  payments: boolean;
+  limits_on: boolean;
+  plan: Plan["id"];
+  own_key_needed: boolean;
+  renews_at: string | null;
+  cancelled: boolean;
+  payment_failed: boolean;
+  today: { messages: Used; searches: Used; tasks: Used };
+  plans: Plan[];
+};
+export type Checkout = { key_id: string; subscription_id: string; name: string };
+
+export const fetchBilling = () => request<Billing>("GET", "/api/v1/billing", "Couldn’t load your plan.");
+export const startCheckout = (plan: PaidPlan) => request<Checkout>("POST", "/api/v1/billing/checkout", "Couldn’t start the payment.", { plan });
+export const confirmPayment = (subscription_id: string, payment_id: string, signature: string) =>
+  request<Billing>("POST", "/api/v1/billing/confirm", "Couldn’t confirm the payment.", { subscription_id, payment_id, signature });
+export const cancelPlan = () => request<Billing>("POST", "/api/v1/billing/cancel", "Couldn’t cancel your plan.", {});
 
 export const fetchNotifications = (limit = 30) =>
   request<NotificationItem[]>("GET", `/api/v1/notifications?limit=${limit}`, "Couldn’t load notifications.");

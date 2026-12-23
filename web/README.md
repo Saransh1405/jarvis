@@ -31,6 +31,7 @@ Settings come from the repo-root `.env` (`envDir` is the repo root):
 | Back from Google | `/apps/google` | `POST /connections/google/finish` |
 | Settings | `/settings` | `GET/PATCH /me/settings` (daily token budget is stored in `feature_flags.daily_token_budget`) |
 | AI model | `/settings/models` | `GET /model-keys`, `POST /model-keys/models`, `POST /model-keys/active`, `PUT/DELETE /model-keys/:provider` |
+| Plans | `/settings/plans` | `GET /billing`, `POST /billing/checkout`, `POST /billing/confirm`, `POST /billing/cancel` |
 | Bell | header | `GET /notifications` |
 | Tasks, Task detail | `/tasks`, `/tasks/:id` | `GET/POST /tasks`, `GET /tasks/:id`, `GET /tasks/:id/stream` (SSE), `POST /tasks/:id/cancel`, `POST /tasks/:id/retry`, approvals via `POST /actions/:id/approve` and `/reject` |
 

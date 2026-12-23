@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
+  PlanLimitError,
   UnauthorizedError,
   actionLabel,
   approveAction,
@@ -13,12 +14,13 @@ import {
   type Conversation,
   type PendingAction,
 } from "../lib/api";
+import { Linked } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { describeArgs, when } from "../lib/format";
 
 type Line = ChatMessage & { pending?: PendingAction | null };
 
-const STARTERS = ["What’s on my plate today?", "Remind me to drink water at 3 pm", "Remember that I prefer trains to flights", "What is 18% of 2,450?"];
+const STARTERS = ["What’s on my plate today?", "What’s in the news today?", "Remind me to drink water at 3 pm", "Remember that I prefer trains to flights", "What is 18% of 2,450?"];
 
 export default function Chat() {
   const { id } = useParams();
@@ -30,6 +32,7 @@ export default function Chat() {
   const [draft, setDraft] = useState(params.get("q") ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [limited, setLimited] = useState(false);
   const [showList, setShowList] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const convId = useRef<string | null>(id ?? null);
@@ -38,7 +41,10 @@ export default function Chat() {
 
   const fail = (e: unknown) => {
     if (e instanceof UnauthorizedError) signOut();
-    else setError(e instanceof Error ? e.message : "Something went wrong.");
+    else {
+      setLimited(e instanceof PlanLimitError);
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+    }
   };
 
   useEffect(() => {
@@ -162,7 +168,7 @@ export default function Chat() {
             {lines.map((m) => (
               <div key={m.id} style={{ display: "contents" }}>
                 <div className={`msg ${m.role === "user" ? "me" : "bot"}`}>
-                  {(m.pending ? "Before I do this, I need your OK." : m.content) || (
+                  {(m.pending ? "Before I do this, I need your OK." : m.role === "user" ? m.content : m.content && <Linked text={m.content} />) || (
                     <span className="typing" aria-label="Jarvis is typing">
                       <i />
                       <i />
@@ -188,7 +194,11 @@ export default function Chat() {
                 )}
               </div>
             ))}
-            {error && <p role="alert" className="error">{error}</p>}
+            {error && (
+              <p role="alert" className="error">
+                {error} {limited && <Link to="/settings/plans">See plans</Link>}
+              </p>
+            )}
             <div ref={end} />
           </div>
           <form className="composer" onSubmit={submit}>

@@ -114,6 +114,10 @@ func copyForwardHeaders(c *gin.Context, req *http.Request) {
 		req.Header.Set(requestIDHeader, rid)
 	}
 
+	if sig := c.GetHeader("X-Razorpay-Signature"); sig != "" {
+		req.Header.Set("X-Razorpay-Signature", sig)
+	}
+
 	if uid := observability.UserIDFromContext(c.Request.Context()); uid != "" {
 		req.Header.Set("X-User-ID", uid)
 	}

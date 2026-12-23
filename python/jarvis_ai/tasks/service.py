@@ -66,11 +66,12 @@ class TaskRunHandler:
 
 
 class TaskService:
-    def __init__(self, store, runner: TaskRunner, pending_actions, dispatch: Dispatch) -> None:
+    def __init__(self, store, runner: TaskRunner, pending_actions, dispatch: Dispatch, billing=None) -> None:
         self.store = store
         self._runner = runner
         self._pending = pending_actions
         self._dispatch = dispatch
+        self._billing = billing
 
     async def create(
         self,
@@ -81,6 +82,7 @@ class TaskService:
         source: str = "user",
     ) -> Task:
         text = request.strip()
+        await self._count(user_id, "task")
         task = await self.store.create(user_id, short_title(text), text, bot_id=bot_id, source=source)
         await self._dispatch(task)
         return task
@@ -110,6 +112,7 @@ class TaskService:
         task = await self._require(user_id, task_id)
         if task.status != "failed":
             raise TaskConflict("only a stopped task can be tried again")
+        await self._count(user_id, "retry")
         for step in task.steps:
             if step.status == "failed":
                 await self.store.update_step(step.id, status="pending", output=None, finished_at=None)
@@ -177,6 +180,11 @@ class TaskService:
         if record is None or not getattr(record, "task_id", None):
             return None
         return record
+
+    async def _count(self, user_id: str, kind: str) -> None:
+        """Raises PlanLimitError once the user's plan has none left today."""
+        if self._billing is not None:
+            await self._billing.take(user_id, kind)
 
     async def _require(self, user_id: str, task_id: str) -> Task:
         task = await self.store.get(user_id, task_id)

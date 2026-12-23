@@ -10,6 +10,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.tasks.models import FINAL_STATUSES, Task, TaskStep
 from jarvis_ai.tasks.service import TaskConflict, TaskService
 
@@ -144,7 +145,10 @@ async def create_task(
     user_id = _user(request, x_user_id)
     if not body.request.strip():
         raise HTTPException(status_code=422, detail="request is empty")
-    task = await _service(request).create(user_id, body.request, bot_id=body.bot_id)
+    try:
+        task = await _service(request).create(user_id, body.request, bot_id=body.bot_id)
+    except PlanLimitError as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from None
     return task_out(task)
 
 
@@ -194,6 +198,8 @@ async def retry_task(
     user_id = _user(request, x_user_id)
     try:
         return task_out(await _service(request).retry(user_id, task_id))
+    except PlanLimitError as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from None
     except LookupError:
         raise HTTPException(status_code=404, detail="task not found") from None
     except TaskConflict as exc:

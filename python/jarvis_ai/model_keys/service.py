@@ -76,6 +76,9 @@ class ModelKeys:
         self._cache[user_id] = (row, llm)
         return llm
 
+    async def in_use(self, user_id: str) -> bool:
+        return any(k.active for k in await self._store.list(user_id))
+
     async def list(self, user_id: str) -> list[dict]:
         return [
             {"provider": k.provider, "model": k.model, "hint": k.key_hint, "active": k.active}

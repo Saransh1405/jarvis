@@ -34,6 +34,7 @@ from jarvis_ai.tasks.planner import (
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.registry import ToolRegistry
 from jarvis_ai.user_settings.formatting import now_local_iso
+from jarvis_ai.web import WEB_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,8 @@ _SOURCE_LABELS = {
     "search_email": "Your Gmail",
     "read_email": "Your Gmail",
     "send_email": "Your Gmail",
+    "web_search": "The web",
+    "read_page": "The web",
 }
 
 
@@ -123,6 +126,8 @@ class TaskRunner:
         jobs=None,
         google=None,
         model_keys=None,
+        web=None,
+        billing=None,
         max_turns: int = DEFAULT_MAX_TURNS,
     ) -> None:
         self._store = store
@@ -139,6 +144,8 @@ class TaskRunner:
         self._jobs = jobs
         self._google = google
         self._model_keys = model_keys
+        self._web = web
+        self._billing = billing
         self._max_turns = max_turns
 
     # ---------- public ----------
@@ -221,6 +228,8 @@ class TaskRunner:
             )
 
         ctx = await self._tool_context(user_id)
+        if self._web is not None:
+            self._web.allow(user_id, task.request)
         while True:
             task = await self._store.get(user_id, task_id)
             if task is None or task.status != "running":
@@ -351,6 +360,8 @@ class TaskRunner:
         ]
         if self._google is not None:
             sections.append(GOOGLE_PROMPT)
+        if self._web is not None:
+            sections.append(WEB_PROMPT)
         if done:
             sections.append(f"Done so far:\n{done}")
         return "\n\n".join(sections)
@@ -413,6 +424,8 @@ class TaskRunner:
             memory=self._memory,
             jobs=self._jobs,
             google=self._google,
+            web=self._web,
+            billing=self._billing,
         )
 
     async def _log_tool(self, ctx: ToolContext, name: str, args: dict[str, Any], result: str) -> None:

@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.actions.repository import PendingActionsRepository
+from jarvis_ai.billing import build_billing
+from jarvis_ai.billing.routes import router as billing_router
 from jarvis_ai.channels.routes import router as channel_router
 from jarvis_ai.channels.service import TelegramService
 from jarvis_ai.config.settings import Settings
@@ -45,6 +47,7 @@ from jarvis_ai.orchestrator.orchestrator import Orchestrator
 from jarvis_ai.reminders.memory import InMemoryRemindersStore
 from jarvis_ai.reminders.repository import RemindersRepository
 from jarvis_ai.user_settings import InMemoryUserSettingsStore, UserSettingsRepository
+from jarvis_ai.web import build_web
 
 settings = Settings()
 
@@ -77,6 +80,8 @@ async def lifespan(app: FastAPI):
         meter = PostgresUsageMeter(pool)
     google = build_google(settings, pool)
     model_keys = build_model_keys(settings, pool, meter)
+    web = build_web(settings)
+    billing = build_billing(settings, pool, model_keys)
 
     if pool is not None:
         notes = NotesRepository(pool)
@@ -106,6 +111,7 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.google = google
     app.state.model_keys = model_keys
+    app.state.billing = billing
     app.state.memory = memory
     app.state.reminders = reminders
     app.state.jobs = jobs
@@ -123,6 +129,8 @@ async def lifespan(app: FastAPI):
         usage_meter=meter,
         google=google,
         model_keys=model_keys,
+        web=web,
+        billing=billing,
     )
     task_runner = build_task_runner(
         settings,
@@ -139,10 +147,12 @@ async def lifespan(app: FastAPI):
         jobs=jobs,
         google=google,
         model_keys=model_keys,
+        web=web,
+        billing=billing,
     )
     # With a database the job worker runs tasks; without one they run in this process.
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
-    app.state.tasks = TaskService(tasks_store, task_runner, pending, dispatch)
+    app.state.tasks = TaskService(tasks_store, task_runner, pending, dispatch, billing)
     telegram_client = stack.telegram_client if stack is not None else None
     app.state.telegram = None
     app.state.notifier = stack.notifier if stack is not None else None
@@ -168,6 +178,9 @@ async def lifespan(app: FastAPI):
         await telegram_client.aclose()
     if google is not None:
         await google.aclose()
+    if web is not None:
+        await web.aclose()
+    await billing.aclose()
     if pool is not None:
         await pool.close()
 
@@ -180,6 +193,7 @@ app.include_router(reminders_router)
 app.include_router(tasks_router)
 app.include_router(google_router)
 app.include_router(model_keys_router)
+app.include_router(billing_router)
 
 
 def get_orchestrator() -> Orchestrator:

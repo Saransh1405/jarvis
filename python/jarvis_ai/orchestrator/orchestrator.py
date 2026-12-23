@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
+from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.conversations.history import (
     apply_pending_confirm_to_messages,
@@ -48,6 +49,7 @@ from jarvis_ai.tools.registry import ToolRegistry, build_default_registry
 from jarvis_ai.user_settings.formatting import format_datetime_local, now_local_iso
 from jarvis_ai.user_settings.models import UserSettings
 from jarvis_ai.user_settings.repository import UserSettingsStore
+from jarvis_ai.web import WEB_PROMPT
 
 HISTORY_MESSAGE_LIMIT = 40
 SUMMARY_VERBATIM = 8
@@ -134,10 +136,14 @@ class Orchestrator:
         usage_meter: UsageMeter | None = None,
         google=None,
         model_keys=None,
+        web=None,
+        billing=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
-        self._tools = tools or build_default_registry(google=google is not None)
+        self._tools = tools or build_default_registry(
+            google=google is not None, web=web is not None
+        )
         self._policy = policy or PolicyEngine()
         self._notes = notes
         self._reminders = reminders
@@ -149,6 +155,8 @@ class Orchestrator:
         self._jobs = jobs
         self._google = google
         self._model_keys = model_keys
+        self._web = web
+        self._billing = billing
 
     @property
     def llm(self) -> LLMProvider:
@@ -165,6 +173,14 @@ class Orchestrator:
 
     async def _llm_for(self, user_id: str | None) -> LLMProvider:
         return await llm_for(self._model_keys, user_id, self._llm)
+
+    async def _take_message(self, user_id: str | None):
+        """Count this message toward the user's plan. Raises PlanLimitError at the limit."""
+        return await self._billing.take(user_id, "message") if self._billing is not None else None
+
+    async def _give_back(self, ticket) -> None:
+        if ticket is not None:
+            await self._billing.give_back(ticket)
 
     def _uses_persistence(self) -> bool:
         return self._conversations is not None
@@ -183,6 +199,8 @@ class Orchestrator:
             memory=self._memory,
             jobs=self._jobs,
             google=self._google,
+            web=self._web,
+            billing=self._billing,
         )
 
     async def _build_system_prompt(
@@ -205,6 +223,8 @@ class Orchestrator:
         )
         if self._google is not None:
             sections.append(GOOGLE_PROMPT)
+        if self._web is not None:
+            sections.append(WEB_PROMPT)
         if active_channel == "telegram":
             sections.append(
                 "You are replying on Telegram. Keep answers short. Do not use wide tables."
@@ -377,6 +397,8 @@ class Orchestrator:
     ):
         user_cfg = await self._user_settings_for(user_id)
         tool_ctx = self._tool_context(user_id, user_cfg.timezone)
+        if self._web is not None:
+            self._web.allow(user_id, message)
         if not self._uses_persistence():
             conv_id = conversation_id or "conv-stub"
             system_prompt = await self._build_system_prompt(
@@ -412,6 +434,8 @@ class Orchestrator:
         history = await self._conversations.list_messages(
             user_id, conv_id, limit=HISTORY_MESSAGE_LIMIT
         )
+        if self._web is not None:
+            self._web.allow(user_id, *(m.content for m in history if m.role == "user"))
         previous_user = ""
         for prior in reversed(history):
             if prior.role == "user" and prior.content:
@@ -485,6 +509,8 @@ class Orchestrator:
         return conv_id, result
 
     def _chat_error_response(self, exc: Exception, llm: LLMProvider | None) -> dict:
+        if isinstance(exc, PlanLimitError):
+            return {"error": str(exc), "status_code": 402}
         if isinstance(exc, ValueError):
             return {"error": str(exc), "status_code": 401}
         if isinstance(exc, LookupError):
@@ -513,9 +539,9 @@ class Orchestrator:
 
         if isinstance(exc, (OpenAIAPIError, AnthropicAPIError)):
             status = getattr(exc, "status_code", None)
-            # 401 tells our client to sign in again, and 400 means the user's own key is at
-            # fault (Telegram shows those words), so the server's own key must not use either.
-            if not isinstance(status, int) or status in (400, 401, 403) or status < 400 or status > 599:
+            # 401 tells our client to sign in again. 400 (the user's own key) and 402 (their plan)
+            # carry words written for them, so the server's own key must not use any of these.
+            if not isinstance(status, int) or status in (400, 401, 402, 403) or status < 400 or status > 599:
                 status = 502
             return {"error": str(exc), "status_code": status}
         return None
@@ -530,18 +556,16 @@ class Orchestrator:
         token = _accessed_ids.set([])
         try:
             llm: LLMProvider | None = None
+            ticket = None
             try:
+                ticket = await self._take_message(user_id)
                 llm = await self._llm_for(user_id)
                 conv_id, result = await self._run_chat_agent(
                     message, conversation_id, user_id, llm, channel=channel
                 )
-            except (ValueError, LookupError) as exc:
-                return self._chat_error_response(exc, llm)
             except Exception as exc:
-                llm_err = self._llm_provider_error(exc, llm)
-                if llm_err is not None:
-                    return llm_err
-                raise
+                await self._give_back(ticket)
+                return self._chat_error_response(exc, llm)
 
             await self._after_chat(user_id, message, result, conv_id, llm)
         finally:
@@ -569,12 +593,15 @@ class Orchestrator:
         token = _accessed_ids.set([])
         try:
             llm: LLMProvider | None = None
+            ticket = None
             try:
+                ticket = await self._take_message(user_id)
                 llm = await self._llm_for(user_id)
                 conv_id, result = await self._run_chat_agent(
                     message, conversation_id, user_id, llm, channel=channel
                 )
             except Exception as exc:
+                await self._give_back(ticket)
                 err = self._chat_error_response(exc, llm)
                 yield json.dumps({"type": "error", "error": err["error"], "status_code": err["status_code"]})
                 return

@@ -1,0 +1,8 @@
+# SearXNG for Jarvis only: private, and answers in JSON.
+use_default_settings: true
+server:
+  limiter: false
+search:
+  formats:
+    - html
+    - json

@@ -47,6 +47,33 @@ export function Bar({ value, max, color }: { value: number; max: number; color?:
   );
 }
 
+const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?])/g;
+
+function site(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/** Text with its web links clickable. A named link also shows the site it really goes to. */
+export function Linked({ text }: { text: string }) {
+  const parts: ReactNode[] = [];
+  let from = 0;
+  for (const m of text.matchAll(LINK)) {
+    const url = m[2] ?? m[3]!;
+    if (!site(url)) continue;
+    parts.push(
+      text.slice(from, m.index),
+      <a key={m.index} href={url} target="_blank" rel="noopener noreferrer">{m[1] ?? url}</a>,
+      m[1] ? ` (${site(url)})` : "",
+    );
+    from = m.index + m[0].length;
+  }
+  return <>{parts}{text.slice(from)}</>;
+}
+
 /** Marks a screen that runs on sample data until its backend exists. */
 export function PreviewNote({ what }: { what: string }) {
   return (

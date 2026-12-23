@@ -45,6 +45,22 @@ class Settings(BaseSettings):
     # Encrypts saved Google access and users' own AI keys. Changing it makes both unreadable.
     token_encryption_key: str = ""
 
+    # Web search. Off until a provider is chosen: searxng (your own server) or serper (serper.dev).
+    search_provider: Literal["", "searxng", "serper"] = ""
+    searxng_url: str = ""
+    serper_api_key: str = ""
+
+    # Daily limits per plan (billing/plans.py). Turn off for a private server.
+    plan_limits_enabled: bool = True
+    # Daily counts restart at midnight here.
+    plan_limits_timezone: str = "Asia/Kolkata"
+    # Paid plans. Off until all five are set; see docs/Payments_Setup.md.
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
+    razorpay_plan_own_key: str = ""
+    razorpay_plan_pro: str = ""
+
     worker_poll_interval_seconds: int = Field(default=5, ge=1, le=60)
     worker_batch_size: int = Field(default=20, ge=1, le=100)
     job_lease_seconds: int = Field(default=60, ge=5, le=600)

@@ -9,6 +9,7 @@ import Home from "./pages/Home";
 import Landing from "./pages/Landing";
 import Memory from "./pages/Memory";
 import Models from "./pages/Models";
+import Plans from "./pages/Plans";
 import Settings from "./pages/Settings";
 import SignIn from "./pages/SignIn";
 import Bots from "./pages/Bots";
@@ -63,6 +64,7 @@ export default function App() {
         <Route path="/apps/google" element={<GoogleCallback />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/settings/models" element={<Models />} />
+        <Route path="/settings/plans" element={<Plans />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
