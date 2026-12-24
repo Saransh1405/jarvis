@@ -1,5 +1,7 @@
 # Environment (secrets)
 .env
+.env.*
+!.env.example
 
 # Go
 go/bin/
@@ -20,6 +22,7 @@ web/node_modules/
 web-stitch/node_modules/
 web-stitch/stitch-export/
 web/dist/
+web/.wrangler/
 web-stitch/dist/
 
 # General

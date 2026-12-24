@@ -3,6 +3,9 @@
 /** VITE_SHOW_HARDCODED_UI=true in .env: every screen runs on sample data and nothing calls the backend. */
 export const SHOW_HARDCODED_UI = import.meta.env.VITE_SHOW_HARDCODED_UI === "true";
 
+/** Where the gateway is, such as https://api.example.com. Empty means the same address as the web app. */
+const API_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+
 // Kept apart so trying the sample UI never touches a real sign-in.
 export const TOKEN_KEY = SHOW_HARDCODED_UI ? "jarvis_sample_token" : "jarvis_token";
 
@@ -129,7 +132,7 @@ function errorMessage(data: unknown, fallback: string): string {
 
 async function callApi(path: string, init?: RequestInit): Promise<Response> {
   if (SHOW_HARDCODED_UI) return (await import("./hardcoded")).hardcodedFetch(path, init);
-  return fetch(path, init);
+  return fetch(API_URL + path, init);
 }
 
 async function parse(res: Response): Promise<unknown> {

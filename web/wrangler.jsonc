@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/wrangler.json",
+  // Must match the project's name in Cloudflare.
+  "name": "jarvis",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // Addresses such as /tasks/123 are handled by the app itself.
+    "not_found_handling": "single-page-application"
+  }
+}
