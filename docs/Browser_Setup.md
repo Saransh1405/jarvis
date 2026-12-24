@@ -1,0 +1,43 @@
+# Browser setup (Steel)
+
+Lets bots open websites, press buttons and fill in forms during background tasks. Only the Pro plan has it.
+
+1. Create an account at [steel.dev](https://steel.dev). The Launch plan has no monthly fee and starts with $30 of credit.
+2. Create an API key **for one project** (an organization key also needs a project id, which Jarvis doesn't send).
+3. In `.env`:
+
+   ```
+   BROWSER_PROVIDER=steel
+   STEEL_API_KEY=<your key>
+   ```
+4. Install the new Python package and restart the API and the job worker:
+
+   ```bash
+   cd python && .venv/bin/pip install -e .
+   ```
+
+## Try it without Steel
+
+Start a separate Chrome, then set `BROWSER_PROVIDER=local` and `BROWSER_LOCAL_URL=http://127.0.0.1:9222`:
+
+```bash
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --remote-debugging-port=9222 --user-data-dir=/tmp/jarvis-chrome
+```
+
+Never use `local` on a real server: every user would share that one browser, and it can reach your private network.
+
+## Cost and limits
+
+- Hours per plan are `browser_hours` in `python/jarvis_ai/billing/plans.py` (Pro: 5 a month).
+- One browser per user at a time, 20 minutes at most per session.
+- It closes when the task ends. While waiting for the user's OK it stays open for up to 10 minutes, which counts.
+- Steel is given the time that is left as a hard limit, so a crash can't run past the plan's hours.
+
+## Safety
+
+- The bot can't press buttons that send, buy, book, save or agree to something without the user's OK. The approval shows
+  the button and form as read from the page, and nothing is pressed if they changed since. These rules recognise
+  English button words; other buttons they can't read also ask.
+- It never types passwords, one-time codes, or card, bank and ID numbers.
+- It only opens front pages, addresses the user wrote and web search results; everything else is reached by clicking.
+- Recording is off, and CAPTCHA solving and proxies are not used, so some sites will refuse it.

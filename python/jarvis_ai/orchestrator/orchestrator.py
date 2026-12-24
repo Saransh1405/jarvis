@@ -51,6 +51,7 @@ from jarvis_ai.tools.registry import ToolRegistry, build_default_registry
 from jarvis_ai.user_settings.formatting import format_datetime_local, now_local_iso
 from jarvis_ai.user_settings.models import UserSettings
 from jarvis_ai.user_settings.repository import UserSettingsStore
+from jarvis_ai.browser import BROWSER_IN_CHAT
 from jarvis_ai.web import WEB_PROMPT
 
 HISTORY_MESSAGE_LIMIT = 40
@@ -145,6 +146,7 @@ class Orchestrator:
         billing=None,
         bots=None,
         skills=None,
+        browsers=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
@@ -166,6 +168,7 @@ class Orchestrator:
         self._billing = billing
         self._bots = bots
         self._skills = skills
+        self._browsers = browsers
 
     @property
     def llm(self) -> LLMProvider:
@@ -258,6 +261,8 @@ class Orchestrator:
             sections.append(GOOGLE_PROMPT)
         if self._web is not None:
             sections.append(WEB_PROMPT)
+        if self._browsers is not None and user_id and await self._browsers.enabled(user_id):
+            sections.append(BROWSER_IN_CHAT)
         if self._skills is not None and user_id:
             skills = await self._skills.prompt(user_id, bot.scope)
             if skills:

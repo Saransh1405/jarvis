@@ -49,10 +49,14 @@ class InMemoryJobQueue:
         self.jobs[job.id] = job
         return job
 
-    async def claim(self, now: datetime, lease_seconds: int, batch_size: int) -> list[ScheduledJob]:
+    async def claim(
+        self, now: datetime, lease_seconds: int, batch_size: int, *, only: tuple[str, ...] = (), skip: tuple[str, ...] = ()
+    ) -> list[ScheduledJob]:
         moment = _aware(now)
         due: list[ScheduledJob] = []
         for job in self.jobs.values():
+            if (only and job.kind not in only) or job.kind in skip:
+                continue
             runnable = job.status == "scheduled" and _aware(job.run_at) <= moment
             reclaim = (
                 job.status == "running"
@@ -69,6 +73,9 @@ class InMemoryJobQueue:
             job.locked_until = moment + timedelta(seconds=lease_seconds)
             claimed.append(job)
         return claimed
+
+    async def extend(self, job_id: str, lease_seconds: int) -> None:
+        self.jobs[job_id].locked_until = datetime.now(timezone.utc) + timedelta(seconds=lease_seconds)
 
     async def complete(self, job_id: str) -> None:
         job = self.jobs[job_id]

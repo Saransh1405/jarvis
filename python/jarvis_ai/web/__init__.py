@@ -52,6 +52,9 @@ class WebService:
         urls = [u.rstrip(".,;:!?") for text in texts for u in _URL.findall(text or "")]
         self._remember(user_id, urls)
 
+    def knows(self, user_id: str | None, url: str) -> bool:
+        return _same(url) in self._known.get(user_id or "", {})
+
     def _remember(self, user_id: str | None, urls: list[str]) -> None:
         if not urls:
             return
@@ -76,7 +79,7 @@ class WebService:
         return results
 
     async def read(self, user_id: str | None, url: str) -> tuple[str, str]:
-        if _same(url) not in self._known.get(user_id or "", {}):
+        if not self.knows(user_id, url):
             raise WebError(
                 "I can only open pages from a web search or links you sent me. "
                 "Search for the page first, or ask the user to paste the link."

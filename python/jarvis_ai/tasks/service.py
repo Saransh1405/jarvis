@@ -120,6 +120,7 @@ class TaskService:
             await self.store.update_step(waiting.id, status="skipped", finished_at=_now())
             if waiting.action_id and self._pending is not None:
                 await self._pending.set_status(waiting.action_id, user_id, "rejected")
+        await self._runner.tidy_browser(user_id, task_id)
         return await self._require(user_id, task_id)
 
     async def retry(self, user_id: str, task_id: str) -> Task:
@@ -130,7 +131,7 @@ class TaskService:
         await self._count(user_id, "retry")
         for step in task.steps:
             if step.status == "failed":
-                await self.store.update_step(step.id, status="pending", output=None, finished_at=None)
+                await self.store.update_step(step.id, status="pending", output=None, finished_at=None, action_id=None)
         if not await self.store.transition(task.id, ("failed",), "queued", error=None, finished_at=None):
             raise TaskConflict("task changed, try again")
         task = await self._require(user_id, task_id)
@@ -157,6 +158,8 @@ class TaskService:
         try:
             if always and self._bots is not None and task is not None:
                 await self._bots.always_allow(user_id, task.bot_id, record.tool_name)
+            if self._runner.is_interactive(record.tool_name):
+                return await self._hand_over(record)
             outcome = await self._runner.resume_after_approval(record)
         except LookupError as exc:
             await self._pending.set_status(action_id, user_id, "expired", only_if="executing")
@@ -174,6 +177,23 @@ class TaskService:
             "task_id": record.task_id,
             "status": "executed",
             "message": outcome.output or "Approved. I'm carrying on with the task.",
+        }
+
+    async def _hand_over(self, record) -> dict:
+        """Browsing on after a yes can take minutes, so the task's own run does it, not this request."""
+        task = await self.store.get(record.user_id, record.task_id)
+        step = task.waiting_step() if task is not None else None
+        if task is None or task.status != "waiting" or step is None or step.action_id != record.id:
+            raise LookupError("task is not waiting for this approval")
+        await self.store.update_step(step.id, status="running", ask=None)
+        if not await self.store.transition(task.id, ("waiting",), "queued"):
+            raise LookupError("task is not waiting for this approval")
+        await self._dispatch(task)
+        return {
+            "action_id": record.id,
+            "task_id": task.id,
+            "status": "approved",
+            "message": "Approved. I’m carrying on with the task.",
         }
 
     async def reject_action(self, action_id: str, user_id: str) -> dict | None:

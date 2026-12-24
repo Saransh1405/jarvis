@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from jarvis_ai.actions.repository import PendingActionsRepository
 from jarvis_ai.billing import build_billing
 from jarvis_ai.bots import build_bots
+from jarvis_ai.browser import build_browsers
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
@@ -18,7 +19,7 @@ from jarvis_ai.jobs.memory_extract import (
     enqueue_unembedded,
 )
 from jarvis_ai.jobs.reminder_fire import ReminderFireHandler
-from jarvis_ai.jobs.worker import ping_handler, run_once
+from jarvis_ai.jobs.worker import TaskLane, ping_handler, run_once
 from jarvis_ai.memory.embeddings import build_embedder
 from jarvis_ai.memory.store import PostgresMemoryStore
 from jarvis_ai.model_keys import build_model_keys
@@ -52,6 +53,7 @@ async def _loop() -> None:
     model_keys = build_model_keys(settings, pool, meter)
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
+    browsers = build_browsers(settings, pool, billing)
     stack = build_delivery_stack(
         pool, settings, user_settings, reminders, pending, meter, google, model_keys
     )
@@ -62,11 +64,18 @@ async def _loop() -> None:
     skills = Skills(
         skills_store(pool), bots=bots, billing=billing, user_settings=user_settings, notifier=stack.notifier
     )
-    handlers = {
-        **_task_handlers(
+    # Tasks can take minutes, so they run beside the quick jobs instead of holding up reminders.
+    lane = TaskLane(
+        stack.jobs,
+        _task_handlers(
             settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-            bots, skills,
+            bots, skills, browsers,
         ),
+        kinds=(TASK_JOB_KIND,),
+        lease_seconds=settings.job_lease_seconds,
+        slots=settings.worker_task_slots,
+    )
+    handlers = {
         "ping": ping_handler,
         "reminder_fire": ReminderFireHandler(reminders, stack.notifier, stack.jobs),
         "daily_brief": stack.briefs.handle,
@@ -93,11 +102,13 @@ async def _loop() -> None:
                 await enqueue_unembedded(memory, stack.jobs)
                 if skills.tasks is not None:
                     await skills.fire_due()
+                await lane.fill()
                 claimed = await run_once(
                     stack.jobs,
                     handlers,
                     lease_seconds=settings.job_lease_seconds,
                     batch_size=settings.worker_batch_size,
+                    skip=(TASK_JOB_KIND,),
                 )
                 if claimed:
                     logger.info("claimed %s job(s)", claimed)
@@ -105,6 +116,9 @@ async def _loop() -> None:
                 logger.exception("job worker iteration failed")
             await asyncio.sleep(settings.worker_poll_interval_seconds)
     finally:
+        await lane.stop()
+        if browsers is not None:
+            await browsers.aclose()
         if stack.telegram_client is not None:
             await stack.telegram_client.aclose()
         if google is not None:
@@ -117,7 +131,7 @@ async def _loop() -> None:
 
 def _task_handlers(
     settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-    bots, skills,
+    bots, skills, browsers,
 ) -> dict:
     planner = stack.briefs._llm
     if planner is None:
@@ -142,6 +156,7 @@ def _task_handlers(
         billing=billing,
         bots=bots,
         skills=skills,
+        browsers=browsers,
     )
     skills.tasks = TaskService(tasks, runner, pending, JobDispatcher(stack.jobs), billing, bots)
     return {TASK_JOB_KIND: TaskRunHandler(runner)}

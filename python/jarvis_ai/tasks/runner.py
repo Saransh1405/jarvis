@@ -12,6 +12,7 @@ from typing import Any
 
 from jarvis_ai.actions.models import PendingActionRecord
 from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
+from jarvis_ai.browser import BROWSER_PROMPT
 from jarvis_ai.google import GOOGLE_PROMPT
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
@@ -26,7 +27,7 @@ from jarvis_ai.orchestrator.agent_loop import (
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.rules import never
-from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
+from jarvis_ai.tasks.models import FINAL_STATUSES, StepSpec, Task, TaskStep
 from jarvis_ai.tasks.planner import (
     PLAN_SYSTEM,
     deterministic_plan,
@@ -41,7 +42,13 @@ from jarvis_ai.web import WEB_PROMPT
 logger = logging.getLogger(__name__)
 
 PRIOR_OUTPUT_LIMIT = 2000
+BROWSER_TURNS = 30  # one website form can take twenty looks, presses and fields
 PLAN_STEP_NAME = "Plan the work"
+
+NO_BROWSER = (
+    "You have no web browser here. If this needs one to press buttons or fill in forms on a website, do what you can "
+    "without it and say that bots can use websites on the Pro plan, when that is allowed in Bots."
+)
 
 STEP_SYSTEM = (
     "You are doing one step of a background task for the user. They are not watching, "
@@ -49,6 +56,7 @@ STEP_SYSTEM = (
     "Use tools when they help. Reply with the result of this step only."
 )
 
+BROWSER_TOOLS = ("browser_open", "browser_look", "browser_click", "browser_type", "browser_submit")
 _SOURCE_LABELS = {
     "get_note": "Your notes",
     "save_note": "Your notes",
@@ -66,7 +74,12 @@ _SOURCE_LABELS = {
     "send_email": "Your Gmail",
     "web_search": "The web",
     "read_page": "The web",
+    **dict.fromkeys(BROWSER_TOOLS, "Its browser"),
 }
+_INTERRUPTED = (
+    "I was interrupted after you said yes, so I can’t tell whether it went through. "
+    "Check the website before you try again."
+)
 
 
 def _now() -> datetime:
@@ -132,6 +145,7 @@ class TaskRunner:
         billing=None,
         bots=None,
         skills=None,
+        browsers=None,
         max_turns: int = DEFAULT_MAX_TURNS,
     ) -> None:
         self._store = store
@@ -152,6 +166,7 @@ class TaskRunner:
         self._billing = billing
         self._bots = bots
         self._skills = skills
+        self._browsers = browsers
         self._max_turns = max_turns
 
     # ---------- public ----------
@@ -169,6 +184,7 @@ class TaskRunner:
                 error=f"Something went wrong: {exc}"[:500],
                 finished_at=_now(),
             )
+        await self.tidy_browser(user_id, task_id)
         if settled and self._skills is not None:
             task = await self._store.get(user_id, task_id)
             if task is not None and task.source == "routine":
@@ -177,11 +193,47 @@ class TaskRunner:
                 except Exception:
                     logger.exception("could not report on routine task %s", task_id)
 
+    async def tidy_browser(self, user_id: str, task_id: str) -> None:
+        """Close the task's browser when the task is over; keep it a while when it waits for the user."""
+        if self._browsers is None:
+            return
+        task = await self._store.get(user_id, task_id)
+        if task is not None and task.status == "waiting":
+            await self._browsers.park(task_id)
+        elif task is None or task.status in FINAL_STATUSES:
+            await self._browsers.close(task_id)
+
+    def is_interactive(self, tool_name: str) -> bool:
+        tool = self._registry.get(tool_name)
+        return tool is not None and tool.interactive
+
     async def resume_after_approval(self, record: PendingActionRecord) -> StepOutcome:
         """Run the approved call for the waiting step. The caller re-queues the task if done."""
         task, step = await self._waiting_step(record)
         bot = await self._bots.resolve(task.user_id, task.bot_id) if self._bots is not None else MAIN
-        ctx = await self._tool_context(task.user_id, bot)
+        outcome = await self._run_approved(task, step, record, bot)
+        if outcome.status == "failed":
+            await self._store.transition(
+                task.id, ("waiting",), "failed", error=outcome.output, finished_at=_now()
+            )
+        return outcome
+
+    async def _carry_on(self, task: Task, step: TaskStep, bot: Bot) -> StepOutcome | None:
+        """The step had an approval handed to this run by TaskService. None when it has not."""
+        if not step.action_id or self._pending is None:
+            return None
+        record = await self._pending.get_for_user(step.action_id, task.user_id)
+        if record is None or not self.is_interactive(record.tool_name):
+            return None
+        # Marked before it runs: if this process dies, nobody presses the button a second time.
+        if not await self._pending.set_status(record.id, task.user_id, "executed", only_if="executing"):
+            outcome = StepOutcome("failed", _INTERRUPTED)
+            await self._save_step(task, step, outcome, UsageTally())
+            return outcome
+        return await self._run_approved(task, step, record, bot)
+
+    async def _run_approved(self, task: Task, step: TaskStep, record: PendingActionRecord, bot: Bot) -> StepOutcome:
+        ctx = await self._tool_context(task, bot)
         with usage_scope("task_step", user_id=task.user_id, task_id=task.id, conversation_id=None, bot_id=bot.scope), usage_tally() as tally:
             try:
                 if step.tool:
@@ -195,7 +247,7 @@ class TaskRunner:
                         list(record.messages),
                         ToolCall(id=record.tool_call_id, name=record.tool_name, arguments=record.arguments),
                         ctx,
-                        max_turns=self._max_turns,
+                        max_turns=self._turns(ctx),
                         policy=self._policy,
                         pending_store=TaskActions(self._pending, task.id),
                         tool_logger=self._tool_logger,
@@ -205,10 +257,6 @@ class TaskRunner:
                 logger.exception("task %s step %s failed after approval", task.id, step.idx)
                 outcome = StepOutcome("failed", await self._why(task.user_id, exc))
         await self._save_step(task, step, outcome, tally)
-        if outcome.status == "failed":
-            await self._store.transition(
-                task.id, ("waiting",), "failed", error=outcome.output, finished_at=_now()
-            )
         return outcome
 
     async def reject(self, record: PendingActionRecord) -> None:
@@ -220,9 +268,14 @@ class TaskRunner:
             task.id,
             ("waiting",),
             "cancelled",
-            result=f"Stopped. You said no to {record.tool_name.replace('_', ' ')}.",
+            result=(
+                f"Stopped. You said no, so I didn’t press “{record.arguments.get('button')}”."
+                if record.tool_name == "browser_submit"
+                else f"Stopped. You said no to {record.tool_name.replace('_', ' ')}."
+            ),
             finished_at=_now(),
         )
+        await self.tidy_browser(record.user_id, task.id)
 
     # ---------- the loop ----------
 
@@ -257,7 +310,9 @@ class TaskRunner:
                 return await self._store.transition(
                     task_id, ("running",), "failed", error=str(exc), finished_at=_now()
                 )
-            outcome = await self._execute(task, step, await self._tool_context(user_id, bot), bot)
+            outcome = await self._carry_on(task, step, bot) if step.status == "running" else None
+            if outcome is None:
+                outcome = await self._execute(task, step, await self._tool_context(task, bot), bot)
             if outcome.status == "waiting":
                 return await self._store.transition(task_id, ("running",), "waiting")
             if outcome.status == "failed":
@@ -292,7 +347,7 @@ class TaskRunner:
     async def _plan(self, task: Task, ctx: ToolContext, bot: Bot) -> StepOutcome:
         llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
-        text = await llm.complete(plan_prompt(task.request, self._registry, now, never(ctx.rules)), system="\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot)])))
+        text = await llm.complete(plan_prompt(task.request, self._registry, now, never(ctx.rules) | ctx.hidden), system="\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot)])))
         plan = parse_plan(text, self._registry)
         if plan.title and task.skill_id is None:
             await self._store.update(task.id, title=plan.title)
@@ -330,7 +385,7 @@ class TaskRunner:
             await llm_for(self._model_keys, task.user_id, self._step_llm),
             self._registry,
             messages,
-            max_turns=self._max_turns,
+            max_turns=self._turns(ctx),
             policy=self._policy,
             user_id=task.user_id,
             tool_ctx=ctx,
@@ -352,6 +407,9 @@ class TaskRunner:
         )
 
     # ---------- helpers ----------
+
+    def _turns(self, ctx: ToolContext) -> int:
+        return max(self._max_turns, BROWSER_TURNS) if ctx.browser is not None else self._max_turns
 
     async def _why(self, user_id: str, exc: Exception) -> str:
         try:
@@ -380,6 +438,10 @@ class TaskRunner:
             sections.append(GOOGLE_PROMPT)
         if self._web is not None:
             sections.append(WEB_PROMPT)
+        if ctx.browser is not None:
+            sections.append(BROWSER_PROMPT)
+        elif self._browsers is not None:
+            sections.append(NO_BROWSER)
         if self._skills is not None and task.skill_id is None:
             skills = await self._skills.prompt(task.user_id, bot.scope)
             sections.extend(filter(None, [skills]))
@@ -430,7 +492,13 @@ class TaskRunner:
             raise LookupError("task is not waiting for this approval")
         return task, step
 
-    async def _tool_context(self, user_id: str, bot: Bot) -> ToolContext:
+    async def _tool_context(self, task: Task, bot: Bot) -> ToolContext:
+        user_id = task.user_id
+        browser = self._browsers
+        if browser is not None and (
+            never(bot.rules).issuperset(BROWSER_TOOLS[:1]) or not await browser.enabled(user_id)
+        ):
+            browser = None
         timezone_name = "UTC"
         if self._user_settings is not None:
             try:
@@ -450,7 +518,20 @@ class TaskRunner:
             skills=self._skills,
             bot_scope=bot.scope,
             rules=bot.rules,
+            hidden=frozenset() if browser is not None else frozenset(BROWSER_TOOLS),
+            browser=browser,
+            task_id=task.id,
+            task_text=task.request,
+            check=lambda: self._check(user_id, task.id, bot),
         )
+
+    async def _check(self, user_id: str, task_id: str, bot: Bot) -> None:
+        """Browser steps are long, so a stop, a pause or the spending limit must work in the middle of one."""
+        task = await self._store.get(user_id, task_id)
+        if task is None or task.status in FINAL_STATUSES:
+            raise RuntimeError("You stopped this task.")
+        if self._bots is not None:
+            await self._bots.ready(user_id, bot.scope)
 
     async def _log_tool(self, ctx: ToolContext, name: str, args: dict[str, Any], result: str) -> None:
         if self._tool_logger is not None and ctx.user_id:

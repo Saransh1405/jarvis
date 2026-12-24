@@ -116,7 +116,7 @@ export default function Plans() {
     <main className="page">
       <Link to="/settings" className="btn quiet" style={{ marginBottom: 22 }}>Settings</Link>
       <h1>Plans</h1>
-      <p className="lead">Limits restart every night. Paid plans renew monthly until you cancel.</p>
+      <p className="lead">Daily limits restart every night. Paid plans renew monthly until you cancel.</p>
       {loading && !data && <Loading />}
       <ErrorNote text={error} retry={reload} />
 
@@ -142,6 +142,7 @@ export default function Plans() {
                   <li>{p.searches} web searches a day</li>
                   <li>{p.tasks} background {p.tasks === 1 ? "task" : "tasks"} a day, routine runs included</li>
                   <li>{p.routines} routines turned on at once</li>
+                  {p.browser_hours > 0 && <li>{p.browser_hours} hours a month of bots using websites for you</li>}
                 </ul>
                 {p.id === "own_key" && <p className="small muted">These limits apply while your key is turned on. On Jarvis’s own model you get the Free limits.</p>}
                 {p.id !== "free" && p.id !== data.plan && (
@@ -222,6 +223,14 @@ function Today({ data, plan }: { data: Billing; plan: Plan }) {
               <Bar value={u.used} max={u.limit} color={u.used >= u.limit ? "var(--coral)" : undefined} />
             </div>
           ))}
+          {data.browser && data.browser.limit > 0 && (
+            <div>
+              <p style={{ marginBottom: 6 }}>
+                Browser this month <span className="muted">{num(data.browser.used)} of {num(data.browser.limit)} minutes</span>
+              </p>
+              <Bar value={data.browser.used} max={data.browser.limit} color={data.browser.used >= data.browser.limit ? "var(--coral)" : undefined} />
+            </div>
+          )}
         </div>
       ) : (
         <p className="muted">Daily limits are turned off on this server.</p>

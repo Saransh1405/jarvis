@@ -24,12 +24,17 @@ _PRIVATE_RESULTS = {
     "create_calendar_event",
     "search_email",
     "read_email",
+    "browser_open",
+    "browser_look",
+    "browser_click",
+    "browser_type",
+    "browser_submit",
 }
-_PRIVATE_ARGS = {"body", "description"}
+_PRIVATE_ARGS = {"body", "description", "text", "filled_in", "bot_says"}
 
 
 def redact(tool_name: str, arguments: dict[str, Any], result: str) -> tuple[dict[str, Any], str]:
-    """Keep mail and calendar content out of the logs; who, when and errors stay."""
+    """Keep mail, calendar and web page content out of the logs; who, when and errors stay."""
     if tool_name not in _PRIVATE_RESULTS and tool_name != "send_email":
         return arguments, result
     args = {

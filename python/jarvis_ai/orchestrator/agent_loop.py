@@ -21,6 +21,8 @@ from jarvis_ai.orchestrator.routing import (
     try_extract_save_note_content,
     try_extract_set_reminder_args,
 )
+from jarvis_ai.browser.providers import BrowserError
+from jarvis_ai.tools.browser_tools import drop_old_views
 from jarvis_ai.tools.context import PendingActionsStore, ToolCallLogStore, ToolContext
 from jarvis_ai.tools.registry import ToolRegistry
 
@@ -191,7 +193,8 @@ async def _agent_loop(
     policy_override: set[str] | None = None,
 ) -> AgentResult:
     turned_off = never(ctx.rules)
-    tool_schemas = registry.schemas_for_llm(turned_off) if turned_off else registry.schemas_for_llm()
+    hidden = turned_off | ctx.hidden
+    tool_schemas = registry.schemas_for_llm(hidden) if hidden else registry.schemas_for_llm()
     override = policy_override or set()
 
     for _ in range(max_turns):
@@ -220,6 +223,14 @@ async def _agent_loop(
                     results.append(_policy_denied_message(call.name, call.name in turned_off))
                     continue
 
+                arguments = call.arguments
+                if decision == PolicyDecision.NEEDS_CONFIRM and tool is not None and tool.prepare is not None:
+                    try:
+                        arguments = await tool.prepare(call.arguments, ctx)
+                    except BrowserError as exc:
+                        results.append(f"Error: {exc}")
+                        continue
+
                 if decision == PolicyDecision.NEEDS_CONFIRM:
                     # Keep results of calls that already ran and drop calls after this one, so
                     # every tool call in the saved messages has a result once this is approved.
@@ -231,7 +242,7 @@ async def _agent_loop(
                             user_id=ctx.user_id,
                             tool_call_id=call.id,
                             tool_name=call.name,
-                            arguments=call.arguments,
+                            arguments=arguments,
                             messages=messages,
                             conversation_id=conversation_id,
                         )
@@ -244,7 +255,7 @@ async def _agent_loop(
                             action_id=action_id,
                             tool_call_id=call.id,
                             tool_name=call.name,
-                            arguments=call.arguments,
+                            arguments=arguments,
                         ),
                     )
 
@@ -254,6 +265,7 @@ async def _agent_loop(
                 results.append(result)
 
             append_tool_results(messages, turn.tool_calls, results)
+            drop_old_views(messages)
             continue
 
         if turn.text is not None:

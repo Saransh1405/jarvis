@@ -28,6 +28,7 @@ class Plan:
     tasks: int
     retries: int
     routines: int  # turned on at the same time, not per day
+    browser_hours: int = 0  # per month
 
     def limit(self, kind: str) -> int:
         return {"message": self.messages, "search": self.searches, "task": self.tasks, "retry": self.retries}[kind]
@@ -39,7 +40,7 @@ PLANS = {
         Plan("free", "Free", 0, messages=20, searches=3, tasks=2, retries=3, routines=2),
         # The higher limits only apply while the user's own key is in use; see Billing.allowance.
         Plan("own_key", "Own key", 199, messages=300, searches=20, tasks=10, retries=20, routines=10),
-        Plan("pro", "Pro", 499, messages=100, searches=20, tasks=10, retries=10, routines=30),
+        Plan("pro", "Pro", 499, messages=100, searches=20, tasks=10, retries=10, routines=30, browser_hours=5),
     )
 }
 FREE = PLANS["free"]

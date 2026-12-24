@@ -50,6 +50,12 @@ class Settings(BaseSettings):
     searxng_url: str = ""
     serper_api_key: str = ""
 
+    # A browser for bots to use websites. Off until a provider is chosen: steel (steel.dev), or
+    # local for a Chrome on this machine started with --remote-debugging-port (development only).
+    browser_provider: Literal["", "steel", "local"] = ""
+    steel_api_key: str = ""
+    browser_local_url: str = ""
+
     # Daily limits per plan (billing/plans.py). Turn off for a private server.
     plan_limits_enabled: bool = True
     # Daily counts restart at midnight here.
@@ -64,6 +70,7 @@ class Settings(BaseSettings):
     razorpay_plan_pro: str = ""
 
     worker_poll_interval_seconds: int = Field(default=5, ge=1, le=60)
+    worker_task_slots: int = Field(default=4, ge=1, le=20)  # tasks running at the same time
     worker_batch_size: int = Field(default=20, ge=1, le=100)
     job_lease_seconds: int = Field(default=60, ge=5, le=600)
 

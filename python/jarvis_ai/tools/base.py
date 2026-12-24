@@ -9,6 +9,7 @@ from jarvis_ai.tools.context import ToolContext
 
 SyncToolHandler = Callable[[dict[str, Any], ToolContext], str]
 AsyncToolHandler = Callable[[dict[str, Any], ToolContext], Awaitable[str]]
+Prepare = Callable[[dict[str, Any], ToolContext], Awaitable[dict[str, Any]]]
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,8 @@ class Tool:
     parameters: dict[str, Any]
     run: SyncToolHandler | None = None
     async_run: AsyncToolHandler | None = None
+    interactive: bool = False  # needs a model watching: never a planned step on its own, and slow after approval
+    prepare: Prepare | None = None  # turns the model's arguments into what the user is asked to approve
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> str:
         if self.async_run is not None:

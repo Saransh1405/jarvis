@@ -56,6 +56,7 @@ class Billing:
         self._lock = asyncio.Lock()
         self._rechecked: dict[str, float] = {}
         self._priced: set[str] = set()
+        self.browsers = None  # set by build_browsers when the browser is set up
 
     # ---------- limits ----------
 
@@ -82,6 +83,15 @@ class Billing:
             if plan.id == "own_key" and allowance is FREE:
                 words = f"You can run {allowance.routines} routines until your own API key is turned on in Settings, AI model."
             raise PlanLimitError(f"{words} Pause one, or change plan in Settings, Plans.")
+
+    async def browser_seconds(self, user_id: str) -> int | None:
+        """This month's browser time on the user's plan. None = no limit."""
+        if not self._limits_on:
+            return None
+        return (await self.allowance(user_id))[1].browser_hours * 3600
+
+    def month_start(self) -> datetime:
+        return datetime.now(self._zone).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
     async def give_back(self, ticket: Ticket | None) -> None:
         if ticket is not None:
@@ -145,6 +155,12 @@ class Billing:
                 "searches": {"used": used.get("search", 0), "limit": allowance.searches},
                 "tasks": {"used": used.get("task", 0), "limit": allowance.tasks},
             },
+            "browser": {
+                "used": round(await self.browsers.used_seconds(user_id) / 60),
+                "limit": allowance.browser_hours * 60,
+            }
+            if self.browsers is not None
+            else None,
             "plans": [
                 {
                     "id": p.id,
@@ -154,6 +170,7 @@ class Billing:
                     "searches": p.searches,
                     "tasks": p.tasks,
                     "routines": p.routines,
+                    "browser_hours": p.browser_hours if self.browsers is not None else 0,
                 }
                 for p in PLANS.values()
             ],

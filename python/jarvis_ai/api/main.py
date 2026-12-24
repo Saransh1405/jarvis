@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.actions.repository import PendingActionsRepository
 from jarvis_ai.billing import build_billing
+from jarvis_ai.browser import build_browsers
 from jarvis_ai.billing.routes import router as billing_router
 from jarvis_ai.bots import build_bots
 from jarvis_ai.skills import Skills, skills_store
@@ -86,6 +87,7 @@ async def lifespan(app: FastAPI):
     model_keys = build_model_keys(settings, pool, meter)
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
+    browsers = build_browsers(settings, pool, billing)
 
     if pool is not None:
         notes = NotesRepository(pool)
@@ -144,13 +146,13 @@ async def lifespan(app: FastAPI):
         billing=billing,
         bots=bots,
         skills=skills,
+        browsers=browsers,
     )
     task_runner = build_task_runner(
         settings,
         app.state.orchestrator.llm,
         meter,
         tasks=tasks_store,
-        registry=app.state.orchestrator.tools,
         pending_actions=pending,
         tool_logger=tool_logger,
         user_settings=user_settings,
@@ -164,6 +166,7 @@ async def lifespan(app: FastAPI):
         billing=billing,
         bots=bots,
         skills=skills,
+        browsers=browsers,
     )
     # With a database the job worker runs tasks; without one they run in this process.
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
@@ -196,6 +199,8 @@ async def lifespan(app: FastAPI):
         await google.aclose()
     if web is not None:
         await web.aclose()
+    if browsers is not None:
+        await browsers.aclose()
     await billing.aclose()
     if pool is not None:
         await pool.close()

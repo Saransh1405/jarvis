@@ -24,10 +24,10 @@ export function when(iso: string): string {
 
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/;
 
-/** Everything an approval will do, one detail per line. Nothing is shortened or left out. */
+/** Everything an approval will do, one detail per line. Only "ref", a button’s internal number, is left out. */
 export function describeArgs(args: Record<string, unknown>): string {
   const lines = Object.entries(args)
-    .filter(([, v]) => v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
+    .filter(([k, v]) => k !== "ref" && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
     .map(([k, v]) => {
       const text = Array.isArray(v) ? v.join(", ") : typeof v === "string" ? (ZONED_TIME.test(v) ? when(v) : v) : JSON.stringify(v);
       const label = k.replace(/_/g, " ");

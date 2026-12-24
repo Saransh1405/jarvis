@@ -1,5 +1,6 @@
 """Per-request context passed into tool handlers."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -100,3 +101,8 @@ class ToolContext:
     skills: Any | None = None  # Skills service
     bot_scope: str | None = None  # whose skills; None = the main bot
     rules: dict[str, str] = field(default_factory=dict)  # what this bot may do without asking
+    hidden: frozenset[str] = frozenset()  # tools the user's plan doesn't have
+    browser: Any | None = None  # Browsers, when set up; background tasks only
+    task_id: str | None = None
+    task_text: str = ""
+    check: Callable[[], Awaitable[None]] | None = None  # raises when the task should stop now

@@ -15,8 +15,10 @@ SET status = 'running',
     updated_at = NOW()
 WHERE id IN (
     SELECT id FROM scheduled_jobs
-    WHERE (status = 'scheduled' AND run_at <= NOW())
-       OR (status = 'running' AND locked_until < NOW())
+    WHERE ((status = 'scheduled' AND run_at <= NOW())
+        OR (status = 'running' AND locked_until < NOW()))
+      AND ($3::text[] IS NULL OR kind = ANY($3))
+      AND kind <> ALL($4::text[])
     ORDER BY run_at
     LIMIT $1
     FOR UPDATE SKIP LOCKED
@@ -110,12 +112,25 @@ class JobsRepository:
         assert row is not None
         return _row_to_job(row)
 
-    async def claim(self, now: datetime, lease_seconds: int, batch_size: int) -> list[ScheduledJob]:
+    async def claim(
+        self, now: datetime, lease_seconds: int, batch_size: int, *, only: tuple[str, ...] = (), skip: tuple[str, ...] = ()
+    ) -> list[ScheduledJob]:
         del now  # the SQL clock is the database clock
         async with self._pool.acquire() as conn:
             async with conn.transaction():
-                rows = await conn.fetch(_CLAIM_SQL, batch_size, lease_seconds)
+                rows = await conn.fetch(_CLAIM_SQL, batch_size, lease_seconds, list(only) or None, list(skip))
         return [_row_to_job(row) for row in rows]
+
+    async def extend(self, job_id: str, lease_seconds: int) -> None:
+        """Still working on it, so no other worker should pick it up."""
+        await self._pool.execute(
+            """
+            UPDATE scheduled_jobs SET locked_until = NOW() + make_interval(secs => $2::int)
+            WHERE id = $1::uuid AND status = 'running'
+            """,
+            job_id,
+            lease_seconds,
+        )
 
     async def complete(self, job_id: str) -> None:
         await self._pool.execute(

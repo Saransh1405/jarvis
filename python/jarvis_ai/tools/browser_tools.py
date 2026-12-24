@@ -1,0 +1,140 @@
+"""Use a website in a real browser. Only background tasks have these."""
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from jarvis_ai.browser.providers import BrowserError
+from jarvis_ai.browser.service import Work
+from jarvis_ai.policy.policy import Tier
+from jarvis_ai.tools.base import Tool
+from jarvis_ai.tools.context import ToolContext
+from jarvis_ai.tools.outside import outside_text
+
+VIEW = "Page view\n"
+_OLD = f"{VIEW}[An earlier view, removed to save space. Its numbers no longer work.]"
+
+
+def drop_old_views(messages: list[dict[str, Any]]) -> None:
+    """Every turn sends the whole conversation again, so keep only the newest page."""
+    views = [m for m in messages if m.get("role") == "tool" and str(m.get("content") or "").startswith(VIEW)]
+    for message in views[:-1]:
+        message["content"] = _OLD
+
+
+def _ref(args: dict[str, Any]) -> int:
+    try:
+        return int(str(args.get("ref")).strip("[] "))
+    except ValueError:
+        raise BrowserError("ref must be a number shown in [brackets] on the page.") from None
+
+
+def _work(ctx: ToolContext) -> Work:
+    if ctx.browser is None or not ctx.user_id or not ctx.task_id:
+        raise BrowserError("The browser only works in background tasks on a server where it is set up.")
+    web = ctx.web
+    return Work(
+        ctx.user_id,
+        ctx.task_id,
+        ctx.task_text,
+        (lambda url: web.knows(ctx.user_id, url)) if web is not None else (lambda _url: False),
+    )
+
+
+def _viewing(action: Callable[[Any, Work, dict[str, Any]], Awaitable[str]]):
+    async def run(args: dict[str, Any], ctx: ToolContext) -> str:
+        if ctx.check is not None:
+            await ctx.check()  # stops here if the user stopped the task or paused the bot
+        try:
+            return VIEW + outside_text(await action(ctx.browser, _work(ctx), args))
+        except BrowserError as exc:
+            return f"Error: {exc}"
+
+    return run
+
+
+async def _open(browser, work: Work, args) -> str:
+    url = str(args.get("url") or "").strip()
+    if not url:
+        raise BrowserError("url is required.")
+    return await browser.open(work, url)
+
+
+async def _look(browser, work: Work, args) -> str:
+    part = args.get("part")
+    return await browser.look(work, part if isinstance(part, int) else 1)
+
+
+async def _click(browser, work: Work, args) -> str:
+    return await browser.click(work, _ref(args))
+
+
+async def _type(browser, work: Work, args) -> str:
+    return await browser.type(work, _ref(args), str(args.get("text") or ""), args.get("enter") is True)
+
+
+async def _submit(browser, work: Work, args) -> str:
+    return await browser.submit(work, _ref(args), args)
+
+
+async def _prepare_submit(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """The bot only says why. What will be pressed and sent is read from the page itself."""
+    ref = _ref(args)
+    facts = await ctx.browser.describe_submit(_work(ctx), ref)
+    return {"ref": ref, **facts, "bot_says": str(args.get("why") or "").strip()[:500]}
+
+
+def _tool(name: str, description: str, action, properties: dict, required: list[str], **more) -> Tool:
+    return Tool(
+        name=name,
+        description=description,
+        tier=more.pop("tier", Tier.SAFE),
+        parameters={"type": "object", "properties": properties, "required": required},
+        async_run=_viewing(action),
+        interactive=True,
+        **more,
+    )
+
+
+_REF = {"type": "integer", "description": "The number in [brackets] on the latest page view."}
+
+
+def browser_tools() -> list[Tool]:
+    return [
+        _tool(
+            "browser_open",
+            "Open a website in a real browser and see the page. Use the site’s front page, or a full address the "
+            "user gave or a web search returned.",
+            _open,
+            {"url": {"type": "string"}},
+            ["url"],
+        ),
+        _tool(
+            "browser_look",
+            "See the current page again, or another part of a long page.",
+            _look,
+            {"part": {"type": "integer", "description": "Which part of a long page. Starts at 1."}},
+            [],
+        ),
+        _tool("browser_click", "Press a link, button or option on the page.", _click, {"ref": _REF}, ["ref"]),
+        _tool(
+            "browser_type",
+            "Fill in a field, replacing what is there, or choose a dropdown option by its text.",
+            _type,
+            {
+                "ref": _REF,
+                "text": {"type": "string"},
+                "enter": {"type": "boolean", "description": "Press Enter afterwards. Search boxes only."},
+            },
+            ["ref", "text"],
+        ),
+        _tool(
+            "browser_submit",
+            "Press a button that sends, buys, books, saves or agrees to something. The user is asked first and sees "
+            "the button and everything filled in, so fill in the form completely before this.",
+            _submit,
+            {"ref": _REF, "why": {"type": "string", "description": "One sentence for the user: what this does and any cost."}},
+            ["ref", "why"],
+            tier=Tier.ALWAYS_CONFIRM,
+            prepare=_prepare_submit,
+        ),
+    ]

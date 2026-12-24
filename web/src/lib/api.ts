@@ -305,6 +305,11 @@ export function toolLabel(toolName: string): string {
     send_email: "Send this email",
     create_calendar_event: "Add this to your calendar",
     save_skill: "Save this skill",
+    browser_open: "Open this website",
+    browser_look: "Look at the page",
+    browser_click: "Press this on the website",
+    browser_type: "Fill this in on the website",
+    browser_submit: "Press this button on the website",
     web_search: "Search the web",
     read_page: "Read this page",
     search_email: "Search your email",
@@ -315,7 +320,7 @@ export function toolLabel(toolName: string): string {
 }
 
 /** These ask every time; the server refuses to change that. */
-export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill"].includes(toolName);
+export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "browser_submit"].includes(toolName);
 
 export const actionLabel = (a: PendingAction): string => toolLabel(a.tool_name);
 
@@ -369,7 +374,7 @@ export const deleteModelKey = (provider: ModelProvider) =>
   request<ModelKeys>("DELETE", `/api/v1/model-keys/${provider}`, "Couldn’t remove that key.");
 
 export type PaidPlan = "own_key" | "pro";
-export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number };
+export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number };
 export type Used = { used: number; limit: number };
 export type Billing = {
   payments: boolean;
@@ -380,6 +385,8 @@ export type Billing = {
   cancelled: boolean;
   payment_failed: boolean;
   today: { messages: Used; searches: Used; tasks: Used };
+  /** Minutes this month. Null when the browser isn’t set up on the server. */
+  browser: Used | null;
   plans: Plan[];
 };
 export type Checkout = { key_id: string; subscription_id: string; name: string };

@@ -3,6 +3,7 @@
 from typing import Any
 
 from jarvis_ai.tools.base import Tool
+from jarvis_ai.tools.browser_tools import browser_tools
 from jarvis_ai.tools.calculator import calculator_tool
 from jarvis_ai.tools.cancel_reminder import cancel_reminder_tool
 from jarvis_ai.tools.context import ToolContext
@@ -55,8 +56,8 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.list_tools() if tool.name not in hidden]
 
 
-def build_default_registry(*, google: bool = False, web: bool = False) -> ToolRegistry:
-    """Registry with all built-in tools. Google and web tools only when set up."""
+def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False) -> ToolRegistry:
+    """Registry with all built-in tools. Google, web and browser tools only when set up."""
     registry = ToolRegistry()
     registry.register(calculator_tool())
     registry.register(save_note_tool())
@@ -76,5 +77,8 @@ def build_default_registry(*, google: bool = False, web: bool = False) -> ToolRe
             registry.register(tool)
     if web:
         for tool in web_tools():
+            registry.register(tool)
+    if browser:
+        for tool in browser_tools():
             registry.register(tool)
     return registry

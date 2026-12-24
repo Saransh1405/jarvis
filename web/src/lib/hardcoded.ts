@@ -55,6 +55,8 @@ const RULES: BotRule[] = [
   ["add_events", "Add calendar events", "ask", false, "Guests you name get an invitation straight away."],
   ["read_calendar", "See your calendar", "allow"],
   ["web", "Search the web and read pages", "allow"],
+  ["browser", "Use its browser", "allow", false, "A website could trick it into typing something private. Before it sends or books, it asks."],
+  ["browser_submit", "Send, buy or book on websites", "ask", true],
   ["set_reminders", "Set reminders", "ask"],
   ["cancel_reminders", "Cancel reminders", "ask"],
   ["save_notes", "Save notes", "ask"],
@@ -195,9 +197,9 @@ const MODEL_LIST: Record<string, string[]> = {
 
 // Same prices and limits as python/jarvis_ai/billing/plans.py.
 const PLANS: Plan[] = [
-  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2 },
-  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10 },
-  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30 },
+  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0 },
+  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0 },
+  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5 },
 ];
 let plan: Plan["id"] = "free";
 let buying: Plan["id"] = "free";
@@ -215,6 +217,7 @@ function billing(): Billing {
       searches: { used: used.searches, limit: limits.searches },
       tasks: { used: used.tasks, limit: limits.tasks },
     },
+    browser: { used: limits.browser_hours ? 48 : 0, limit: limits.browser_hours * 60 },
     plans: PLANS,
   };
 }

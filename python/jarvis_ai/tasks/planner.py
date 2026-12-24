@@ -16,7 +16,7 @@ MAX_TITLE = 80
 PLAN_SYSTEM = (
     "You plan background tasks for JARVIS, a personal assistant. "
     "Split the request into 1 to 6 short steps a smaller model can do one at a time. "
-    "Prefer fewer steps. When a step is exactly one tool call whose arguments you already "
+    "Prefer fewer steps, and keep everything done on one website in a single step. When a step is exactly one tool call whose arguments you already "
     "know, give the tool and its arguments so it runs without a model. "
     "Reply with JSON only, no prose, in this shape: "
     '{"title": "short title, at most 8 words", "steps": [{"name": "what this step does"}, '
@@ -94,7 +94,8 @@ def parse_plan(text: str, registry: ToolRegistry) -> Plan:
             continue
         tool = raw.get("tool")
         arguments = raw.get("arguments")
-        if isinstance(tool, str) and registry.get(tool) is not None and isinstance(arguments, dict):
+        found = registry.get(tool) if isinstance(tool, str) else None
+        if found is not None and not found.interactive and isinstance(arguments, dict):
             steps.append(StepSpec(name=name, model_tier="none", tool=tool, arguments=arguments))
         else:
             steps.append(StepSpec(name=name, model_tier="small"))
