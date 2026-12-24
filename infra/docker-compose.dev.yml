@@ -6,7 +6,7 @@ services:
     volumes:
       - ../python/jarvis_ai:/app/jarvis_ai:ro
     environment:
-      PYTHONPATH: /install/lib/python3.12/site-packages:/app
+      PYTHONPATH: /install/lib/python3.14/site-packages:/app
     command:
       [
         "uvicorn",
@@ -29,7 +29,7 @@ services:
     volumes:
       - ../python/jarvis_ai:/app/jarvis_ai:ro
     environment:
-      PYTHONPATH: /install/lib/python3.12/site-packages:/app
+      PYTHONPATH: /install/lib/python3.14/site-packages:/app
 
   gateway:
     build:

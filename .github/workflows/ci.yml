@@ -1,9 +1,14 @@
 name: CI
 
+# Every push and pull request is tested. A push to main that passes goes live on the server.
+# Cloudflare builds the web app from main by itself.
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   go:
@@ -15,9 +20,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.23"
-      - name: Test
-        run: go test ./...
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - run: go vet ./...
+      - run: go test ./...
 
   python:
     runs-on: ubuntu-latest
@@ -28,11 +34,81 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Install
+          python-version: "3.14" # same as python/Dockerfile
+          cache: pip
+          cache-dependency-path: python/pyproject.toml
+      - run: pip install -e . pytest pytest-asyncio
+      - run: python -m pytest tests -q
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  images:
+    needs: [go, python, web]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { name: api, context: python }
+          - { name: gateway, context: go }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/saransh1405/jarvis-${{ matrix.name }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+  deploy:
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      packages: read
+    concurrency:
+      group: production # one at a time
+      cancel-in-progress: false
+    steps:
+      - name: Put it live
+        env:
+          HOST: ${{ secrets.SERVER_HOST }}
+          KEY: ${{ secrets.SERVER_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-          pip install pytest pytest-asyncio httpx
-      - name: Test
-        run: pytest tests/ -q
+          if [ -z "$HOST" ] || [ -z "$KEY" ] || [ -z "$KNOWN_HOSTS" ]; then
+            echo "::error::Add the SERVER_HOST, SERVER_SSH_KEY and SERVER_KNOWN_HOSTS secrets. See docs/Deploy.md"
+            exit 1
+          fi
+          umask 077
+          printf '%s\n' "$KEY" > key
+          printf '%s\n' "$KNOWN_HOSTS" > known_hosts
+          # The token lets the server download the new images; it stops working when this job ends.
+          printf '%s\n' "$TOKEN" | ssh -i key -o UserKnownHostsFile=known_hosts -o HostKeyAlias=server \
+            -o HostKeyAlgorithms=ssh-ed25519 -o StrictHostKeyChecking=yes -o BatchMode=yes -o ServerAliveInterval=15 \
+            "root@$HOST" "deploy $GITHUB_SHA"

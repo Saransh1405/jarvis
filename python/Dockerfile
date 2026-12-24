@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm AS builder
+FROM python:3.14-slim-bookworm AS builder
 
 WORKDIR /app
 
@@ -10,14 +10,14 @@ COPY pyproject.toml ./
 COPY jarvis_ai ./jarvis_ai
 RUN pip install --prefix=/install .
 
-FROM python:3.12-slim-bookworm
+FROM python:3.14-slim-bookworm
 
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/install/bin:$PATH" \
-    PYTHONPATH="/install/lib/python3.12/site-packages"
+    PYTHONPATH="/install/lib/python3.14/site-packages"
 
 RUN useradd --system --uid 1000 --create-home app
 

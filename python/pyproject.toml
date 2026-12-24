@@ -2,7 +2,7 @@
 name = "jarvis-ai"
 version = "0.1.0"
 description = "JARVIS Python AI layer"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",

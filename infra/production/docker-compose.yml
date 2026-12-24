@@ -1,0 +1,92 @@
+# The live server. deploy.sh runs this; settings come from /opt/jarvis/.env on the server.
+name: jarvis
+
+x-common: &common
+  restart: unless-stopped
+  networks: [jarvis]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-python: &python
+  <<: *common
+  image: ghcr.io/saransh1405/jarvis-api:${IMAGE_TAG:?}
+  env_file: /opt/jarvis/.env
+
+services:
+  postgres:
+    <<: *common
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: jarvis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: jarvis
+    volumes: [postgres:/var/lib/postgresql/data]
+    shm_size: 128m
+    stop_grace_period: 1m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "jarvis", "-h", "127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    <<: *common
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *python
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=4)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  # Starts after the API, which applies the database changes.
+  worker:
+    <<: *python
+    command: ["python", "-m", "jarvis_ai.jobs"]
+    stop_grace_period: 1m
+    depends_on:
+      api: { condition: service_healthy }
+
+  gateway:
+    <<: *common
+    image: ghcr.io/saransh1405/jarvis-gateway:${IMAGE_TAG:?}
+    env_file: /opt/jarvis/.env
+    # Only this machine: nginx is the way in. Docker would open anything else past the firewall.
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      api: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  searxng:
+    <<: *common
+    image: docker.io/searxng/searxng:latest
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?}
+      FORCE_OWNERSHIP: "false"
+    volumes: ["../searxng/settings.yml:/etc/searxng/settings.yml:ro"]
+
+volumes:
+  postgres:
+
+networks:
+  jarvis:
+    ipam:
+      config: [{ subnet: 172.30.0.0/24, gateway: 172.30.0.1 }] # GATEWAY_TRUSTED_PROXIES names this gateway
