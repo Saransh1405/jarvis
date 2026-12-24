@@ -315,7 +315,8 @@ async def test_plan_caps() -> None:
     with pytest.raises(PlanLimitError):
         await w.skills.update("u", first.id, paused=False)
     assert (await w.skills.update("u", third.id, name="3", at_time="10:00")).at_time == "10:00"  # editing is fine
-    # Runs count as background tasks: one a day on Free.
+    # Runs count as background tasks: two a day on Free.
+    await w.skills.run("u", first.id)
     await w.skills.run("u", first.id)
     with pytest.raises(PlanLimitError):
         await w.skills.run("u", first.id)
@@ -339,7 +340,8 @@ def test_routes() -> None:
         assert client.patch(url, json={"paused": True}, headers=other).status_code == 404
         ran = client.post(f"{url}/run", headers=me)
         assert ran.status_code == 201 and ran.json()["skill_id"] == made.json()["id"]
-        assert client.post(f"{url}/run", headers=me).status_code == 402  # one task a day on Free
+        assert client.post(f"{url}/run", headers=me).status_code == 201
+        assert client.post(f"{url}/run", headers=me).status_code == 402  # two tasks a day on Free
         assert client.delete(url, headers=me).status_code == 204 and client.get(base, headers=me).json() == []
 
         [main] = client.get("/api/v1/bots", headers=me).json()

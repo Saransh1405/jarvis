@@ -195,9 +195,9 @@ const MODEL_LIST: Record<string, string[]> = {
 
 // Same prices and limits as python/jarvis_ai/billing/plans.py.
 const PLANS: Plan[] = [
-  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 1, routines: 2 },
+  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2 },
   { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10 },
-  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 5, routines: 30 },
+  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30 },
 ];
 let plan: Plan["id"] = "free";
 let buying: Plan["id"] = "free";

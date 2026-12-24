@@ -261,8 +261,8 @@ def test_routes(billing, rzp) -> None:
 def test_task_limit_over_http() -> None:
     headers = {"X-User-ID": "task-user"}
     with TestClient(app) as client:
-        codes = [client.post("/api/v1/tasks", json={"request": "2+2"}, headers=headers).status_code for _ in range(2)]
-    assert codes == [201, 402]
+        codes = [client.post("/api/v1/tasks", json={"request": "2+2"}, headers=headers).status_code for _ in range(3)]
+    assert codes == [201, 201, 402]
 
 
 def test_payments_need_every_setting() -> None:
