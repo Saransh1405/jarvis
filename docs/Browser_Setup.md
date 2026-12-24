@@ -29,15 +29,29 @@ Never use `local` on a real server: every user would share that one browser, and
 ## Cost and limits
 
 - Hours per plan are `browser_hours` in `python/jarvis_ai/billing/plans.py` (Pro: 5 a month).
-- One browser per user at a time, 20 minutes at most per session.
+- One browser per user at a time, 30 minutes at most per session. Time the user spends in control counts too.
 - It closes when the task ends. While waiting for the user's OK it stays open for up to 10 minutes, which counts.
 - Steel is given the time that is left as a hard limit, so a crash can't run past the plan's hours.
+
+## Watching and taking control
+
+The computer page (`/computer`) shows the open browser live, what the bot did, and a **Take control** button.
+
+- While the user is in control the bot does nothing. Its next move waits until they press **Hand back**.
+- When a site needs a login, a payment, a code or a "prove you are human" check, the bot hands over by itself.
+- With Steel the screen is Steel's live view. Its address works for anyone who has it, so it goes only to the browser's
+  owner, is never logged, and responses with it are marked `no-store`. With `local` there is only a picture that
+  refreshes; use the Chrome window itself.
+
+Logins are kept in one Steel profile per user, shared by that user's bots. **Clear all logins** empties the saved
+cookies and forgets the profile here. Steel has no way to delete a profile, but removes one that is unused for 30 days.
 
 ## Safety
 
 - The bot can't press buttons that send, buy, book, save or agree to something without the user's OK. The approval shows
   the button and form as read from the page, and nothing is pressed if they changed since. These rules recognise
   English button words; other buttons they can't read also ask.
+- What it does is kept for 30 days for the user to read, without anything that was typed.
 - It never types passwords, one-time codes, or card, bank and ID numbers.
 - It only opens front pages, addresses the user wrote and web search results; everything else is reached by clicking.
 - Recording is off, and CAPTCHA solving and proxies are not used, so some sites will refuse it.

@@ -147,6 +147,9 @@ let tasks: TaskItem[] = [
   task("goa", "Plan the Goa trip for March", "running", ago(2 * MIN),
     [step("Plan the steps", "big", 1900), step("Compare train times", "small", 820, "running", "web_search"), step("Check your calendar", "none", 0, "pending"), step("Draft the itinerary", "small", 1450, "pending")],
     { sources: ["Train timetables for Bangalore to Goa", "Memory: you’d rather take the train"] }),
+  task("electricity", "Pay the electricity bill", "waiting", ago(6 * MIN),
+    [step("Plan the work", "big", 1180), step("Open the bill and pay it", "small", 2350, "waiting")],
+    { sources: ["Its browser"], pending_action: { action_id: "act-electricity", tool_name: "browser_hand_over", arguments: { website: "https://power.example.in/pay", bot_says: "The bill is ₹1,840. Please pay it on this page, then hand it back." } } }),
   task("launch-brief", "Draft the launch email", "done", ago(3 * 60 * MIN),
     [step("Plan the steps", "big", 900), step("Read the brief", "small", 700), step("Write the draft", "small", 820)],
     { bot_id: "launch", result: "The draft is ready for Rahul to review.", sources: ["The launch brief"] }),
@@ -338,6 +341,30 @@ window.Razorpay = class {
   }
 };
 
+// ---------- the computer ----------
+
+const SCREEN = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620" font-family="sans-serif"><rect width="1000" height="620" fill="#fff"/><rect width="1000" height="70" fill="#17324d"/><text x="40" y="45" fill="#fff" font-size="26">City Power</text><text x="40" y="140" font-size="32">Pay your bill</text><text x="40" y="190" font-size="20" fill="#556">Bill for December, due Monday</text><text x="40" y="250" font-size="40">₹1,840</text><rect x="40" y="290" width="440" height="54" rx="8" fill="#f2f4f8" stroke="#c6cede"/><text x="58" y="324" font-size="18" fill="#778">Card number</text><rect x="40" y="370" width="160" height="54" rx="8" fill="#17324d"/><text x="82" y="404" font-size="20" fill="#fff">Pay now</text></svg>`)}`;
+let logins = true;
+let own: { url: string; at: string } | null = null;
+let held = true;
+let browserLog = [
+  { at: ago(6 * MIN), text: "Asked you to take over" },
+  { at: ago(6 * MIN), text: "Pressed “Pay this bill”" },
+  { at: ago(7 * MIN), text: "Filled in Customer number" },
+  { at: ago(7 * MIN), text: "Opened https://power.example.in/" },
+];
+const note = (text: string) => void (browserLog = [{ at: ago(0), text }, ...browserLog]);
+const browserTask = () => tasks.find((t) => t.sources.includes("Its browser") && (t.status === "waiting" || working(t)));
+
+function browserStatus() {
+  const t = own ? undefined : browserTask();
+  return {
+    set_up: true, allowed: true, used_minutes: 74, limit_minutes: 300, saved_logins: logins, log: browserLog,
+    session: own || t ? { id: "s", task_id: t?.id ?? null, held: own ? true : held, ends_by: new Date(Date.now() + 14 * MIN).toISOString(), view_url: null, screen: SCREEN } : null,
+    task: t ? { id: t.id, title: t.title, status: t.status, bot_id: t.bot_id, pending_action: t.pending_action } : null,
+  };
+}
+
 // ---------- the pretend server ----------
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
@@ -492,6 +519,25 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       return json(reminders);
     case "usage":
       return json(usage(Number(url.searchParams.get("days")) || 14));
+    case "browser": {
+      if (method === "GET") return json(browserStatus());
+      if (id === "logins") logins = false;
+      if (id === "logins") return nothing();
+      if (id === "open") {
+        own = { url: String(body.url), at: ago(0) };
+        browserLog = [{ at: ago(0), text: `Opened ${String(body.url)}` }];
+        logins = true;
+      } else if (own) own = null;
+      else {
+        held = Boolean(body.held);
+        note(held ? "You took control" : "You handed it back");
+        const t = browserTask();
+        if (!held && t?.pending_action?.tool_name === "browser_hand_over") {
+          change(t.id, (x) => ({ ...x, status: "running", pending_action: null, steps: x.steps.map((s) => (s.status === "waiting" ? { ...s, status: "running" as const } : s)) }));
+        }
+      }
+      return json(browserStatus());
+    }
     case "tasks": {
       if (!id && method === "POST") {
         const problem = botProblem(scopeOf(body.bot_id));

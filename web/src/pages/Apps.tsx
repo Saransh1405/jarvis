@@ -18,7 +18,6 @@ export default function Apps() {
   const [confirm, setConfirm] = useState(false);
   const { toast, show } = useToast();
   const [chan, setChan] = useState<Record<string, boolean>>({ slack: true });
-  const [sites, setSites] = useState([["trains.example.in", "Signed in 2 days ago"], ["Company expenses portal", "Signed in last week"], ["Electricity board", "Signed in today"]]);
   const [rules, setRules] = useState<Record<string, string>>(Object.fromEntries(TOOLS));
 
   async function start() {
@@ -87,6 +86,11 @@ export default function Apps() {
           </section>
         )}
         <GoogleCard show={show} />
+        <section className="card">
+          <h2 style={{ marginBottom: 6 }}>Websites</h2>
+          <p className="muted" style={{ marginBottom: 14 }}>For sites with no app to connect, your bots use a browser. You sign in yourself, and they never get your password.</p>
+          <Link to="/computer?signin" className="btn ink">Sign in to a site</Link>
+        </section>
       </div>
 
       <h2 style={{ marginTop: 48 }}>Coming next</h2>
@@ -105,20 +109,6 @@ export default function Apps() {
         ))}
       </section>
       <div className="row mt">
-        <section className="card" style={{ flex: "1 1 380px" }}>
-          <h2 style={{ marginBottom: 6 }}>Sites I’m signed in to</h2>
-          <p className="muted" style={{ marginBottom: 12 }}>For sites with no app to connect, I use my own browser. You sign in yourself, and I never see your password.</p>
-          {sites.map(([n, w]) => (
-            <div key={n} className="list-row">
-              <span style={{ flex: 1 }}>
-                <strong style={{ display: "block", fontWeight: 600 }}>{n}</strong>
-                <span className="muted small">{w}</span>
-              </span>
-              <button className="btn quiet" onClick={() => setSites(sites.filter((x) => x[0] !== n))}>Sign out</button>
-            </div>
-          ))}
-          <Link to="/bots/jarvis/computer" className="btn ink" style={{ marginTop: 14 }}>Sign in to a new site</Link>
-        </section>
         <section className="card" style={{ flex: "1.3 1 440px", overflowX: "auto" }}>
           <h2 style={{ marginBottom: 6 }}>Your own tools</h2>
           <p className="muted" style={{ marginBottom: 10 }}>home-lab, an MCP server on your Tailscale network. Choose what I may do with each tool.</p>

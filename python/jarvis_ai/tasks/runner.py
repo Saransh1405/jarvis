@@ -56,7 +56,11 @@ STEP_SYSTEM = (
     "Use tools when they help. Reply with the result of this step only."
 )
 
-BROWSER_TOOLS = ("browser_open", "browser_look", "browser_click", "browser_type", "browser_submit")
+NOT_OPENED = (
+    "You have not opened any website yet, so nothing there has been read, filled in or sent. If this step needs the "
+    "website, do it now, starting with browser_open. If it doesn't, give your answer again without claiming otherwise."
+)
+BROWSER_TOOLS = ("browser_open", "browser_look", "browser_click", "browser_fill", "browser_submit", "browser_hand_over")
 _SOURCE_LABELS = {
     "get_note": "Your notes",
     "save_note": "Your notes",
@@ -201,7 +205,7 @@ class TaskRunner:
         if task is not None and task.status == "waiting":
             await self._browsers.park(task_id)
         elif task is None or task.status in FINAL_STATUSES:
-            await self._browsers.close(task_id)
+            await self._browsers.close(task_id, force=task is None or task.status == "cancelled")
 
     def is_interactive(self, tool_name: str) -> bool:
         tool = self._registry.get(tool_name)
@@ -271,6 +275,8 @@ class TaskRunner:
             result=(
                 f"Stopped. You said no, so I didn’t press “{record.arguments.get('button')}”."
                 if record.tool_name == "browser_submit"
+                else "Stopped at the part you had to do on the website."
+                if record.tool_name == "browser_hand_over"
                 else f"Stopped. You said no to {record.tool_name.replace('_', ' ')}."
             ),
             finished_at=_now(),
@@ -348,7 +354,7 @@ class TaskRunner:
         llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
         text = await llm.complete(plan_prompt(task.request, self._registry, now, never(ctx.rules) | ctx.hidden), system="\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot)])))
-        plan = parse_plan(text, self._registry)
+        plan = parse_plan(text, self._registry, ctx.browser is not None and "://" in task.request)
         if plan.title and task.skill_id is None:
             await self._store.update(task.id, title=plan.title)
         await self._store.add_steps(task.id, plan.steps)
@@ -381,17 +387,27 @@ class TaskRunner:
             {"role": "system", "content": await self._step_system(task, ctx, bot)},
             {"role": "user", "content": self._step_instruction(task, step)},
         ]
-        result = await run_agent_with_messages(
-            await llm_for(self._model_keys, task.user_id, self._step_llm),
-            self._registry,
-            messages,
-            max_turns=self._turns(ctx),
-            policy=self._policy,
-            user_id=task.user_id,
-            tool_ctx=ctx,
-            pending_store=TaskActions(self._pending, task.id) if self._pending is not None else None,
-            tool_logger=self._tool_logger,
-        )
+        llm = await llm_for(self._model_keys, task.user_id, self._step_llm)
+
+        async def work():
+            return await run_agent_with_messages(
+                llm,
+                self._registry,
+                messages,
+                max_turns=self._turns(ctx),
+                policy=self._policy,
+                user_id=task.user_id,
+                tool_ctx=ctx,
+                pending_store=TaskActions(self._pending, task.id) if self._pending is not None else None,
+                tool_logger=self._tool_logger,
+            )
+
+        result = await work()
+        untouched = not result.tools_used and result.pending_action is None and not task.sources
+        if ctx.browser is not None and "://" in task.request and untouched:
+            # Models sometimes describe a filled-in form they never opened.
+            messages.append({"role": "user", "content": NOT_OPENED})
+            result = await work()
         return self._agent_outcome(result)
 
     def _agent_outcome(self, result) -> StepOutcome:

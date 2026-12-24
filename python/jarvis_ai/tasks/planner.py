@@ -16,7 +16,7 @@ MAX_TITLE = 80
 PLAN_SYSTEM = (
     "You plan background tasks for JARVIS, a personal assistant. "
     "Split the request into 1 to 6 short steps a smaller model can do one at a time. "
-    "Prefer fewer steps, and keep everything done on one website in a single step. When a step is exactly one tool call whose arguments you already "
+    "Prefer fewer steps. When a step is exactly one tool call whose arguments you already "
     "know, give the tool and its arguments so it runs without a model. "
     "Reply with JSON only, no prose, in this shape: "
     '{"title": "short title, at most 8 words", "steps": [{"name": "what this step does"}, '
@@ -54,10 +54,36 @@ def deterministic_plan(request: str, registry: ToolRegistry) -> Plan | None:
     return None
 
 
+_WEBSITE = (
+    "Everything done on one website is a single step, from opening it to the result, because a step can't see what an "
+    "earlier one saw. Add \"website\": true to that step.\n\n"
+)
+
+
+def _join_website_steps(raw_steps: list, website: bool) -> list:
+    """Planners split a form into a step per field anyway, and then the later steps have lost the page.
+
+    From the first website step on, steps without a tool of their own join it. website = the request names a site.
+    """
+    joined: list = []
+    for raw in raw_steps:
+        if not isinstance(raw, dict):
+            continue
+        tool = str(raw.get("tool") or "")
+        on_site = raw.get("website") is True or tool.startswith("browser_") or (website and not tool)
+        last = joined[-1] if joined else None
+        if last is not None and last["website"] and (on_site or not tool):
+            last["name"] = f"{last.get('name')}; {raw.get('name')}"
+        else:
+            joined.append({**raw, "website": on_site, **({"tool": None} if on_site else {})})
+    return joined
+
+
 def plan_prompt(request: str, registry: ToolRegistry, now: str = "", hidden: frozenset[str] = frozenset()) -> str:
     tools = "\n".join(f"- {t.name}: {t.description}" for t in registry.list_tools() if t.name not in hidden)
     clock = f"The user's time now: {now}\n\n" if now else ""
-    return f"Tools you can name:\n{tools}\n\n{clock}Request:\n{request}"
+    website = _WEBSITE if registry.get("browser_open") is not None and "browser_open" not in hidden else ""
+    return f"Tools you can name:\n{tools}\n\n{website}{clock}Request:\n{request}"
 
 
 def _json_object(text: str) -> dict[str, Any] | None:
@@ -76,7 +102,7 @@ def fallback_plan() -> Plan:
     return Plan(steps=[StepSpec(name="Do the work", model_tier="small")])
 
 
-def parse_plan(text: str, registry: ToolRegistry) -> Plan:
+def parse_plan(text: str, registry: ToolRegistry, website: bool = False) -> Plan:
     """Read the planner's JSON. Anything unusable becomes a single model step."""
     data = _json_object(text)
     if data is None:
@@ -86,7 +112,7 @@ def parse_plan(text: str, registry: ToolRegistry) -> Plan:
         return fallback_plan()
 
     steps: list[StepSpec] = []
-    for raw in raw_steps[:MAX_STEPS]:
+    for raw in _join_website_steps(raw_steps, website)[:MAX_STEPS]:
         if not isinstance(raw, dict):
             continue
         name = str(raw.get("name") or "").strip()[:MAX_NAME]

@@ -23,8 +23,9 @@
     const own = el.matches(FIELD) ? "" : clean(el.innerText);
     const submit = el.matches("input[type=submit],input[type=button],input[type=reset],input[type=image]") ? clean(el.value || el.alt) : "";
     const tied = el.labels ? clean([...el.labels].map(wordsOf).join(" ")) : "";
-    return (submit || own || by || clean(el.getAttribute("aria-label")) || tied || clean(el.placeholder) || clean(el.title) ||
-      clean(el.querySelector?.("img[alt],svg title")?.alt || el.querySelector?.("svg title")?.textContent) || clean(el.name)).slice(0, 160);
+    const full = (submit || own || by || clean(el.getAttribute("aria-label")) || tied || clean(el.placeholder) || clean(el.title) ||
+      clean(el.querySelector?.("img[alt],svg title")?.alt || el.querySelector?.("svg title")?.textContent) || clean(el.name));
+    return full.replace(/\s*[:*]+$/, "").slice(0, 160);
   };
 
   const secret = (el) => {
@@ -46,6 +47,13 @@
     if (el.matches("textarea,[contenteditable],[role=textbox]") || ["email", "tel"].includes(el.type)) return true;
     if (/name|email|tel|address|bday|postal/.test((el.autocomplete || "").toLowerCase())) return true;
     return /\bname|e-?mail|phone|mobile|address|message|comment|birth|passenger|contact/i.test(`${labelOf(el)} ${el.name || ""} ${el.placeholder || ""}`);
+  };
+
+  // Small and Large mean little without the question they answer.
+  const groupOf = (el) => {
+    if (!["checkbox", "radio"].includes(el.type) && !["checkbox", "radio"].includes(el.getAttribute("role"))) return "";
+    const box = el.closest("fieldset,[role=radiogroup],[role=group]");
+    return clean(box?.querySelector("legend")?.textContent || box?.getAttribute("aria-label")).slice(0, 80);
   };
 
   const valueOf = (el) => {
@@ -83,9 +91,11 @@
         : el.matches("input[type=submit],input[type=button],input[type=reset],input[type=image]") ? "button"
         : el.matches(FIELD) ? "field" : el.matches("a[href]") && role !== "button" ? "link" : role || "button";
       let text = ` [${next}] ${kind} "${labelOf(el)}"`;
+      if (groupOf(el)) text += ` for "${groupOf(el)}"`;
       if (el.matches(FIELD) && kind !== "button") {
         const value = secret(el) ? (valueOf(el) ? "(hidden)" : "") : valueOf(el);
-        if (value) text += ` = "${clean(value).slice(0, 200)}"`;
+        if (["checkbox", "radio"].includes(kind)) text += value ? " (ticked)" : "";
+        else if (value) text += ` = "${clean(value).slice(0, 200)}"`;
         if (kind === "dropdown") text += ` options: ${[...el.options].slice(0, 25).map((o) => clean(o.text)).join(" | ")}`;
         if (el.type === "date") text += " (YYYY-MM-DD)";
       }
@@ -124,6 +134,21 @@
     return { lines, next };
   };
 
+  // Pizza size: Medium can arrive as the number of any button in the group. Returns the one meant, or 0.
+  const pick = (el, value) => {
+    const box = el.closest("fieldset,[role=radiogroup],[role=group]");
+    const same = [...(box || el.form || document).querySelectorAll("input")].filter((x) => x.type === el.type && (box || x.name === el.name));
+    const want = clean(value).toLowerCase();
+    return Number(same.find((x) => labelOf(x).toLowerCase() === want)?.getAttribute("data-jarvis-ref") || 0);
+  };
+
+  const missed = (around) => {
+    const names = around.filter((f) => visible(f) && !f.disabled && !valueOf(f) && !(f.type === "radio" && around.some((o) => o.name === f.name && o.checked)))
+      .filter((f) => !(f.type === "checkbox" && groupOf(f) && around.some((o) => o.checked && groupOf(o) === groupOf(f))))
+      .map((f) => groupOf(f) || labelOf(f) || "Unnamed field");
+    return [...new Set(names)];
+  };
+
   const facts = (el) => {
     const form = el.form || el.closest("form");
     const around = fields(form || document);
@@ -132,6 +157,8 @@
     const href = link ? link.getAttribute("href") : "";
     return {
       label: labelOf(el),
+      group: groupOf(el),
+      missed: missed(around),
       field: el.matches(FIELD) && !el.matches("input[type=submit],input[type=button],input[type=reset],input[type=image]"),
       tag: el.tagName.toLowerCase(),
       type: (el.type || "").toLowerCase(),
@@ -142,8 +169,8 @@
       searchy: el.matches(FIELD) && searchy(el),
       asksSecret: around.some((f) => visible(f) && secret(f)),
       personal: filled.some(personal),
-      filled: filled.map((f) => [labelOf(f) || "Unnamed field", secret(f) ? "(hidden)" : valueOf(f)]),
+      filled: filled.map((f) => [`${groupOf(f) ? `${groupOf(f)}, ` : ""}${labelOf(f) || "Unnamed field"}`, secret(f) ? "(hidden)" : valueOf(f)]),
     };
   };
-  return { read, facts };
+  return { read, facts, pick };
 })()

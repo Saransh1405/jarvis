@@ -23,7 +23,8 @@ ACTIONS = (
            warning="Guests you name get an invitation straight away."),
     Action("read_calendar", "See your calendar", ("list_calendar_events",), ALLOW),
     Action("web", "Search the web and read pages", ("web_search", "read_page"), ALLOW),
-    Action("browser", "Use its browser", ("browser_open", "browser_look", "browser_click", "browser_type"), ALLOW,
+    Action("browser", "Use its browser", ("browser_open", "browser_look", "browser_click", "browser_fill",
+                                               "browser_hand_over"), ALLOW,
            warning="A website could trick it into typing something private. Before it sends or books, it asks."),
     Action("browser_submit", "Send, buy or book on websites", ("browser_submit",), ASK, locked=True),
     Action("set_reminders", "Set reminders", ("set_reminder",), ASK),
@@ -47,6 +48,8 @@ def choice(rules: dict[str, str] | None, tool_name: str) -> str | None:
     if action is None or not rules:
         return None
     picked = rules.get(action.id)
+    if tool_name == "browser_hand_over" and picked != NEVER:
+        return None  # it only ever waits for the user
     return ASK if picked == ALLOW and action.locked else picked
 
 
@@ -67,7 +70,7 @@ def check(rules: dict[str, str]) -> None:
 def always_problem(tool_name: str) -> str | None:
     """Why this tool can't be set to always allow, or None when it can."""
     action = action_for(tool_name)
-    if action is None or action.locked:
+    if action is None or action.locked or tool_name == "browser_hand_over":
         return "This one always needs your OK, so I can’t stop asking."
     return None
 

@@ -1,5 +1,6 @@
 """Agent loop — LLM picks tools, orchestrator runs them, LLM answers."""
 
+import json
 import logging
 import uuid
 from dataclasses import dataclass, field, replace
@@ -205,6 +206,14 @@ async def _agent_loop(
             results: list[str] = []
             for index, call in enumerate(turn.tool_calls):
                 tool = registry.get(call.name)
+                if tool is not None and tool.interactive and ctx.browser is not None and await ctx.browser.held(ctx.task_id):
+                    # The user took control, so whatever the bot wanted next becomes waiting for them.
+                    call = ToolCall(id=call.id, name="browser_hand_over", arguments={"why": "You took control."})
+                    turn.tool_calls[index] = call
+                    function = {"name": call.name, "arguments": json.dumps(call.arguments)}
+                    sent = messages[-1]["tool_calls"]
+                    messages[-1]["tool_calls"] = [*sent[:index], {**sent[index], "function": function}, *sent[index + 1 :]]
+                    tool = registry.get(call.name)
                 # One yes covers one send: ALWAYS_CONFIRM tools ask again every time.
                 skip_policy = (
                     call.name in override

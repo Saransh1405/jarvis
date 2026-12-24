@@ -5,7 +5,9 @@ memory: the open session is in the database, and any process can connect to it a
 """
 
 import asyncio
+import base64
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -14,19 +16,21 @@ from pathlib import Path
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page, async_playwright
 
-from jarvis_ai.browser.guard import URLS, check_address, looks_like_card, needs_ok, same
+from jarvis_ai.browser.guard import URLS, check_address, looks_like_card, names_match, needs_ok, same
 from jarvis_ai.browser.providers import BrowserError
 from jarvis_ai.browser.store import BrowserSession
 
 logger = logging.getLogger(__name__)
 
-SESSION_SECONDS = 20 * 60  # one session at most; a task can open another
+SESSION_SECONDS = 30 * 60  # one session at most; a task can open another
 IDLE_SECONDS = 10 * 60  # how long it stays open while waiting for the user's OK
 MIN_SECONDS = 60
 VIEW_CHARS = 6000
 MAX_FRAMES = 6
 _JS = (Path(__file__).parent / "page.js").read_text()
 _GONE = "That number isn’t on the page any more. Use browser_look to see the page as it is now."
+_HAND_OVER = "Use browser_hand_over so the user can do this part themselves."
+_BUSY = "Your browser is busy with a task. Stop that task or wait until it finishes."
 _CLOSED = "The browser isn’t open, or it closed after its time limit. Use browser_open to start again."
 
 
@@ -38,6 +42,11 @@ class Work:
     task_id: str
     text: str = ""  # what the user wrote; addresses in it may be opened
     known: Callable[[str], bool] = lambda _url: False  # addresses from web searches
+
+
+def own_task(user_id: str) -> str:
+    """Stands in for a task when the user opens the browser themselves."""
+    return f"own:{user_id}"
 
 
 def _now() -> datetime:
@@ -52,6 +61,7 @@ class Browsers:
         self._private_ok = private_ok
         self._playwright = None
         self._start = asyncio.Lock()
+        self._looked: dict[str, tuple[float, object]] = {}
         self._connected: dict[str, object] = {}  # our row id -> Playwright browser
 
     # ---------- hours ----------
@@ -93,6 +103,7 @@ class Browsers:
             logger.info("page did not open: %s", type(exc).__name__)
             raise BrowserError("That page didn’t load. The site may be down or may block automated browsers.") from None
         await self._settle(page)
+        await self._note(work, f"Opened {page.url.split('?')[0][:200]}")
         view = await self._view(page)
         if response is not None and response.status in (401, 403, 429):
             view = f"The site answered with error {response.status}, so it may be blocking automated browsers.\n{view}"
@@ -105,11 +116,13 @@ class Browsers:
         if row is None:
             raise BrowserError("The user’s browser is busy with another task. Stop here and say so.")
         try:
-            remote = await self._provider.start(seconds, IDLE_SECONDS)
+            remote = await self._provider.start(seconds, IDLE_SECONDS, await self._store.profile(work.user_id))
         except BaseException:
             await self._store.discard(row.id)
             raise
         await self._store.attach(row.id, remote.id)
+        if remote.profile_id:
+            await self._store.save_profile(work.user_id, remote.profile_id)
         await self._connect(row.id, remote.cdp_url)
         return await self._store.for_task(work.task_id, _now()) or row
 
@@ -117,21 +130,137 @@ class Browsers:
         """The task now waits for the user. The provider closes the browser if that takes too long."""
         row = await self._store.for_task(task_id, _now())
         if row is not None:
-            await self._store.set_idle(row.id, _now() + timedelta(seconds=IDLE_SECONDS))
+            if not row.held:  # a user in control keeps it active themselves
+                await self._store.set_idle(row.id, _now() + timedelta(seconds=IDLE_SECONDS))
             await self._disconnect(row.id)
 
-    async def close(self, task_id: str) -> None:
+    async def close(self, task_id: str, *, force: bool = False) -> None:
         """Safe to call when there is nothing open. Never raises: the task's own result matters more."""
         try:
             row = await self._store.for_task(task_id, _now())
             if row is None:
                 return
             await self._disconnect(row.id)
+            if row.held and not force:
+                return  # the user is using it; it closes when they hand it back
             if row.remote_id is not None:
                 await self._provider.stop(row.remote_id)
             await self._store.end(row.id, _now())
         except Exception:
             logger.exception("could not close the browser for task %s; it closes by itself when idle", task_id)
+
+    # ---------- the user's side ----------
+
+    async def status(self, user_id: str) -> dict:
+        """What the computer page shows. The view address goes to its owner only."""
+        row = await self._store.current(user_id, _now())
+        remote = None
+        if row is not None and row.remote_id is not None:
+            remote = await self._seen(row)
+            if remote is None:
+                row = None
+        limit = await self._billing.browser_seconds(user_id) if self._billing is not None else None
+        return {
+            "allowed": limit != 0,
+            "used_minutes": round(await self.used_seconds(user_id) / 60),
+            "limit_minutes": None if limit is None else limit // 60,
+            "saved_logins": self._private_ok or await self._store.profile(user_id) is not None,
+            "log": [{"at": n["at"].isoformat(), "text": n["text"]} for n in await self._store.notes(user_id)],
+            "session": None
+            if row is None
+            else {
+                "id": row.id,
+                "task_id": None if row.task_id == own_task(user_id) else row.task_id,
+                "held": row.held,
+                "ends_by": min(row.ends_by, row.idle_by or row.ends_by).isoformat(),
+                "view_url": remote.view_url if remote is not None else None,
+                "screen": await self._screen(row) if remote is not None and remote.view_url is None else None,
+            },
+        }
+
+    async def _seen(self, row: BrowserSession):
+        """The remote browser, asked for at most every 15 seconds however often the page refreshes."""
+        at, remote = self._looked.get(row.id, (0.0, None))
+        if remote is None or time.monotonic() - at > 15:
+            remote = await self._provider.find(row.remote_id)
+            if remote is None:
+                self._looked.pop(row.id, None)
+                await self._store.end(row.id, _now())
+                return None
+            self._looked = {row.id: (time.monotonic(), remote), **dict(list(self._looked.items())[:500])}
+        return remote
+
+    async def _screen(self, row: BrowserSession) -> str | None:
+        """A picture instead of a live view, for a provider that has none."""
+        try:
+            page = await self._page(row, wake=False)
+            if page is None:
+                return None
+            picture = await page.screenshot(type="jpeg", quality=55, timeout=5000)
+        except (PlaywrightError, BrowserError):
+            return None
+        return f"data:image/jpeg;base64,{base64.b64encode(picture).decode()}"
+
+    async def held(self, task_id: str) -> bool:
+        row = await self._store.for_task(task_id, _now())
+        return row is not None and row.held
+
+    async def take(self, user_id: str, why: str = "You took control") -> None:
+        row = await self._store.current(user_id, _now())
+        if row is None:
+            raise BrowserError("Your browser isn’t open right now.")
+        if not row.held:
+            await self._store.set_held(row.id, True)
+            await self._store.set_idle(row.id, None)
+            await self._store.note(user_id, row.task_id, why)
+
+    async def give_back(self, user_id: str) -> str | None:
+        """Returns the task it goes back to, or None when the user opened the browser themselves."""
+        row = await self._store.current(user_id, _now())
+        if row is None:
+            raise BrowserError("Your browser has closed. If you logged in somewhere, the login may still be saved.")
+        if row.task_id == own_task(user_id):
+            await self.close(row.task_id, force=True)
+            return None
+        if row.held:
+            await self._store.set_held(row.id, False)
+            await self._store.note(user_id, row.task_id, "You handed it back")
+        return row.task_id
+
+    async def open_own(self, user_id: str, url: str) -> None:
+        """The user opens a site to log in, with no task involved."""
+        work = Work(user_id, own_task(user_id), known=lambda _url: True)
+        check_address(url, known=True, private_ok=self._private_ok)
+        if await self._store.current(user_id, _now()) is not None:
+            raise BrowserError(_BUSY)
+        try:
+            await self.open(work, url)
+            await self.take(user_id, "Ready for you")
+            if (row := await self._store.current(user_id, _now())) is not None:
+                await self._disconnect(row.id)
+        except BaseException:
+            await self.close(work.task_id, force=True)
+            raise
+
+    async def clear_logins(self, user_id: str) -> None:
+        """Signs the user out everywhere the bots were signed in."""
+        work = Work(user_id, own_task(user_id))
+        if await self._store.current(user_id, _now()) is not None:
+            raise BrowserError(_BUSY)
+        if not self._private_ok and await self._store.profile(user_id) is None:
+            return
+        # The provider can't delete a saved browser, so empty it. It is forgotten here even if that fails.
+        try:
+            page = await self._page(await self._begin(work))
+            if page is None:
+                raise BrowserError(_CLOSED)
+            client = await page.context.new_cdp_session(page)
+            await client.send("Network.clearBrowserCookies")
+        except (BrowserError, PlaywrightError):
+            logger.warning("could not empty a saved browser; the provider removes it when unused")
+        finally:
+            await self.close(work.task_id, force=True)
+            await self._store.save_profile(user_id, None)
 
     async def aclose(self) -> None:
         for row_id in list(self._connected):
@@ -145,67 +274,100 @@ class Browsers:
     async def look(self, work: Work, part: int = 1) -> str:
         return await self._view(await self._current(work), part)
 
-    async def click(self, work: Work, ref: int) -> str:
+    async def click(self, work: Work, ref: int, name: str = "") -> str:
         page = await self._current(work)
-        target, facts = await self._find(page, ref)
+        target, facts = await self._find(page, ref, name)
         if needs_ok(facts):
             raise BrowserError(
                 f"“{facts['label'] or 'That button'}” may send, buy or agree to something, so it needs the user’s OK. "
                 "Use browser_submit for it."
             )
-        return await self._press(page, target)
+        view = await self._press(page, target)
+        await self._note(work, f"Pressed “{facts['label'] or 'a button with no name'}”")
+        return view
 
-    async def type(self, work: Work, ref: int, text: str, enter: bool = False) -> str:
+    async def fill(self, work: Work, entries: list[tuple[int, str, str]], enter: bool = False) -> str:
+        """Fill several fields at once: (number, the field's name, value). Reports each problem and does the rest."""
         page = await self._current(work)
-        target, facts = await self._find(page, ref)
-        if not facts["field"] or facts["type"] in ("checkbox", "radio", "file"):
-            raise BrowserError("You can’t type into that. Use browser_click, or pick a field.")
-        if facts["secret"] or looks_like_card(text):
-            raise BrowserError(
-                "I never type passwords, codes, card, bank or ID numbers. Stop here and tell the user "
-                "this site needs them to enter those themselves."
-            )
+        done, problems = [], []
+        target = None
+        for ref, name, value in entries:
+            try:
+                target, label = await self._fill_one(page, ref, name, value, enter and ref == entries[-1][0])
+                done.append(label)
+            except BrowserError as exc:
+                problems.append(f"[{ref}] {name}: {exc}")
+        if done:
+            await self._note(work, f"Filled in {', '.join(done)}")
+        if enter and target is not None and not problems:
+            await target.press("Enter")
+        if not done:
+            raise BrowserError("Nothing was filled in.\n" + "\n".join(problems))
+        await self._settle(page)
+        report = f"Filled in: {'; '.join(done)}."
+        if problems:
+            report += "\nNot filled in:\n" + "\n".join(problems)
+        return f"{report}\nCheck the values below against the request.\n{await self._view(self._newest(page))}"
+
+    async def _fill_one(self, page: Page, ref: int, name: str, value: str, enter: bool) -> tuple[Locator, str]:
+        target, facts = await self._find(page, ref, "")
+        if facts["type"] in ("checkbox", "radio"):
+            meant = await target.evaluate(f"(el, value) => {_JS}.pick(el, value)", value)
+            if meant and meant != ref:
+                target, facts = await self._find(page, meant, "")
+            if meant:
+                name, value = "", "yes"
+        if not names_match(name, f"{facts['label']} {facts['group']}"):
+            raise BrowserError(f"[{ref}] is “{facts['label']}”, not “{name}”. Check the numbers on the page.")
+        if not facts["field"]:
+            raise BrowserError("That is not a field. Use browser_click for it.")
+        if facts["type"] == "file":
+            raise BrowserError("I can’t upload files.")
+        if facts["secret"] or looks_like_card(value):
+            raise BrowserError(f"I never enter passwords, codes, card, bank or ID numbers. {_HAND_OVER}")
         if enter and not facts["searchy"]:
             raise BrowserError("Enter only works in search boxes. For other forms, use the form’s button.")
         try:
-            if facts["tag"] == "select":
+            if facts["type"] in ("checkbox", "radio"):
+                await target.set_checked(value.strip().lower() not in ("no", "false", "off", "untick", ""), timeout=5000)
+            elif facts["tag"] == "select":
                 try:
-                    await target.select_option(label=text, timeout=5000)
+                    await target.select_option(label=value, timeout=3000)
                 except PlaywrightError:
                     raise BrowserError("That isn’t one of the options in this dropdown.") from None
             else:
-                await target.fill("", timeout=8000)
-                if len(text) <= 60 and facts["type"] in ("", "text", "search", "email", "tel", "url"):
-                    await target.press_sequentially(text, delay=25)  # suggestion lists need real key presses
+                await target.fill("", timeout=5000)
+                if len(value) <= 60 and facts["type"] in ("", "text", "search", "email", "tel", "url"):
+                    await target.press_sequentially(value, delay=20)  # suggestion lists need real key presses
                 else:
-                    await target.fill(text)
-            if enter:
-                await target.press("Enter")
+                    await target.fill(value)
         except PlaywrightError as exc:
-            logger.info("typing failed: %s", type(exc).__name__)
-            raise BrowserError("That field didn’t accept the text. Check the format it wants.") from None
-        await self._settle(page)
-        return await self._view(self._newest(page))
+            logger.info("filling in failed: %s", type(exc).__name__)
+            raise BrowserError("That field didn’t accept it. Check the format it wants.") from None
+        return target, ", ".join(filter(None, [facts["group"], facts["label"]])) or name
 
-    async def describe_submit(self, work: Work, ref: int) -> dict:
+    async def describe_submit(self, work: Work, ref: int, name: str = "") -> dict:
         """What pressing this really does, read from the page, for the user to approve."""
         page = await self._current(work)
-        _, facts = await self._find(page, ref)
+        _, facts = await self._find(page, ref, name)
         if facts["field"]:
             raise BrowserError("That is a field, not a button.")
         if facts["asksSecret"]:
             raise BrowserError(
-                "This form asks for a password, code, card, bank or ID number, which only the user may enter. "
-                "Stop here and tell them how far you got."
+                f"This form asks for a password, code, card, bank or ID number, which only the user may enter. {_HAND_OVER}"
             )
         return {
             "website": page.url.split("?")[0].split("#")[0],
             "button": facts["label"] or "(a button with no name)",
             "filled_in": "\n".join(f"{name}: {value}" for name, value in facts["filled"]),
+            "left_empty": ", ".join(facts["missed"]),
         }
 
     async def submit(self, work: Work, ref: int, approved: dict) -> str:
         """Press it, but only if the page still shows exactly what the user said yes to."""
+        row = await self._store.for_task(work.task_id, _now())
+        if row is not None and row.held:
+            await self._store.set_held(row.id, False)  # their yes also hands it back
         now = await self.describe_submit(work, ref)
         if any(now[key] != approved.get(key, "") for key in now):
             raise BrowserError("The page changed after the user said yes, so I pressed nothing. Look again, then ask again.")
@@ -223,9 +385,29 @@ class Browsers:
         finally:
             page.remove_listener("dialog", answer)
         said = "".join(f"\nThe site asked: {text}" for text in asked)
-        return f"Pressed “{now['button']}”. Read the page to see whether it worked.{said}\n{view}"
+        await self._note(work, f"Pressed “{now['button']}” after your yes")
+        sent = f"\nWhat was filled in, exactly:\n{now['filled_in']}" if now["filled_in"] else ""
+        sent += f"\nLeft empty, so not sent: {now['left_empty']}" if now["left_empty"] else ""
+        return (
+            f"Pressed “{now['button']}”. Read the page to see whether it worked, and report only what it and this say."
+            f"{sent}{said}\n{view}"
+        )
+
+    async def resume(self, work: Work) -> str:
+        """The user is done with their part. Carry on from the page they left."""
+        await self.give_back(work.user_id)
+        return f"The user did their part and handed the browser back. The page now:\n{await self.look(work)}"
+
+    async def describe_hand_over(self, work: Work) -> dict:
+        """The bot asks for the user, so they are in control from now on."""
+        page = await self._current(work)
+        await self.take(work.user_id, "Asked you to take over")
+        return {"website": page.url.split("?")[0].split("#")[0]}
 
     # ---------- helpers ----------
+
+    async def _note(self, work: Work, text: str) -> None:
+        await self._store.note(work.user_id, work.task_id, text[:300])
 
     async def _press(self, page: Page, target: Locator) -> str:
         try:
@@ -243,7 +425,7 @@ class Browsers:
             raise BrowserError(_CLOSED)
         return page
 
-    async def _page(self, row: BrowserSession) -> Page | None:
+    async def _page(self, row: BrowserSession, wake: bool = True) -> Page | None:
         """The tab in use. None, with the session marked ended, once the browser has closed."""
         if row.remote_id is None:
             return None
@@ -255,7 +437,7 @@ class Browsers:
                 await self._store.end(row.id, _now())
                 return None
             browser = await self._connect(row.id, remote.cdp_url)
-        if row.idle_by is not None:
+        if wake and row.idle_by is not None:
             await self._store.set_idle(row.id, None)
         context = browser.contexts[0]
         return context.pages[-1] if context.pages else await context.new_page()
@@ -319,12 +501,15 @@ class Browsers:
         except PlaywrightError:
             return ""
 
-    async def _find(self, page: Page, ref: int) -> tuple[Locator, dict]:
+    async def _find(self, page: Page, ref: int, name: str = "") -> tuple[Locator, dict]:
         for frame in page.frames[:MAX_FRAMES]:
             target = frame.locator(f'[data-jarvis-ref="{int(ref)}"]')
             try:
                 if await target.count() == 1:
-                    return target, await target.evaluate(f"(el) => {_JS}.facts(el)")
+                    facts = await target.evaluate(f"(el) => {_JS}.facts(el)")
+                    if not names_match(name, facts["label"]):
+                        raise BrowserError(f"[{ref}] is “{facts['label']}”, not “{name}”. Check the numbers on the page.")
+                    return target, facts
             except PlaywrightError:
                 continue
         raise BrowserError(_GONE)

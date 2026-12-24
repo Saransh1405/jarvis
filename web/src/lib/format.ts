@@ -10,6 +10,8 @@ export const num = (n: number): string => n.toLocaleString("en-IN");
 export const compact = (n: number): string =>
   n >= 100000 ? `${(n / 100000).toFixed(1)} lakh` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 
+export const time = (iso: string): string => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
 export function when(iso: string): string {
   const d = new Date(iso);
   const now = new Date();

@@ -47,6 +47,13 @@ def needs_ok(facts: dict) -> bool:
     return not label or (not re.search(r"[A-Za-z]", label) and any(c.isalpha() for c in label))
 
 
+def names_match(said: str, actual: str) -> bool:
+    """Does the bot mean the control it numbered? Catches it mixing up fields."""
+    a, b = (set(re.findall(r"\w+", text.lower())) for text in (said, actual))
+    tight_a, tight_b = (re.sub(r"\W+", "", text.lower()) for text in (said, actual))  # Email, E-mail address
+    return not a or not b or bool(a & b) or tight_a in tight_b or tight_b in tight_a
+
+
 def looks_like_card(text: str) -> bool:
     for match in _CARD.finditer(text):
         digits = [int(c) for c in match.group() if c.isdigit()]
@@ -94,4 +101,4 @@ def check_address(url: str, *, known: bool, private_ok: bool = False) -> str:
     return url
 
 
-__all__ = ["URLS", "check_address", "looks_like_card", "needs_ok", "same"]
+__all__ = ["URLS", "check_address", "looks_like_card", "names_match", "needs_ok", "same"]

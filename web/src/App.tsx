@@ -61,7 +61,7 @@ export default function App() {
         <Route path="/tasks" element={<Tasks />} />
         <Route path="/tasks/:id" element={<TaskDetail />} />
         <Route path="/bots" element={<Bots />} />
-        <Route path="/bots/:id/computer" element={<Computer />} />
+        <Route path="/computer" element={<Computer />} />
         <Route path="/skills" element={<Skills />} />
         <Route path="/skills/teach" element={<Teach />} />
         <Route path="/trips" element={<Trips />} />

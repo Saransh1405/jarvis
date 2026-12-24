@@ -1,24 +1,21 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import TaskAsk from "../components/TaskAsk";
 import { Bar, Chip, ErrorNote, Linked, Loading, Toast } from "../components/ui";
 import {
-  approveAction,
-  canAlwaysAllow,
   cancelTask,
   createSkill,
   fetchTask,
   isTaskWorking,
-  rejectAction,
   retryTask,
   taskTone,
-  toolLabel,
   UnauthorizedError,
   watchTask,
   type ModelTier,
   type TaskStepItem,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { describeArgs, inr, num, when } from "../lib/format";
+import { inr, num, when } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
 import { statusLabel, workSteps } from "./Tasks";
 
@@ -111,25 +108,7 @@ export default function TaskDetail() {
 
       <div className="row mt">
         <div style={{ flex: "1.5 1 480px", display: "flex", flexDirection: "column", gap: 24, minWidth: 0 }}>
-          {ask && (
-            <section className="card alert page">
-              <h2>{toolLabel(ask.tool_name)}?</h2>
-              <p style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{describeArgs(ask.arguments)}</p>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 16 }}>
-                <button className="btn go" disabled={busy} onClick={() => act(() => approveAction(ask.action_id), "Approved. Carrying on.")}>
-                  Yes, go ahead
-                </button>
-                {canAlwaysAllow(ask.tool_name) && (
-                  <button className="btn quiet" disabled={busy} onClick={() => act(() => approveAction(ask.action_id, true), "Approved. I won’t ask about this again.")}>
-                    Yes, and don’t ask again
-                  </button>
-                )}
-                <button className="btn quiet" disabled={busy} onClick={() => act(() => rejectAction(ask.action_id), "Stopped. Nothing was done.")}>
-                  No
-                </button>
-              </div>
-            </section>
-          )}
+          {ask && <TaskAsk ask={ask} busy={busy} act={act} />}
           {t.status === "failed" && (
             <section className="card" style={{ background: "#141d38", color: "#fff" }}>
               <h2>I stopped</h2>
@@ -147,6 +126,7 @@ export default function TaskDetail() {
           <section className="card">
             <div className="between" style={{ marginBottom: 10 }}>
               <h2>Steps</h2>
+              {(working || t.status === "waiting") && t.sources.includes("Its browser") && <Link to="/computer" className="btn quiet">Watch the browser</Link>}
               {(working || t.status === "waiting") && (
                 <button className="btn quiet" disabled={busy} onClick={() => act(() => cancelTask(t.id), "Task stopped.")}>Stop task</button>
               )}

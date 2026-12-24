@@ -133,7 +133,7 @@ export default function Bots() {
                     <Rules bot={b} busy={busy} onChange={(id, choice) => void change(b, { rules: { [id]: choice } }, "Saved.")} />
                     <div style={{ display: "flex", gap: 18, flexWrap: "wrap", alignItems: "center" }}>
                       <Link to={`/memory${link}`} className="link">What it remembers</Link>
-                      <Link to={`/bots/${b.id}/computer`} className="link">Its computer (preview)</Link>
+                      <Link to="/computer" className="link">Its computer</Link>
                     </div>
                     {!b.is_main && (
                       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>

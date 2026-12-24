@@ -154,3 +154,5 @@ label.lbl { display: block; margin-bottom: 6px; font-weight: 600; }
 .avatar { flex: none; display: grid; place-items: center; color: #fff; font-weight: 700; }
 .vary { padding: 4px 12px; border-radius: 12px; background: var(--blue-soft); color: #1a2fa8; font-size: 15px; font-weight: 600; }
 .rec { width: 16px; height: 16px; border-radius: 50%; background: #d1321f; animation: bl 0.6s ease-in-out infinite alternate; }
+.live { display: block; width: 100%; aspect-ratio: 16 / 10; border: 1px solid var(--line); border-radius: 16px; background: #eef2fb; object-fit: contain; object-position: top; }
+.control-note { margin: 0 0 12px; padding: 12px 16px; border-radius: 14px; background: var(--ink); color: #fff; }

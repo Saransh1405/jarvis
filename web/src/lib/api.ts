@@ -308,7 +308,8 @@ export function toolLabel(toolName: string): string {
     browser_open: "Open this website",
     browser_look: "Look at the page",
     browser_click: "Press this on the website",
-    browser_type: "Fill this in on the website",
+    browser_fill: "Fill this in on the website",
+    browser_hand_over: "Your turn on the website",
     browser_submit: "Press this button on the website",
     web_search: "Search the web",
     read_page: "Read this page",
@@ -319,8 +320,11 @@ export function toolLabel(toolName: string): string {
   return names[toolName] ?? toolName.replace(/_/g, " ");
 }
 
+/** The bot waits while the user does a part themselves, such as logging in. */
+export const HAND_OVER = "browser_hand_over";
+
 /** These ask every time; the server refuses to change that. */
-export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "browser_submit"].includes(toolName);
+export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "browser_submit", HAND_OVER].includes(toolName);
 
 export const actionLabel = (a: PendingAction): string => toolLabel(a.tool_name);
 
@@ -552,3 +556,28 @@ export async function watchTask(id: string, onTask: (t: TaskItem) => void, signa
     }
   }
 }
+
+// ---------- the computer ----------
+
+export type BrowserStatus = {
+  set_up: boolean;
+  allowed: boolean;
+  used_minutes: number;
+  limit_minutes: number | null;
+  saved_logins: boolean;
+  log: { at: string; text: string }[];
+  session: {
+    id: string;
+    task_id: string | null;
+    held: boolean;
+    ends_by: string;
+    view_url: string | null; // anyone with it can control the browser: never show, log or store it
+    screen: string | null;
+  } | null;
+  task: { id: string; title: string; status: TaskStatus; bot_id: string | null; pending_action: TaskItem["pending_action"] } | null;
+};
+
+export const fetchBrowser = () => request<BrowserStatus>("GET", "/api/v1/browser", "Couldn’t load the computer.");
+export const controlBrowser = (held: boolean) => request<BrowserStatus>("POST", "/api/v1/browser/control", "Couldn’t switch control.", { held });
+export const openBrowser = (url: string) => request<BrowserStatus>("POST", "/api/v1/browser/open", "Couldn’t open that site.", { url });
+export const clearLogins = () => request<null>("DELETE", "/api/v1/browser/logins", "Couldn’t clear the logins.");

@@ -13,6 +13,7 @@ from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.actions.repository import PendingActionsRepository
 from jarvis_ai.billing import build_billing
 from jarvis_ai.browser import build_browsers
+from jarvis_ai.browser.routes import router as browser_router
 from jarvis_ai.billing.routes import router as billing_router
 from jarvis_ai.bots import build_bots
 from jarvis_ai.skills import Skills, skills_store
@@ -125,6 +126,7 @@ async def lifespan(app: FastAPI):
     app.state.google = google
     app.state.model_keys = model_keys
     app.state.billing = billing
+    app.state.browsers = browsers
     app.state.memory = memory
     app.state.reminders = reminders
     app.state.jobs = jobs
@@ -217,6 +219,7 @@ app.include_router(model_keys_router)
 app.include_router(billing_router)
 app.include_router(bots_router)
 app.include_router(skills_router)
+app.include_router(browser_router)
 
 
 def get_orchestrator() -> Orchestrator:

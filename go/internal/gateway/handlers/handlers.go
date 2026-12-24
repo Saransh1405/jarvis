@@ -124,6 +124,18 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/bots/"+url.PathEscape(c.Param("id")))
 		})
 
+		api.GET("/browser", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/browser")
+		})
+		api.POST("/browser/control", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/browser/control")
+		})
+		api.POST("/browser/open", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/browser/open")
+		})
+		api.DELETE("/browser/logins", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/browser/logins")
+		})
 		api.GET("/skills", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/skills")
 		})

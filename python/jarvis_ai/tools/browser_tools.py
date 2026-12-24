@@ -65,11 +65,23 @@ async def _look(browser, work: Work, args) -> str:
 
 
 async def _click(browser, work: Work, args) -> str:
-    return await browser.click(work, _ref(args))
+    return await browser.click(work, _ref(args), str(args.get("name") or ""))
 
 
-async def _type(browser, work: Work, args) -> str:
-    return await browser.type(work, _ref(args), str(args.get("text") or ""), args.get("enter") is True)
+async def _fill(browser, work: Work, args) -> str:
+    fields = args.get("fields")
+    if not isinstance(fields, list) or not fields or not all(isinstance(f, dict) for f in fields):
+        raise BrowserError("fields must be a list like [{\"ref\": 3, \"name\": \"Email\", \"value\": \"...\"}].")
+    entries = [(_ref(f), str(f.get("name") or ""), str(f.get("value") or "")) for f in fields[:40]]
+    return await browser.fill(work, entries, args.get("enter") is True)
+
+
+async def _hand_over(browser, work: Work, args) -> str:
+    return await browser.resume(work)
+
+
+async def _prepare_hand_over(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    return {**await ctx.browser.describe_hand_over(_work(ctx)), "bot_says": str(args.get("why") or "").strip()[:500]}
 
 
 async def _submit(browser, work: Work, args) -> str:
@@ -79,7 +91,8 @@ async def _submit(browser, work: Work, args) -> str:
 async def _prepare_submit(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     """The bot only says why. What will be pressed and sent is read from the page itself."""
     ref = _ref(args)
-    facts = await ctx.browser.describe_submit(_work(ctx), ref)
+    # Shown to the user, and checked again after their yes.
+    facts = await ctx.browser.describe_submit(_work(ctx), ref, str(args.get("name") or ""))
     return {"ref": ref, **facts, "bot_says": str(args.get("why") or "").strip()[:500]}
 
 
@@ -96,6 +109,7 @@ def _tool(name: str, description: str, action, properties: dict, required: list[
 
 
 _REF = {"type": "integer", "description": "The number in [brackets] on the latest page view."}
+_NAME = {"type": "string", "description": "Its text or label on the page, to check the number is right."}
 
 
 def browser_tools() -> list[Tool]:
@@ -115,26 +129,44 @@ def browser_tools() -> list[Tool]:
             {"part": {"type": "integer", "description": "Which part of a long page. Starts at 1."}},
             [],
         ),
-        _tool("browser_click", "Press a link, button or option on the page.", _click, {"ref": _REF}, ["ref"]),
+        _tool("browser_click", "Press a link, button or option on the page.", _click,
+              {"ref": _REF, "name": _NAME}, ["ref", "name"]),
         _tool(
-            "browser_type",
-            "Fill in a field, replacing what is there, or choose a dropdown option by its text.",
-            _type,
+            "browser_fill",
+            "Fill in one or more fields at once, replacing what is there. Dropdowns take an option’s text; checkboxes "
+            "and radio buttons take yes or no. If a field shows a list of suggestions, fill it alone, then press one.",
+            _fill,
             {
-                "ref": _REF,
-                "text": {"type": "string"},
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"ref": _REF, "name": _NAME, "value": {"type": "string"}},
+                        "required": ["ref", "name", "value"],
+                    },
+                },
                 "enter": {"type": "boolean", "description": "Press Enter afterwards. Search boxes only."},
             },
-            ["ref", "text"],
+            ["fields"],
         ),
         _tool(
             "browser_submit",
             "Press a button that sends, buys, books, saves or agrees to something. The user is asked first and sees "
-            "the button and everything filled in, so fill in the form completely before this.",
+            "the button and everything filled in, so fill in the form completely before this. Look at the page first: anything the request asks for must be on it.",
             _submit,
-            {"ref": _REF, "why": {"type": "string", "description": "One sentence for the user: what this does and any cost."}},
-            ["ref", "why"],
+            {"ref": _REF, "name": _NAME, "why": {"type": "string", "description": "One sentence: what this does and any cost."}},
+            ["ref", "name", "why"],
             tier=Tier.ALWAYS_CONFIRM,
             prepare=_prepare_submit,
+        ),
+        _tool(
+            "browser_hand_over",
+            "Let the user do a part only they may do in this browser: log in, enter a code, pay, or prove they are "
+            "human. You carry on from the same page afterwards.",
+            _hand_over,
+            {"why": {"type": "string", "description": "One sentence for the user: what to do, e.g. Log in to your account."}},
+            ["why"],
+            tier=Tier.ALWAYS_CONFIRM,
+            prepare=_prepare_hand_over,
         ),
     ]
