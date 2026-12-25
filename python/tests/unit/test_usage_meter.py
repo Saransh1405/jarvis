@@ -18,7 +18,7 @@ from jarvis_ai.llm.factory import create_llm_provider
 from jarvis_ai.llm.gemini_provider import GeminiProvider
 from jarvis_ai.llm.openai_provider import OpenAIProvider
 from jarvis_ai.llm.pricing import cost_usd
-from jarvis_ai.llm.usage import TokenUsage, current_scope, usage_scope
+from jarvis_ai.llm.usage import TokenUsage, current_scope, usage_scope, usage_tally
 from jarvis_ai.memory.embeddings import EMBEDDING_DIM, OpenAIEmbeddingProvider
 from jarvis_ai.observability.usage_meter import InMemoryUsageMeter
 from jarvis_ai.orchestrator.orchestrator import Orchestrator
@@ -231,3 +231,27 @@ def test_factory_attaches_meter():
     meter = InMemoryUsageMeter()
     settings = Settings(llm_provider="openai", openai_api_key="sk-test")
     assert create_llm_provider(settings, meter).meter is meter
+
+
+def test_gemini_calls_have_a_cost():
+    usage = TokenUsage(input_tokens=1_000_000, output_tokens=100_000, cached_tokens=400_000)
+    assert cost_usd("gemini-3.5-flash-lite", usage) == Decimal("0.442")  # 0.6 * 0.30 + 0.4 * 0.03 + 0.1 * 2.50
+
+
+def test_announced_price_change_starts_on_its_day():
+    usage = TokenUsage(input_tokens=1_000_000)
+    assert cost_usd("gemini-3.8-flash", usage, datetime(2026, 12, 31, 23, 59, tzinfo=timezone.utc)) == Decimal("0.75")
+    assert cost_usd("gemini-3.8-flash", usage, datetime(2027, 1, 1, tzinfo=timezone.utc)) == Decimal("1.50")
+
+
+def test_very_long_prompts_cost_more_on_pro():
+    assert cost_usd("gemini-3.1-pro-preview", TokenUsage(input_tokens=200_000)) == Decimal("0.4")
+    assert cost_usd("gemini-3.1-pro-preview", TokenUsage(input_tokens=200_001)) == Decimal("0.800004")
+
+
+@pytest.mark.asyncio
+async def test_gemini_spending_reaches_the_task_tally():
+    provider = _openai(_chat_reply(USAGE), cls=GeminiProvider, model="gemini-3.5-flash-lite")
+    with usage_tally() as tally:
+        await provider.agent_turn(MESSAGES, [])
+    assert tally.unpriced_calls == 0 and tally.cost_usd == provider.meter.events[0].cost_usd > 0

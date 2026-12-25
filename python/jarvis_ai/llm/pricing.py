@@ -6,11 +6,13 @@ can be priced differently from their alias.
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from jarvis_ai.llm.usage import TokenUsage
 
 _MILLION = Decimal(1_000_000)
+LONG_PROMPT = 200_000  # tokens; some models charge more for the whole call above this
 
 
 @dataclass(frozen=True)
@@ -20,6 +22,7 @@ class ModelPrice:
     # None means the vendor has no separate rate, so the input rate applies.
     cached_input: Decimal | None = None
     cache_write: Decimal | None = None
+    long_prompt: "ModelPrice | None" = None
 
 
 # Source: developers.openai.com model and pricing pages, checked 2026-12-17.
@@ -28,13 +31,46 @@ PRICES: dict[str, ModelPrice] = {
     "gpt-4o": ModelPrice(Decimal("2.50"), Decimal("10.00"), Decimal("1.25")),
     # The model page shows this figure under a batch label; confirm against your bill.
     "text-embedding-3-small": ModelPrice(Decimal("0.02")),
+    # Source: aistudio.google.com/docs/pricing, Standard paid tier, checked 2026-12-25.
+    # Calls on Google's free tier are costed the same, so limits don't change when billing is turned on.
+    "gemini-4-carbon": ModelPrice(Decimal("4.00"), Decimal("20.00"), Decimal("0.20")),
+    "gemini-4-neon": ModelPrice(Decimal("3.00"), Decimal("15.00"), Decimal("0.15")),
+    "gemini-helium": ModelPrice(Decimal("1.50"), Decimal("7.50"), Decimal("0.075")),
+    "gemini-4-hydrogen": ModelPrice(Decimal("1.50"), Decimal("7.50"), Decimal("0.075")),
+    "gemini-3.8-flash": ModelPrice(Decimal("0.75"), Decimal("3.75"), Decimal("0.075")),
+    "gemini-3.6-flash": ModelPrice(Decimal("0.75"), Decimal("3.75"), Decimal("0.075")),
+    "gemini-3.5-flash-lite": ModelPrice(Decimal("0.30"), Decimal("2.50"), Decimal("0.03")),
+    "gemini-3.1-flash-lite": ModelPrice(Decimal("0.25"), Decimal("1.50"), Decimal("0.025")),
+    "gemini-3.1-pro-preview": ModelPrice(
+        Decimal("2.00"), Decimal("12.00"), Decimal("0.20"),
+        long_prompt=ModelPrice(Decimal("4.00"), Decimal("18.00"), Decimal("0.40")),
+    ),
+    "gemini-3-flash-preview": ModelPrice(Decimal("0.50"), Decimal("3.00"), Decimal("0.05")),
+    "gemini-2.5-flash-lite": ModelPrice(Decimal("0.10"), Decimal("0.40"), Decimal("0.01")),
+}
+
+# Announced price changes: model -> (from when, new price).
+_NEW_YEAR = datetime(2027, 1, 1, tzinfo=timezone.utc)
+_FLASH_2027 = ModelPrice(Decimal("1.50"), Decimal("7.50"), Decimal("0.15"))
+CHANGES: dict[str, tuple[datetime, ModelPrice]] = {
+    "gemini-3.8-flash": (_NEW_YEAR, _FLASH_2027),
+    "gemini-3.6-flash": (_NEW_YEAR, _FLASH_2027),
 }
 
 
-def cost_usd(model: str, usage: TokenUsage) -> Decimal | None:
-    price = PRICES.get(model)
+def price_for(model: str, now: datetime | None = None) -> ModelPrice | None:
+    change = CHANGES.get(model)
+    if change is not None and (now or datetime.now(timezone.utc)) >= change[0]:
+        return change[1]
+    return PRICES.get(model)
+
+
+def cost_usd(model: str, usage: TokenUsage, now: datetime | None = None) -> Decimal | None:
+    price = price_for(model, now)
     if price is None:
         return None
+    if price.long_prompt is not None and usage.input_tokens > LONG_PROMPT:
+        price = price.long_prompt
     cached_rate = price.input if price.cached_input is None else price.cached_input
     write_rate = price.input if price.cache_write is None else price.cache_write
     fresh = max(usage.input_tokens - usage.cached_tokens - usage.cache_write_tokens, 0)
