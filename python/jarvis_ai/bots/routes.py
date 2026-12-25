@@ -27,6 +27,7 @@ class BotOut(BaseModel):
     is_main: bool
     paused: bool
     daily_limit_inr: int | None
+    run_limit_inr: int
     spent_today_inr: float
     unpriced_calls: int
     rules: list[RuleOut]
@@ -39,6 +40,7 @@ class BotCreate(BaseModel):
     job: str = Field(default="", max_length=500)
     color: str = Field(default="#6a4ce2", pattern=_COLOR)
     daily_limit_inr: int | None = Field(default=DEFAULT_LIMIT_INR, ge=1, le=100_000)
+    run_limit_inr: int = Field(default=10, ge=1, le=10_000)
 
 
 class BotPatch(BaseModel):
@@ -52,6 +54,7 @@ class BotPatch(BaseModel):
     paused: bool = False
     rules: dict[str, str] = {}  # only the ones to change, e.g. {"send_email": "allow"}
     daily_limit_inr: int | None = Field(default=None, ge=1, le=100_000)
+    run_limit_inr: int = Field(default=10, ge=1, le=10_000)
 
 
 def _user(x_user_id: str | None) -> str:

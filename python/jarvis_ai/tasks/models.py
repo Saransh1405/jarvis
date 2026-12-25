@@ -65,6 +65,7 @@ class Task:
     sources: list[str] = field(default_factory=list)
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    goal: dict[str, Any] | None = None  # open-ended tasks only; see tasks/goal.py
     check_at: datetime | None = None  # when to look for the email again
     steps: list[TaskStep] = field(default_factory=list)
 

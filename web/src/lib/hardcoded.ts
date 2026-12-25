@@ -69,9 +69,9 @@ const withRules = (rules: BotRule[], changed: Record<string, BotRule["choice"]>)
 
 // The main bot's chats, memories and tasks have no bot id, as on the real server.
 let bots: Bot[] = [
-  { id: "jarvis", name: "Jarvis", job: "", color: "#2038d6", is_main: true, paused: false, daily_limit_inr: null, spent_today_inr: 4.6, unpriced_calls: 0, rules: RULES },
-  { id: "launch", name: "Launch Bot", job: "Keeps the product launch on schedule and drafts its emails", color: "#e0663f", is_main: false, paused: false, daily_limit_inr: 50, spent_today_inr: 42.3, unpriced_calls: 0, rules: RULES },
-  { id: "inbox", name: "Inbox Bot", job: "Keeps my inbox tidy and sums up what matters", color: "#1a9a8a", is_main: false, paused: true, daily_limit_inr: 25, spent_today_inr: 0, unpriced_calls: 0, rules: RULES },
+  { id: "jarvis", name: "Jarvis", job: "", color: "#2038d6", is_main: true, paused: false, daily_limit_inr: null, run_limit_inr: 10, spent_today_inr: 4.6, unpriced_calls: 0, rules: RULES },
+  { id: "launch", name: "Launch Bot", job: "Keeps the product launch on schedule and drafts its emails", color: "#e0663f", is_main: false, paused: false, daily_limit_inr: 50, run_limit_inr: 10, spent_today_inr: 42.3, unpriced_calls: 0, rules: RULES },
+  { id: "inbox", name: "Inbox Bot", job: "Keeps my inbox tidy and sums up what matters", color: "#1a9a8a", is_main: false, paused: true, daily_limit_inr: 25, run_limit_inr: 5, spent_today_inr: 0, unpriced_calls: 0, rules: RULES },
 ];
 const scopeOf = (id: unknown) => (id && !bots.some((b) => b.id === id && b.is_main) ? String(id) : null);
 /** Why this bot can't work right now, if it can't. */
@@ -118,7 +118,7 @@ const step = (name: string, model_tier: ModelTier, tokens: number, status: TaskS
 function task(id: string, title: string, status: TaskStatus, created_at: string, steps: TaskStepItem[], more: Partial<TaskItem> = {}): TaskItem {
   return withTotals({
     id, title, request: title, status, bot_id: null, source: "web", skill_id: null, result: null, error: null, sources: [], tokens: 0, cost_usd: 0,
-    steps: steps.map((s, idx) => ({ ...s, idx })), pending_action: null, watching: null, created_at, updated_at: created_at, started_at: created_at,
+    steps: steps.map((s, idx) => ({ ...s, idx })), pending_action: null, watching: null, goal: null, created_at, updated_at: created_at, started_at: created_at,
     finished_at: status === "done" || status === "failed" ? created_at : null, ...more,
   });
 }
@@ -150,6 +150,9 @@ let tasks: TaskItem[] = [
   task("caterer", "Ask the caterer about Friday", "waiting", ago(3 * 60 * MIN),
     [step("Plan the steps", "big", 1050), step("Send the email", "none", 0, "done", "send_email"), step("Wait for the reply", "none", 0, "waiting", "wait_for_reply")],
     { sources: ["Your Gmail"], pending_action: { action_id: "act-caterer", tool_name: "email_reply", arguments: { from: "Dev <dev@example.com>", subject: "Re: Lunch on Friday", message: "Hi,\n\nYes, Friday works. We can serve 30 people from 12:30.\n\nDev" } } }),
+  task("rival", "What rivals launched this week", "running", ago(3 * MIN),
+    [step("Plan the work", "big", 1900), step("Search the web for “planner app launch this week”", "small", 3100, "done", "web_search"), step("Read news.example.com/planner-apps", "small", 4200, "done", "read_page"), step("Read blog.example.com/release-notes", "small", 4600, "running", "read_page")],
+    { bot_id: "launch", sources: ["The web"], goal: { done_when: ["At least 3 launches from the last 7 days", "A date and a link for each one", "Signs of what people liked"], limit_inr: 10, stopped: null } }),
   task("goa", "Plan the Goa trip for March", "running", ago(2 * MIN),
     [step("Plan the steps", "big", 1900), step("Compare train times", "small", 820, "running", "web_search"), step("Check your calendar", "none", 0, "pending"), step("Draft the itinerary", "small", 1450, "pending")],
     { sources: ["Train timetables for Bangalore to Goa", "Memory: you’d rather take the train"] }),

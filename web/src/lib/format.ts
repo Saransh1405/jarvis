@@ -1,5 +1,5 @@
 // Formatting helpers. Costs are stored in USD; we show rupees using an approximate rate.
-const RATE = Number(import.meta.env.VITE_USD_INR) || 88;
+export const RATE = Number(import.meta.env.VITE_USD_INR) || 88;
 
 export const inr = (usd: number): string => {
   const v = usd * RATE;

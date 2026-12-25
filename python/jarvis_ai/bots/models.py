@@ -18,6 +18,7 @@ class Bot:
     is_main: bool = False
     paused: bool = False
     daily_limit_inr: int | None = None  # None = no limit
+    run_limit_inr: int = 10  # the most one open-ended task may cost
     created_at: datetime | None = None
     rules: dict[str, str] = field(default_factory=dict)  # see policy/rules.py; missing = the default
 

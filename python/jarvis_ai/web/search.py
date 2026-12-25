@@ -6,6 +6,9 @@ from typing import Any
 import httpx
 
 
+RECENT = ("day", "week", "month", "year")
+
+
 class WebError(Exception):
     """A search or page problem, worded so it can be shown to the user."""
 
@@ -41,8 +44,8 @@ class SearxngSearch:
         self._url = base_url.rstrip("/") + "/search"
         self._client = client
 
-    async def search(self, query: str, limit: int) -> list[SearchResult]:
-        response = await self._client.get(self._url, params={"q": query, "format": "json"})
+    async def search(self, query: str, limit: int, recent: str | None = None) -> list[SearchResult]:
+        response = await self._client.get(self._url, params={"q": query, "format": "json", "language": "en", **({"time_range": recent} if recent else {})})
         response.raise_for_status()
         data = response.json()
         results = _results(data.get("results"), "url", "content", "publishedDate", limit)
@@ -59,7 +62,7 @@ class SerperSearch:
         self._client = client
         self._url = url
 
-    async def search(self, query: str, limit: int) -> list[SearchResult]:
-        response = await self._client.post(self._url, json={"q": query}, headers={"X-API-KEY": self._key})
+    async def search(self, query: str, limit: int, recent: str | None = None) -> list[SearchResult]:
+        response = await self._client.post(self._url, json={"q": query, **({"tbs": f"qdr:{recent[0]}"} if recent else {})}, headers={"X-API-KEY": self._key})
         response.raise_for_status()
         return _results(response.json().get("organic"), "link", "snippet", "date", limit)

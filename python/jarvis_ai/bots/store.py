@@ -13,7 +13,7 @@ import asyncpg
 
 from jarvis_ai.bots.models import MAIN, Bot
 
-FIELDS = frozenset({"name", "job", "color", "paused", "daily_limit_inr"})
+FIELDS = frozenset({"name", "job", "color", "paused", "daily_limit_inr", "run_limit_inr"})
 # scope -> (US dollars, calls whose price isn't known)
 Spend = dict[str | None, tuple[Decimal, int]]
 
@@ -33,8 +33,12 @@ class InMemoryBotsStore:
         if await self.main(user_id) is None:
             await self._add(user_id, MAIN.name, is_main=True)
 
-    async def create(self, user_id: str, name: str, job: str, color: str, daily_limit_inr: int | None) -> Bot:
-        return await self._add(user_id, name, job=job, color=color, daily_limit_inr=daily_limit_inr)
+    async def create(
+        self, user_id: str, name: str, job: str, color: str, daily_limit_inr: int | None, run_limit_inr: int = 10
+    ) -> Bot:
+        return await self._add(
+            user_id, name, job=job, color=color, daily_limit_inr=daily_limit_inr, run_limit_inr=run_limit_inr
+        )
 
     async def _add(self, user_id: str, name: str, **fields: Any) -> Bot:
         bot = Bot(id=str(uuid4()), user_id=user_id, name=name, created_at=datetime.now(timezone.utc), **fields)
@@ -72,7 +76,7 @@ class InMemoryBotsStore:
         return {scope: total for (owner, scope), total in self.spent.items() if owner == user_id}
 
 
-_COLUMNS = "id::text, user_id, name, job, color, is_main, paused, daily_limit_inr, created_at, rules"
+_COLUMNS = "id::text, user_id, name, job, color, is_main, paused, daily_limit_inr, run_limit_inr, created_at, rules"
 
 
 def _bot(row: asyncpg.Record) -> Bot:
@@ -97,10 +101,13 @@ class BotsRepository:
             MAIN.color,
         )
 
-    async def create(self, user_id: str, name: str, job: str, color: str, daily_limit_inr: int | None) -> Bot:
+    async def create(
+        self, user_id: str, name: str, job: str, color: str, daily_limit_inr: int | None, run_limit_inr: int = 10
+    ) -> Bot:
         row = await self._pool.fetchrow(
             f"""
-            INSERT INTO bots (user_id, name, job, color, daily_limit_inr) VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO bots (user_id, name, job, color, daily_limit_inr, run_limit_inr)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING {_COLUMNS}
             """,
             user_id,
@@ -108,6 +115,7 @@ class BotsRepository:
             job,
             color,
             daily_limit_inr,
+            run_limit_inr,
         )
         return _bot(row)
 

@@ -7,8 +7,9 @@ from jarvis_ai.policy.policy import Tier
 from jarvis_ai.tools.base import Tool
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.outside import outside_text
-from jarvis_ai.web.search import WebError
+from jarvis_ai.web.search import RECENT, WebError
 
+PAGE_LINKS = "Links on this page you can open:"
 _OFF = "Error: web search is not set up on this server."
 
 
@@ -16,6 +17,7 @@ async def _web_search(args: dict[str, Any], ctx: ToolContext) -> str:
     query = " ".join(str(args.get("query") or "").split())[:400]
     if not query:
         return "Error: query is required."
+    recent = args.get("recent") if args.get("recent") in RECENT else None
     if ctx.web is None:
         return _OFF
     try:
@@ -23,7 +25,7 @@ async def _web_search(args: dict[str, Any], ctx: ToolContext) -> str:
     except PlanLimitError as exc:
         return f"Error: {exc}"
     try:
-        results = await ctx.web.search(ctx.user_id, query)
+        results = await ctx.web.search(ctx.user_id, query, **({"recent": recent} if recent else {}))
     except WebError as exc:
         if ticket is not None:
             await ctx.billing.give_back(ticket)
@@ -44,10 +46,16 @@ async def _read_page(args: dict[str, Any], ctx: ToolContext) -> str:
         return "Error: url is required."
     if ctx.web is None:
         return _OFF
+    links: list[tuple[str, str]] = []
     try:
-        title, text = await ctx.web.read(ctx.user_id, url)
+        if ctx.follow_links:
+            title, text, links = await ctx.web.read_with_links(ctx.user_id, url)
+        else:
+            title, text = await ctx.web.read(ctx.user_id, url)
     except WebError as exc:
         return f"Error: {exc}"
+    if links:
+        text += f"\n\n{PAGE_LINKS}\n" + "\n".join(f"- {label}: {link}" for label, link in links)
     return outside_text(f"{title}\n{url}\n\n{text}".lstrip())
 
 
@@ -62,14 +70,16 @@ def web_tools() -> list[Tool]:
             tier=Tier.SAFE,
             parameters={
                 "type": "object",
-                "properties": {"query": {"type": "string", "description": "What to search for."}},
+                "properties": {"query": {"type": "string", "description": "What to search for."},
+                    "recent": {"type": "string", "enum": list(RECENT), "description": "Only pages from the last day, week, month or year."},
+                },
                 "required": ["query"],
             },
             async_run=_web_search,
         ),
         Tool(
             name="read_page",
-            description="Read a web page. Only addresses from web_search, or ones the user wrote.",
+            description="Read a web page. Only addresses from web_search or links on pages you read, or ones the user wrote.",
             tier=Tier.SAFE,
             parameters={
                 "type": "object",

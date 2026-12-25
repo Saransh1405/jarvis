@@ -18,6 +18,7 @@ from jarvis_ai.tasks.service import TaskConflict, TaskService
 router = APIRouter()
 
 STREAM_POLL_SECONDS = 1.0
+OUTPUT_SHOWN = 4_000  # characters; a step can hold a whole web page
 STREAM_MAX_SECONDS = 15 * 60
 
 
@@ -54,6 +55,12 @@ class Watching(BaseModel):
     until: str
 
 
+class GoalOut(BaseModel):
+    done_when: list[str]
+    limit_inr: int
+    stopped: str | None = None  # budget | actions | stuck
+
+
 class TaskOut(BaseModel):
     id: str
     title: str
@@ -69,6 +76,7 @@ class TaskOut(BaseModel):
     cost_usd: float | None = None
     steps: list[StepOut]
     pending_action: TaskAsk | None = None
+    goal: GoalOut | None = None  # open-ended tasks only
     watching: Watching | None = None  # whose email it is waiting for
     created_at: str
     updated_at: str
@@ -88,7 +96,7 @@ def _step_out(step: TaskStep) -> StepOut:
         model_tier=step.model_tier,
         tool=step.tool,
         status=step.status,
-        output=step.output,
+        output=step.output[:OUTPUT_SHOWN] if step.output else step.output,
         calls=step.calls,
         input_tokens=step.input_tokens,
         output_tokens=step.output_tokens,
@@ -125,6 +133,7 @@ def task_out(task: Task) -> TaskOut:
         steps=[_step_out(s) for s in task.steps],
         pending_action=ask,
         watching=watching,
+        goal=GoalOut(**{k: task.goal[k] for k in GoalOut.model_fields}) if task.goal else None,
         created_at=_iso(task.created_at) or "",
         updated_at=_iso(task.updated_at) or "",
         started_at=_iso(task.started_at),

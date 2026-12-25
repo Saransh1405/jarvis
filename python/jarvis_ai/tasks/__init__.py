@@ -38,6 +38,7 @@ def build_task_runner(settings: Settings, planner: LLMProvider, meter=None, **st
             browser=stores.get("browsers") is not None,
             tasks=True,
         ),
+        usd_inr=settings.usd_inr,
         **stores,
     )
 

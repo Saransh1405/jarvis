@@ -10,11 +10,11 @@ import asyncpg
 from jarvis_ai.tasks.memory import STEP_FIELDS, TASK_FIELDS, check_fields
 from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
 
-_JSON_FIELDS = frozenset({"sources", "ask", "arguments"})
+_JSON_FIELDS = frozenset({"sources", "ask", "arguments", "goal"})
 
 _TASK_COLUMNS = """
     id::text, user_id, bot_id, title, request, source, status, result, error, sources,
-    created_at, updated_at, started_at, finished_at, skill_id
+    created_at, updated_at, started_at, finished_at, skill_id, goal
 """
 _STEP_COLUMNS = """
     id::text, task_id::text, idx, name, model_tier, tool, arguments, status, output, calls,
@@ -59,6 +59,7 @@ def _task(row: asyncpg.Record, steps: list[TaskStep]) -> Task:
         updated_at=row["updated_at"],
         started_at=row["started_at"],
         finished_at=row["finished_at"],
+        goal=_json(row["goal"]),
         steps=steps,
     )
 

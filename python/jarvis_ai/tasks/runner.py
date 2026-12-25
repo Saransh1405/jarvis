@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
+from openai import RateLimitError
+
 from jarvis_ai.actions.models import PendingActionRecord
 from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
 from jarvis_ai.browser import BROWSER_PROMPT
@@ -17,6 +19,7 @@ from jarvis_ai.google import GOOGLE_PROMPT
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
 from jarvis_ai.llm.errors import explain_model_error
+from jarvis_ai.llm.patience import patiently
 from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
 from jarvis_ai.model_keys import llm_for
 from jarvis_ai.orchestrator.agent_loop import (
@@ -27,6 +30,7 @@ from jarvis_ai.orchestrator.agent_loop import (
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.rules import never
+from jarvis_ai.tasks.goal import GoalRun, new_goal
 from jarvis_ai.tasks.models import FINAL_STATUSES, StepSpec, Task, TaskStep
 from jarvis_ai.tasks.planner import (
     PLAN_SYSTEM,
@@ -82,6 +86,7 @@ _SOURCE_LABELS = {
     "read_page": "The web",
     **dict.fromkeys(BROWSER_TOOLS, "Its browser"),
 }
+_CUT_OFF = "Error: this was interrupted, so it may or may not have happened. Check before doing it again."
 _INTERRUPTED = (
     "I was interrupted after you said yes, so I can’t tell whether it went through. "
     "Check the website before you try again."
@@ -161,6 +166,7 @@ class TaskRunner:
         skills=None,
         browsers=None,
         max_turns: int = DEFAULT_MAX_TURNS,
+        usd_inr: float = 88,
     ) -> None:
         self._store = store
         self._planner = planner_llm
@@ -182,6 +188,7 @@ class TaskRunner:
         self._skills = skills
         self._browsers = browsers
         self._max_turns = max_turns
+        self._goals = GoalRun(self, Decimal(str(usd_inr)))
 
     # ---------- public ----------
 
@@ -259,7 +266,10 @@ class TaskRunner:
                     output = await self._registry.run(record.tool_name, record.arguments, ctx)
                     await self._log_tool(ctx, record.tool_name, record.arguments, output)
                     problem = tool_error(output)
-                    outcome = StepOutcome("failed" if problem else "done", problem or output, tools_used=[record.tool_name])
+                    if problem and task.goal is None:
+                        outcome = StepOutcome("failed", problem, tools_used=[record.tool_name])
+                    else:  # an open-ended task reads the problem and finds another way
+                        outcome = StepOutcome("done", output, tools_used=[record.tool_name])
                 else:
                     result = await resume_agent_after_approval(
                         await llm_for(self._model_keys, task.user_id, self._step_llm),
@@ -336,7 +346,7 @@ class TaskRunner:
                     return await self._store.transition(task_id, ("running",), "watching", check_at=_now() + FIRST_CHECK)
                 return await self._store.transition(task_id, ("running",), "waiting")
             step = next((s for s in task.steps if s.status in ("pending", "running")), None)
-            if step is None:
+            if step is None and (task.goal is None or task.goal["result"]):
                 return await self._finish(task)
             try:  # checked before every step, so a pause or the spending limit stops a long task
                 bot = await self._bots.ready(user_id, task.bot_id) if self._bots is not None else MAIN
@@ -344,7 +354,20 @@ class TaskRunner:
                 return await self._store.transition(
                     task_id, ("running",), "failed", error=str(exc), finished_at=_now()
                 )
+            if step is None:
+                try:
+                    settled = await self._goals.turn(task, bot)
+                except Exception as exc:
+                    logger.exception("task %s stopped while choosing what to do", task_id)
+                    why = await self._why(user_id, exc)
+                    return await self._store.transition(task_id, ("running",), "failed", error=why, finished_at=_now())
+                if settled is not None:
+                    return settled
+                continue
             outcome = await self._carry_on(task, step, bot) if step.status == "running" else None
+            if outcome is None and task.goal is not None and step.model_tier != "big":
+                await self._store.update_step(step.id, status="skipped", output=_CUT_OFF, finished_at=_now())
+                continue
             if outcome is None:
                 outcome = await self._execute(task, step, await self._tool_context(task, bot), bot)
             if outcome.status == "waiting":
@@ -378,7 +401,7 @@ class TaskRunner:
 
     async def _finish(self, task: Task) -> bool:
         outputs = [s.output for s in task.steps if s.status == "done" and s.output and s.model_tier != "big"]
-        result = outputs[-1] if outputs else "Done."
+        result = (task.goal or {}).get("result") or (outputs[-1] if outputs else "Done.")
         return await self._store.transition(task.id, ("running",), "done", result=result, finished_at=_now())
 
     # ---------- step kinds ----------
@@ -386,10 +409,14 @@ class TaskRunner:
     async def _plan(self, task: Task, ctx: ToolContext, bot: Bot) -> StepOutcome:
         llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
-        text = await llm.complete(plan_prompt(task.request, self._registry, now, never(ctx.rules) | ctx.hidden), system="\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot)])))
+        prompt = plan_prompt(task.request, self._registry, now, never(ctx.rules) | ctx.hidden)
+        text = await patiently(lambda: llm.complete(prompt, system="\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot)]))))
         plan = parse_plan(text, self._registry, ctx.browser is not None and "://" in task.request)
         if plan.title and task.skill_id is None:
             await self._store.update(task.id, title=plan.title)
+        if plan.done_when:
+            await self._store.update(task.id, goal=new_goal(plan.done_when, bot.run_limit_inr))
+            return StepOutcome("done", "Set the goal.")
         await self._store.add_steps(task.id, plan.steps)
         count = len(plan.steps)
         return StepOutcome("done", f"Planned {count} step{'s' if count != 1 else ''}.")
@@ -456,6 +483,37 @@ class TaskRunner:
             tools_used=list(result.tools_used),
         )
 
+    # ---------- used by open-ended tasks ----------
+
+    async def ask_user(self, task: Task, step: TaskStep, name: str, args: dict[str, Any]) -> str:
+        if self._pending is None:
+            raise RuntimeError("This needs your approval, but approvals are not set up.")
+        return await TaskActions(self._pending, task.id).create(
+            user_id=task.user_id, tool_call_id=f"task_{step.id}", tool_name=name, arguments=args, messages=[]
+        )
+
+    async def fall_asleep(self, task_id: str) -> bool:
+        return await self._store.transition(task_id, ("running",), "watching", check_at=_now() + FIRST_CHECK)
+
+    def asleep_after(self, task: Task, output: str, ctx: ToolContext, name: str) -> StepOutcome | None:
+        outcome = self._asleep(task, StepOutcome("done", output, tools_used=[name]), ctx)
+        return outcome if outcome.status == "watching" else None
+
+    async def save_action(self, task: Task, step: TaskStep, output: str, tool: str | None, tally: UsageTally) -> None:
+        await self.add_cost(step, tally)
+        await self._save_step(task, step, StepOutcome("done", output, tools_used=[tool] if tool else []), UsageTally())
+        step.status, step.output = "done", output
+
+    async def add_cost(self, step: TaskStep, tally: UsageTally) -> None:
+        step.calls += tally.calls
+        step.input_tokens += tally.input_tokens
+        step.output_tokens += tally.output_tokens
+        if tally.cost_usd is not None:
+            step.cost_usd = (step.cost_usd or Decimal(0)) + tally.cost_usd
+        await self._store.update_step(
+            step.id, calls=step.calls, input_tokens=step.input_tokens, output_tokens=step.output_tokens, cost_usd=step.cost_usd
+        )
+
     # ---------- helpers ----------
 
     def _turns(self, ctx: ToolContext) -> int:
@@ -466,6 +524,8 @@ class TaskRunner:
             llm = await llm_for(self._model_keys, user_id, self._step_llm)
         except Exception:
             llm = None  # the key itself is the problem, and exc already says so
+        if isinstance(exc, RateLimitError) and not (llm is not None and llm.user_key):
+            return "The AI model is too busy right now. Try again in a few minutes."
         return explain_model_error(exc, llm) or f"This step failed: {exc}"[:500]
 
     async def _step_system(self, task: Task, ctx: ToolContext, bot: Bot) -> str:

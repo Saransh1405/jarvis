@@ -431,13 +431,15 @@ export type Bot = {
   is_main: boolean;
   paused: boolean;
   daily_limit_inr: number | null;
+  /** The most one open-ended task may cost. */
+  run_limit_inr: number;
   spent_today_inr: number;
   unpriced_calls: number;
   rules: BotRule[];
 };
 export type RuleChoice = "allow" | "ask" | "never";
 export type BotRule = { id: string; label: string; choice: RuleChoice; locked: boolean; warning: string };
-export type BotFields = Pick<Bot, "name" | "job" | "color" | "daily_limit_inr">;
+export type BotFields = Pick<Bot, "name" | "job" | "color" | "daily_limit_inr" | "run_limit_inr">;
 
 /** The main bot comes first. */
 export const fetchBots = () => request<Bot[]>("GET", "/api/v1/bots", "Couldn’t load your bots.");
@@ -510,6 +512,8 @@ export type TaskItem = {
   cost_usd: number | null;
   steps: TaskStepItem[];
   pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown> } | null;
+  /** Open-ended tasks only: what finished means, and why it stopped early. */
+  goal: { done_when: string[]; limit_inr: number; stopped: "budget" | "actions" | "stuck" | null } | null;
   /** Set while the task sleeps until one of these people emails back. */
   watching: { senders: string[]; until: string } | null;
   created_at: string;

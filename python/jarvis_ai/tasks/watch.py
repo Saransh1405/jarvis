@@ -111,7 +111,7 @@ class ReplyWatcher:
 
     async def _arrived(self, task: Task, step: TaskStep, mail: dict[str, Any]) -> None:
         text = mail["text"] or "(no text)"
-        if any(s.status == "pending" for s in task.steps):
+        if task.goal is not None or any(s.status == "pending" for s in task.steps):
             said = f"From: {mail['from']}\nSubject: {mail['subject']}\nMessage id: {mail['id']}\n\n{text}"
             await self._store.update_step(step.id, status="done", output=outside_text(said), finished_at=_now())
             await self._carry_on(task)

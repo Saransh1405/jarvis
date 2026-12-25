@@ -23,6 +23,14 @@ PLAN_SYSTEM = (
     "If an argument needs something an earlier step finds out, leave the tool out of that step: never write a "
     "placeholder. Being reminded of something, once or repeatedly, is set_reminder and never save_skill. "
     "Approval is asked for automatically, so it is not a step. "
+    "Some requests are open-ended: finding out, researching, comparing, tracking or reviewing, where the next move depends "
+    "on what the last one turned up. For those give no steps. Reply "
+    '{"title": "...", "done_when": ["At least 3 launches from the last 7 days, each with its date and a link", '
+    '"For each launch, what people said about it, with a source"]}. '
+    "done_when is 2 to 5 short lines saying what the finished result must contain, never what to do. Write "
+    "them as exactly as in that example. Cover every part of the request, with "
+    "numbers and dates where they fit. "
+    "A request with a known, short list of actions is never open-ended: one lookup, one email, one reminder, one form. "
     "Reply with JSON only, no prose, in this shape: "
     '{"title": "short title, at most 8 words", "steps": [{"name": "what this step does"}, '
     '{"name": "...", "tool": "tool_name", "arguments": {}}]}'
@@ -33,6 +41,7 @@ PLAN_SYSTEM = (
 class Plan:
     steps: list[StepSpec] = field(default_factory=list)
     title: str | None = None
+    done_when: list[str] = field(default_factory=list)  # set = open-ended: no steps, see tasks/goal.py
 
 
 def short_title(request: str) -> str:
@@ -152,6 +161,12 @@ def parse_plan(text: str, registry: ToolRegistry, website: bool = False) -> Plan
     data = _json_object(text)
     if data is None:
         return fallback_plan()
+    wanted = data.get("done_when")
+    if isinstance(wanted, list) and not data.get("steps"):
+        done_when = [str(w).strip()[:300] for w in wanted if str(w).strip()][:6]
+        if done_when:
+            title = data.get("title")
+            return Plan(title=short_title(title) if isinstance(title, str) and title.strip() else None, done_when=done_when)
     raw_steps = data.get("steps")
     if not isinstance(raw_steps, list):
         return fallback_plan()

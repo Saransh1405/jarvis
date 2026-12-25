@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
 
-TASK_FIELDS = frozenset({"title", "result", "error", "sources", "started_at", "finished_at", "status", "check_at"})
+TASK_FIELDS = frozenset({"title", "result", "error", "sources", "started_at", "finished_at", "status", "check_at", "goal"})
 STEP_FIELDS = frozenset(
     {
         "status",
@@ -110,7 +110,7 @@ class InMemoryTasksStore:
         check_fields(fields, TASK_FIELDS)
         task = self._tasks[task_id]
         for key, value in fields.items():
-            setattr(task, key, value)
+            setattr(task, key, copy.deepcopy(value))
         task.updated_at = _now()
 
     async def add_steps(self, task_id: str, specs: list[StepSpec]) -> list[TaskStep]:

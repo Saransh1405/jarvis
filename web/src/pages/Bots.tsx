@@ -6,6 +6,7 @@ import { num } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
 
 const COLORS = ["#6a4ce2", "#e0663f", "#1a9a8a", "#b83280", "#2038d6", "#8a6d1f"];
+const RUN_LIMITS = [2, 5, 10, 25, 50, 100];
 const LIMITS = [10, 25, 50, 100, 250, 500, 1000];
 
 const overLimit = (b: Bot) => b.daily_limit_inr != null && b.spent_today_inr >= b.daily_limit_inr;
@@ -70,7 +71,7 @@ export default function Bots() {
         <section className="card page mt">
           <h2 style={{ marginBottom: 14 }}>New bot</h2>
           <BotForm
-            start={{ name: "", job: "", color: COLORS[(data.bots.length - 1) % COLORS.length]!, daily_limit_inr: 50 }}
+            start={{ name: "", job: "", color: COLORS[(data.bots.length - 1) % COLORS.length]!, daily_limit_inr: 50, run_limit_inr: 10 }}
             save="Create bot"
             busy={busy}
             onCancel={() => setCreating(false)}
@@ -199,8 +200,9 @@ function Rules({ bot, busy, onChange }: { bot: Bot; busy: boolean; onChange: (id
 type FormProps = { start: BotFields; save: string; busy: boolean; onSave: (fields: BotFields) => Promise<void>; onCancel: () => void };
 
 function BotForm({ start, save, busy, onSave, onCancel }: FormProps) {
-  const [f, setF] = useState<BotFields>({ name: start.name, job: start.job, color: start.color, daily_limit_inr: start.daily_limit_inr });
+  const [f, setF] = useState<BotFields>({ name: start.name, job: start.job, color: start.color, daily_limit_inr: start.daily_limit_inr, run_limit_inr: start.run_limit_inr });
   const limits = [...new Set([...LIMITS, ...(start.daily_limit_inr != null ? [start.daily_limit_inr] : [])])].sort((a, b) => a - b);
+  const runLimits = [...new Set([...RUN_LIMITS, start.run_limit_inr])].sort((a, b) => a - b);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -223,6 +225,13 @@ function BotForm({ start, save, busy, onSave, onCancel }: FormProps) {
           <option value="">No limit</option>
           {limits.map((n) => <option key={n} value={n}>₹{num(n)} a day</option>)}
         </select>
+      </label>
+      <label>
+        <span className="lbl">Most one task may cost</span>
+        <select className="field" value={f.run_limit_inr} onChange={(e) => setF({ ...f, run_limit_inr: Number(e.target.value) })}>
+          {runLimits.map((n) => <option key={n} value={n}>₹{num(n)}</option>)}
+        </select>
+        <span className="muted small">For open-ended work, like research. It stops there and gives you what it has.</span>
       </label>
       <div role="group" aria-label="Colour" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
         {COLORS.map((c, i) => (

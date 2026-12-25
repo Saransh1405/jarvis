@@ -22,6 +22,7 @@ export const workSteps = (t: TaskItem) => t.steps.filter((s) => s.model_tier !==
 
 function progress(t: TaskItem): string {
   const steps = workSteps(t);
+  if (t.goal) return `${steps.length} action${steps.length === 1 ? "" : "s"}`;
   if (!steps.length) return t.status === "queued" ? "Starting" : "Planning";
   const finished = steps.filter((s) => s.status === "done" || s.status === "skipped").length;
   const at = t.status === "done" ? finished : Math.min(finished + 1, steps.length);

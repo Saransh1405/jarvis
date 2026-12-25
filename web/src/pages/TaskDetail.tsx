@@ -15,7 +15,7 @@ import {
   type TaskStepItem,
 } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { inr, num, when } from "../lib/format";
+import { inr, num, RATE, when } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
 import { statusLabel, workSteps } from "./Tasks";
 
@@ -125,6 +125,19 @@ export default function TaskDetail() {
               </p>
             </section>
           )}
+          {t.goal && (working || t.status === "waiting") && (
+            <section className="card page" style={{ background: "#e9eef8", boxShadow: "none" }}>
+              <h2>I’m finished when I have</h2>
+              <ul style={{ margin: "8px 0 14px", paddingLeft: 20 }}>
+                {t.goal.done_when.map((d) => <li key={d} style={{ marginBottom: 4, overflowWrap: "anywhere" }}>{d}</li>)}
+              </ul>
+              <div className="between small" style={{ marginBottom: 6 }}>
+                <span>Spent so far</span>
+                <span>₹{((t.cost_usd ?? 0) * RATE).toFixed(2)} of ₹{num(t.goal.limit_inr)}</span>
+              </div>
+              <Bar value={(t.cost_usd ?? 0) * RATE} max={t.goal.limit_inr} />
+            </section>
+          )}
           {t.status === "failed" && (
             <section className="card" style={{ background: "#141d38", color: "#fff" }}>
               <h2>I stopped</h2>
@@ -141,14 +154,14 @@ export default function TaskDetail() {
 
           <section className="card">
             <div className="between" style={{ marginBottom: 10 }}>
-              <h2>Steps</h2>
+              <h2>{t.goal ? "What I did" : "Steps"}</h2>
               {(working || t.status === "waiting") && t.sources.includes("Its browser") && <Link to="/computer" className="btn quiet">Watch the browser</Link>}
               {(working || asleep || t.status === "waiting") && (
                 <button className="btn quiet" disabled={busy} onClick={() => act(() => cancelTask(t.id), "Task stopped.")}>Stop task</button>
               )}
             </div>
             {steps.length === 0 ? (
-              <p className="muted">{working ? "Planning the steps…" : "No steps."}</p>
+              <p className="muted">{working ? (t.goal ? "Choosing where to start…" : "Planning the steps…") : "No steps."}</p>
             ) : (
               <ol className="steps">
                 {steps.map((s) => {
@@ -175,9 +188,9 @@ export default function TaskDetail() {
             <h2>Tokens</h2>
             <p style={{ fontFamily: "var(--display)", fontSize: 40, fontWeight: 600, margin: "8px 0 2px" }}>{num(t.tokens)}</p>
             <p className="muted small" style={{ marginBottom: 14 }}>
-              {t.cost_usd != null ? `About ${inr(t.cost_usd)}. ` : ""}Planned once with the bigger model; the steps use the smaller one, or no AI at all.
+              {t.cost_usd != null ? `About ${inr(t.cost_usd)}. ` : ""}{t.goal ? `It may spend up to ₹${num(t.goal.limit_inr)}, then it stops and gives you what it has.` : "Planned once with the bigger model; the steps use the smaller one, or no AI at all."}
             </p>
-            {t.steps.map((s) => (
+            {!t.goal && t.steps.map((s) => (
               <div key={s.id} style={{ padding: "6px 0" }}>
                 <div className="between small" style={{ alignItems: "baseline" }}>
                   <span>{s.name}</span>
@@ -196,12 +209,12 @@ export default function TaskDetail() {
           {t.status === "done" && !t.skill_id && steps.length > 0 && (
             <section className="card">
               <h2>Do this again?</h2>
-              <p className="muted small" style={{ margin: "6px 0 14px" }}>A skill repeats these steps without planning them again, which costs less. You can also put it on a schedule.</p>
+              <p className="muted small" style={{ margin: "6px 0 14px" }}>{t.goal ? "Save it as a skill to run it again with one tap, or put it on a schedule." : "A skill repeats these steps without planning them again, which costs less. You can also put it on a schedule."}</p>
               {saved ? (
                 <Link to="/skills" className="btn ink">Saved. See it in Skills</Link>
               ) : (
                 <button className="btn go" disabled={busy} onClick={() => act(async () => {
-                  await createSkill({ name: t.title.slice(0, 80), instructions: t.request, steps: steps.slice(0, 6).map((s) => s.name), schedule: null, bot_id: t.bot_id });
+                  await createSkill({ name: t.title.slice(0, 80), instructions: t.request, steps: t.goal ? [] : steps.slice(0, 6).map((s) => s.name), schedule: null, bot_id: t.bot_id });
                   setSaved(true);
                 })}>
                   Save as a skill

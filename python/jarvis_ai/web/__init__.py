@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from jarvis_ai.config.settings import Settings
-from jarvis_ai.web.page import read_page
+from jarvis_ai.web.page import read_page, read_page_with_links
 from jarvis_ai.web.search import SearchResult, SearxngSearch, SerperSearch, WebError
 
 logger = logging.getLogger(__name__)
@@ -68,9 +68,9 @@ class WebService:
         while len(self._known) > _MAX_USERS:
             self._known.popitem(last=False)
 
-    async def search(self, user_id: str | None, query: str) -> list[SearchResult]:
+    async def search(self, user_id: str | None, query: str, recent: str | None = None) -> list[SearchResult]:
         try:
-            results = await self._provider.search(query, MAX_RESULTS)
+            results = await self._provider.search(query, MAX_RESULTS, recent)
         except (httpx.HTTPError, ValueError, AttributeError) as exc:
             status = getattr(getattr(exc, "response", None), "status_code", "-")
             logger.error("web search failed error=%s status=%s", type(exc).__name__, status)
@@ -78,13 +78,23 @@ class WebService:
         self._remember(user_id, [r.url for r in results])
         return results
 
+    async def read_with_links(self, user_id: str | None, url: str) -> tuple[str, str, list[tuple[str, str]]]:
+        """Also allows the page's links. They came whole from the page, so they can't carry the user's details."""
+        self._check(user_id, url)
+        title, text, links = await read_page_with_links(self._client, url)
+        self._remember(user_id, [link for _, link in links])
+        return title, text, links
+
     async def read(self, user_id: str | None, url: str) -> tuple[str, str]:
+        self._check(user_id, url)
+        return await read_page(self._client, url)
+
+    def _check(self, user_id: str | None, url: str) -> None:
         if not self.knows(user_id, url):
             raise WebError(
                 "I can only open pages from a web search or links you sent me. "
                 "Search for the page first, or ask the user to paste the link."
             )
-        return await read_page(self._client, url)
 
     async def aclose(self) -> None:
         await self._client.aclose()

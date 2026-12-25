@@ -45,7 +45,7 @@ def make_web(handler, provider=None) -> WebService:
 def searx(request: httpx.Request) -> httpx.Response:
     """A SearXNG server and the page it finds."""
     if request.url.host == "searx":
-        assert dict(request.url.params) == {"q": "cafes", "format": "json"}
+        assert dict(request.url.params) == {"q": "cafes", "format": "json", "language": "en"}
         rows = [
             {"title": "Best cafes", "url": "https://cafes.example/list", "content": "Open  late", "publishedDate": None},
             {"title": "bad", "url": "javascript:alert(1)"},

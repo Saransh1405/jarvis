@@ -103,6 +103,7 @@ class ToolContext:
     rules: dict[str, str] = field(default_factory=dict)  # what this bot may do without asking
     hidden: frozenset[str] = frozenset()  # tools the user's plan doesn't have
     browser: Any | None = None  # Browsers, when set up; background tasks only
+    follow_links: bool = False  # read_page also lists the page's links, and they may be opened
     task_id: str | None = None
     task_text: str = ""
     wait: dict[str, Any] | None = None  # set by wait_for_reply: the task sleeps after this step

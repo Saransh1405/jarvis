@@ -56,6 +56,13 @@ class Bots:
                 )
         return bot
 
+    async def left_today(self, user_id: str, bot: Bot) -> Decimal | None:
+        """Rupees left of the daily limit. None = no limit."""
+        if bot.daily_limit_inr is None:
+            return None
+        usd, _unpriced = (await self._spend(user_id)).get(bot.scope, (Decimal(0), 0))
+        return Decimal(bot.daily_limit_inr) - usd * self._rate
+
     async def _spend(self, user_id: str):
         midnight = datetime.now(self._zone).replace(hour=0, minute=0, second=0, microsecond=0)
         return await self._store.spend(user_id, midnight)
@@ -91,16 +98,17 @@ class Bots:
             "is_main": bot.is_main,
             "paused": bot.paused,
             "daily_limit_inr": bot.daily_limit_inr,
+            "run_limit_inr": bot.run_limit_inr,
             "spent_today_inr": round(float(usd * self._rate), 2),
             "unpriced_calls": unpriced,
             "rules": policy_rules.view(bot.rules),
         }
 
-    async def create(self, user_id: str, name: str, job: str, color: str, daily_limit_inr: int | None) -> dict:
+    async def create(self, user_id: str, name: str, job: str, color: str, daily_limit_inr: int | None, run_limit_inr: int = 10) -> dict:
         await self._store.ensure_main(user_id)
         if len(await self._store.list(user_id)) >= MAX_BOTS:
             raise BotUnavailable(f"You can have up to {MAX_BOTS} bots. Delete one to make room.")
-        bot = await self._store.create(user_id, name, job, color, daily_limit_inr)
+        bot = await self._store.create(user_id, name, job, color, daily_limit_inr, run_limit_inr)
         return self._view(bot, {})
 
     async def update(self, user_id: str, bot_id: str, **fields) -> dict:

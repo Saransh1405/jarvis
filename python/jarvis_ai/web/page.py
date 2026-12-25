@@ -13,6 +13,7 @@ from jarvis_ai.web.search import WebError
 
 MAX_BYTES = 2_000_000
 MAX_TEXT = 8_000
+MAX_LINKS = 40
 MAX_REDIRECTS = 5
 TIMEOUT_SECONDS = 20
 _HEADERS = {
@@ -55,8 +56,12 @@ class _Text(HTMLParser):
         self.parts: list[str] = []
         self._skip: list[str] = []
         self._in_title = False
+        self.links: list[list[str]] = []  # [address, words]
+        self._in_link = False
 
     def handle_starttag(self, tag, attrs) -> None:
+        if self._in_link:
+            self.links[-1][1] += " "
         if self._skip:
             if tag == self._skip[-1]:
                 self._skip.append(tag)
@@ -67,6 +72,9 @@ class _Text(HTMLParser):
             self._in_title = True
         elif tag in _BLOCK:
             self.parts.append("\n")
+        elif tag == "a" and (href := dict(attrs).get("href")):
+            self.links.append([href, ""])
+            self._in_link = True
 
     def handle_endtag(self, tag) -> None:
         if self._skip:
@@ -74,6 +82,8 @@ class _Text(HTMLParser):
                 self._skip.pop()
         elif tag == "title":
             self._in_title = False
+        elif tag == "a":
+            self._in_link = False
         elif tag in _BLOCK:
             self.parts.append("\n")
 
@@ -82,6 +92,8 @@ class _Text(HTMLParser):
             self.title += data
         elif not self._skip:
             self.parts.append(data)
+            if self._in_link:
+                self.links[-1][1] += data
 
 
 def page_text(html: str) -> tuple[str, str]:
@@ -90,6 +102,23 @@ def page_text(html: str) -> tuple[str, str]:
     parser.close()
     lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
     return " ".join(parser.title.split())[:200], "\n".join(line for line in lines if line)
+
+
+def page_links(html: str, base: str) -> list[tuple[str, str]]:
+    """(words, address) of the page's own links, without its menus."""
+    parser = _Text()
+    parser.feed(html)
+    parser.close()
+    found: dict[str, str] = {}
+    for href, words in parser.links:
+        try:
+            url = urljoin(base, href.strip()).split("#")[0]
+        except ValueError:
+            continue
+        label = " ".join(words.split())[:100]
+        if label and url.startswith(("http://", "https://")) and url != base.split("#")[0] and not re.search(r"\s", url):
+            found.setdefault(url, label)
+    return [(label, url) for url, label in found.items() if len(url) <= 300][:MAX_LINKS]
 
 
 async def _get(client: httpx.AsyncClient, url: str) -> tuple[httpx.Response, bytes]:
@@ -124,7 +153,12 @@ async def _get(client: httpx.AsyncClient, url: str) -> tuple[httpx.Response, byt
 
 
 async def read_page(client: httpx.AsyncClient, url: str) -> tuple[str, str]:
-    """(title, text) of a page. The client must not follow redirects itself."""
+    title, text, _ = await read_page_with_links(client, url)
+    return title, text
+
+
+async def read_page_with_links(client: httpx.AsyncClient, url: str) -> tuple[str, str, list[tuple[str, str]]]:
+    """(title, text, links) of a page. The client must not follow redirects itself."""
     try:
         async with asyncio.timeout(TIMEOUT_SECONDS):
             for _ in range(MAX_REDIRECTS + 1):
@@ -147,12 +181,15 @@ async def read_page(client: httpx.AsyncClient, url: str) -> tuple[str, str]:
         text = body.decode(charset, errors="replace")
     except LookupError:
         text = body.decode("utf-8", errors="replace")
-    title = ""
+    title, links = "", []
     if kind in ("text/html", "application/xhtml+xml"):
+        links = page_links(text, url)
         title, text = page_text(text)
     if not text.strip():
         raise WebError("That page has no text I can read.")
-    return title, text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + "\n[The page is longer; this is the first part.]"
+    if len(text) > MAX_TEXT:
+        text = text[:MAX_TEXT] + "\n[The page is longer; this is the first part.]"
+    return title, text, links
 
 
 def _meta_charset(body: bytes) -> str:
