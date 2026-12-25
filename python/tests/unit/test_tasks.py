@@ -13,8 +13,9 @@ from jarvis_ai.llm.usage import TokenUsage
 from jarvis_ai.notes.memory import InMemoryNotesStore
 from jarvis_ai.observability.usage_meter import InMemoryUsageMeter
 from jarvis_ai.tasks import InlineDispatcher, InMemoryTasksStore, TaskConflict, TaskRunner, TaskService
-from jarvis_ai.tasks.planner import parse_plan
+from jarvis_ai.tasks.planner import parse_plan, plan_prompt
 from jarvis_ai.tools.registry import build_default_registry
+from jarvis_ai.tools.set_reminder import _parse_due_at
 
 USER = "user-a"
 
@@ -229,6 +230,48 @@ def test_parse_plan_keeps_known_tools_and_caps_steps() -> None:
     assert len(plan.steps) == 6
     assert plan.steps[0].model_tier == "small" and plan.steps[0].tool is None
     assert len(plan.title) <= 80
+
+
+def test_a_planned_call_with_made_up_arguments_goes_to_the_model() -> None:
+    registry = build_default_registry()
+
+    def step(arguments: dict):
+        plan = {"steps": [{"name": "Set it", "tool": "set_reminder", "arguments": arguments}]}
+        return parse_plan(json.dumps(plan), registry).steps[0]
+
+    assert step({"message": "say hi", "due_at": "2099-01-01T10:00:00Z", "recurrence": "daily"}).tool == "set_reminder"
+    assert step({"content": "say hi", "datetime": "2099-01-01 10:00"}).tool is None
+    assert step({"message": "say hi"}).tool is None
+    assert step({"message": "[insert findings here]", "due_at": "2099-01-01T10:00:00Z"}).tool is None
+    assert "due_at (required)" in plan_prompt("remind me", registry)
+
+
+@pytest.mark.asyncio
+async def test_an_error_from_an_approved_tool_is_not_called_done() -> None:
+    # Reminders storage is missing, so the tool can only answer with an error.
+    plan = {"steps": [{"name": "Remind", "tool": "set_reminder",
+                       "arguments": {"message": "x", "due_at": "2099-01-01T10:00:00Z"}}]}
+    service, dispatch, _, _ = make_service(FakeLLM(plan=plan))
+    task = await run_task(service, dispatch, "remind me")
+    await service.approve_action(task.waiting_step().action_id, USER)
+    await dispatch.drain()
+    task = await service.get(USER, task.id)
+    assert task.status == "failed"
+    assert task.error == "Reminders storage is not configured."
+
+
+@pytest.mark.asyncio
+async def test_the_model_takes_over_when_a_planned_call_fails() -> None:
+    plan = {"steps": [{"name": "Read the note", "tool": "get_note", "arguments": {"note_id": "nope"}}]}
+    service, dispatch, _, _ = make_service(FakeLLM(plan=plan))
+    task = await run_task(service, dispatch, "read my note")
+    assert task.status == "done"
+    assert task.result.startswith("Echo: Do step 1: Read the note")
+
+
+def test_a_time_without_an_offset_is_the_users_own() -> None:
+    assert _parse_due_at("2026-12-25 18:30", "Asia/Kolkata").isoformat() == "2026-12-25T18:30:00+05:30"
+    assert _parse_due_at("2026-12-25T13:00:00Z", "Asia/Kolkata").isoformat() == "2026-12-25T13:00:00+00:00"
 
 
 # ---------- HTTP API (no database: tasks run in the API process) ----------

@@ -6,7 +6,7 @@ from typing import Any
 
 import asyncpg
 
-from jarvis_ai.conversations.models import Conversation, Message
+from jarvis_ai.conversations.models import Conversation, Message, title_from
 
 
 def _row_to_conversation(row: asyncpg.Record) -> Conversation:
@@ -124,7 +124,14 @@ class ConversationsRepository:
             content,
             json.dumps(metadata or {}),
         )
-        await self.touch_conversation(conversation_id)
+        await self._pool.execute(
+            """
+            UPDATE conversations SET updated_at = NOW(), title = COALESCE(title, $2)
+            WHERE id = $1::uuid
+            """,
+            conversation_id,
+            title_from(content) if role == "user" else None,
+        )
 
     async def list_messages(
         self, user_id: str, conversation_id: str, limit: int = 100

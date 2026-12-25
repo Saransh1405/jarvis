@@ -19,13 +19,13 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _parse_due_at(value: str) -> datetime:
+def _parse_due_at(value: str, tz_name: str) -> datetime:
     text = value.strip()
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
     due = datetime.fromisoformat(text)
     if due.tzinfo is None:
-        due = due.replace(tzinfo=timezone.utc)
+        due = due.replace(tzinfo=resolve_zone(tz_name))  # no offset: the user's own clock
     return due
 
 
@@ -42,12 +42,12 @@ async def _run_set_reminder(args: dict[str, Any], ctx: ToolContext) -> str:
     if not isinstance(due_raw, str) or not due_raw.strip():
         return "Error: due_at must be an ISO-8601 timestamp."
 
+    tz_name = ctx.timezone or "UTC"
     try:
-        due_at = _parse_due_at(due_raw)
+        due_at = _parse_due_at(due_raw, tz_name)
     except ValueError:
         return "Error: due_at must be a valid ISO-8601 timestamp."
 
-    tz_name = ctx.timezone or "UTC"
     local_due = due_at.astimezone(resolve_zone(tz_name))
     rrule: str | None = None
     recurrence = args.get("recurrence")
@@ -91,7 +91,7 @@ def set_reminder_tool() -> Tool:
     return Tool(
         name="set_reminder",
         description=(
-            "Schedule a reminder at a specific date/time. "
+            "Schedule a reminder at a specific date/time, once or repeating ('every day at 6 remind me to call mum'). "
             "Use when the user asks to be reminded, notified, or pinged later. "
             "Requires user approval before it is saved. "
             "recurrence is optional and only one of: daily, weekdays, weekly, monthly."
@@ -103,7 +103,7 @@ def set_reminder_tool() -> Tool:
                 "message": {"type": "string", "description": "What to remind the user about."},
                 "due_at": {
                     "type": "string",
-                    "description": "When the reminder is due, e.g. 2026-09-22T10:00:00Z",
+                    "description": "When the reminder is due, with a UTC offset, e.g. 2026-09-22T10:00:00Z or 2026-09-22T15:30:00+05:30",
                 },
                 "recurrence": {
                     "type": "string",

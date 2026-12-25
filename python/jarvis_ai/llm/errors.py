@@ -19,7 +19,8 @@ def explain_model_error(exc: Exception, llm: LLMProvider | None) -> str | None:
         return f"{name} didn’t answer. Try again in a moment."
     if not isinstance(exc, (openai.APIStatusError, anthropic.APIStatusError)):
         return None
-    status, detail = exc.status_code, str(exc).lower()
+    # Newer client versions leave the error code out of the message; it is always in the body.
+    status, detail = exc.status_code, f"{exc} {exc.body}".lower()
     if status == 401 or "api key not valid" in detail or "api_key_invalid" in detail:
         return f"{name} refused your API key. Check it in Settings, AI model."
     if status == 402 or "insufficient_quota" in detail or "credit balance" in detail:

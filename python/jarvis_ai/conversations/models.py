@@ -3,6 +3,9 @@ from datetime import datetime
 from typing import Any
 
 
+TITLE_CHARS = 60
+
+
 @dataclass(frozen=True)
 class Conversation:
     id: str
@@ -24,3 +27,12 @@ class Message:
     content: str
     metadata: dict[str, Any]
     created_at: datetime
+
+
+def title_from(message: str) -> str | None:
+    """A chat is named after its first message, cut at a word."""
+    text = " ".join(message.split())
+    if len(text) <= TITLE_CHARS:
+        return text or None
+    cut = text[:TITLE_CHARS]
+    return (cut.rsplit(" ", 1)[0] if " " in cut else cut).rstrip(" ,.;:-") + "…"

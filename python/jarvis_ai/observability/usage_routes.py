@@ -1,10 +1,12 @@
 """HTTP API for the Usage screen: tokens and cost per day and per step type."""
 
-from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel
+
+from jarvis_ai.user_settings.tz import resolve_zone
 
 router = APIRouter()
 
@@ -33,13 +35,6 @@ class UsageSummary(BaseModel):
     unpriced_calls: int
 
 
-def _zone(tz: str) -> ZoneInfo:
-    try:
-        return ZoneInfo(tz)
-    except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo("UTC")
-
-
 def _user_id(request: Request, x_user_id: str | None) -> str:
     if getattr(request.app.state, "db_pool", None) is None:
         return x_user_id or ""
@@ -61,18 +56,19 @@ async def usage_summary(
     tz: str = Query(default="UTC", max_length=64),
 ) -> UsageSummary:
     user_id = _user_id(request, x_user_id)
-    zone = _zone(tz)
+    zone = resolve_zone(tz)
     series = _empty_days(days, zone)
     pool = getattr(request.app.state, "db_pool", None)
     if pool is None or not user_id:
         empty = UsageDay(date=series[-1].date)
         return UsageSummary(days=series, by_step=[], today=empty, total=UsageDay(date=""), unpriced_calls=0)
 
-    start = date.fromisoformat(series[0].date)
-    since = datetime(start.year, start.month, start.day, tzinfo=zone)
+    # Days are worked out here: Postgres may not know the older zone names browsers send (Asia/Calcutta).
+    starts = [datetime.combine(date.fromisoformat(d.date), time(), tzinfo=zone) for d in series]
+    since = starts[0]
     rows = await pool.fetch(
         """
-        SELECT (created_at AT TIME ZONE $3)::date AS day,
+        SELECT width_bucket(created_at, $3::timestamptz[]) AS day,
                COUNT(*) AS calls,
                COALESCE(SUM(input_tokens), 0) AS input_tokens,
                COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
@@ -84,11 +80,11 @@ async def usage_summary(
         """,
         user_id,
         since,
-        zone.key,
+        starts,
     )
-    by_day = {r["day"].isoformat(): r for r in rows}
-    for d in series:
-        r = by_day.get(d.date)
+    by_day = {r["day"]: r for r in rows}  # 1 is the first day
+    for number, d in enumerate(series, 1):
+        r = by_day.get(number)
         if r:
             d.calls = int(r["calls"])
             d.input_tokens = int(r["input_tokens"])

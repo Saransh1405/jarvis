@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from jarvis_ai.conversations.models import Conversation, Message
+from jarvis_ai.conversations.models import Conversation, Message, title_from
 
 
 class InMemoryConversationsStore:
@@ -85,6 +85,8 @@ class InMemoryConversationsStore:
             created_at=datetime.now(timezone.utc),
         )
         self._messages.setdefault(conversation_id, []).append(msg)
+        if role == "user" and conv.title is None:
+            self._conversations[conversation_id] = replace(conv, title=title_from(content))
         await self.touch_conversation(conversation_id)
 
     async def list_messages(

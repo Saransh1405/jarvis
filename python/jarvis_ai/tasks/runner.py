@@ -90,6 +90,14 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def tool_error(output: str) -> str | None:
+    """Tools report a problem as text starting with "Error:". The user reads what follows it."""
+    if not output.startswith("Error:"):
+        return None
+    problem = output.removeprefix("Error:").strip()
+    return problem[:1].upper() + problem[1:] or "That didn’t work."
+
+
 def source_label(tool_name: str) -> str:
     return _SOURCE_LABELS.get(tool_name, tool_name.replace("_", " ").capitalize())
 
@@ -243,7 +251,8 @@ class TaskRunner:
                 if step.tool:
                     output = await self._registry.run(record.tool_name, record.arguments, ctx)
                     await self._log_tool(ctx, record.tool_name, record.arguments, output)
-                    outcome = StepOutcome("done", output, tools_used=[record.tool_name])
+                    problem = tool_error(output)
+                    outcome = StepOutcome("failed" if problem else "done", problem or output, tools_used=[record.tool_name])
                 else:
                     result = await resume_agent_after_approval(
                         await llm_for(self._model_keys, task.user_id, self._step_llm),
@@ -335,6 +344,8 @@ class TaskRunner:
                     outcome = await self._plan(task, ctx, bot)
                 elif step.tool:
                     outcome = await self._tool_step(task, step, ctx)
+                    if outcome is None:  # the planned call didn't work, so let the model find a way
+                        outcome = await self._model_step(task, step, ctx, bot)
                 else:
                     outcome = await self._model_step(task, step, ctx, bot)
             except Exception as exc:
@@ -361,7 +372,8 @@ class TaskRunner:
         count = len(plan.steps)
         return StepOutcome("done", f"Planned {count} step{'s' if count != 1 else ''}.")
 
-    async def _tool_step(self, task: Task, step: TaskStep, ctx: ToolContext) -> StepOutcome:
+    async def _tool_step(self, task: Task, step: TaskStep, ctx: ToolContext) -> StepOutcome | None:
+        """None when the tool answered with an error."""
         name = step.tool or ""
         args = step.arguments or {}
         decision = self._policy.evaluate(self._registry.get(name), name, task.user_id, ctx.rules)
@@ -380,7 +392,7 @@ class TaskRunner:
             return StepOutcome("waiting", ask={"action_id": action_id, "tool_name": name, "arguments": args})
         output = await self._registry.run(name, args, ctx)
         await self._log_tool(ctx, name, args, output)
-        return StepOutcome("done", output, tools_used=[name])
+        return None if tool_error(output) else StepOutcome("done", output, tools_used=[name])
 
     async def _model_step(self, task: Task, step: TaskStep, ctx: ToolContext, bot: Bot) -> StepOutcome:
         messages = [

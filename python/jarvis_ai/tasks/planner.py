@@ -7,6 +7,7 @@ from typing import Any
 
 from jarvis_ai.orchestrator.routing import try_extract_calculator_expression
 from jarvis_ai.tasks.models import StepSpec
+from jarvis_ai.tools.base import Tool
 from jarvis_ai.tools.registry import ToolRegistry
 
 MAX_STEPS = 6
@@ -18,6 +19,10 @@ PLAN_SYSTEM = (
     "Split the request into 1 to 6 short steps a smaller model can do one at a time. "
     "Prefer fewer steps. When a step is exactly one tool call whose arguments you already "
     "know, give the tool and its arguments so it runs without a model. "
+    "Use exactly the argument names listed for that tool. Write times as ISO-8601 with the user's UTC offset. "
+    "If an argument needs something an earlier step finds out, leave the tool out of that step: never write a "
+    "placeholder. Being reminded of something, once or repeatedly, is set_reminder and never save_skill. "
+    "Approval is asked for automatically, so it is not a step. "
     "Reply with JSON only, no prose, in this shape: "
     '{"title": "short title, at most 8 words", "steps": [{"name": "what this step does"}, '
     '{"name": "...", "tool": "tool_name", "arguments": {}}]}'
@@ -79,8 +84,29 @@ def _join_website_steps(raw_steps: list, website: bool) -> list:
     return joined
 
 
+# "[insert findings here]", "{{result}}", "<summary from step 1>"
+_FILLER = re.compile(r"\[(?:insert|add|your|result|summary)\b[^\]]*\]|\{\{.*?\}\}|<[^<>]*\bstep \d[^<>]*>", re.IGNORECASE)
+
+
+def _argument_help(tool: Tool) -> str:
+    required = tool.parameters.get("required", [])
+    lines = [
+        f"    {name}{' (required)' if name in required else ''}: {about.get('description') or about.get('type', '')}"
+        for name, about in tool.parameters.get("properties", {}).items()
+    ]
+    return "".join(f"\n{line}" for line in lines)
+
+
+def _usable(tool: Tool, arguments: dict[str, Any]) -> bool:
+    """Planners sometimes invent argument names. The user would be asked to approve a call that can't work."""
+    known = tool.parameters.get("properties", {})
+    missing = [n for n in tool.parameters.get("required", []) if arguments.get(n) in (None, "")]
+    filler = any(isinstance(value, str) and _FILLER.search(value) for value in arguments.values())
+    return not missing and not filler and all(name in known for name in arguments)
+
+
 def plan_prompt(request: str, registry: ToolRegistry, now: str = "", hidden: frozenset[str] = frozenset()) -> str:
-    tools = "\n".join(f"- {t.name}: {t.description}" for t in registry.list_tools() if t.name not in hidden)
+    tools = "\n".join(f"- {t.name}: {t.description}{_argument_help(t)}" for t in registry.list_tools() if t.name not in hidden)
     clock = f"The user's time now: {now}\n\n" if now else ""
     website = _WEBSITE if registry.get("browser_open") is not None and "browser_open" not in hidden else ""
     return f"Tools you can name:\n{tools}\n\n{website}{clock}Request:\n{request}"
@@ -121,7 +147,7 @@ def parse_plan(text: str, registry: ToolRegistry, website: bool = False) -> Plan
         tool = raw.get("tool")
         arguments = raw.get("arguments")
         found = registry.get(tool) if isinstance(tool, str) else None
-        if found is not None and not found.interactive and isinstance(arguments, dict):
+        if found is not None and not found.interactive and isinstance(arguments, dict) and _usable(found, arguments):
             steps.append(StepSpec(name=name, model_tier="none", tool=tool, arguments=arguments))
         else:
             steps.append(StepSpec(name=name, model_tier="small"))
