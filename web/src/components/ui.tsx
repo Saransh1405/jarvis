@@ -4,7 +4,7 @@ export function Switch({ on, label, onChange }: { on: boolean; label: string; on
   return <button type="button" className="switch" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} />;
 }
 
-export function Chip({ tone, children }: { tone: "wait" | "run" | "done" | "fail"; children: ReactNode }) {
+export function Chip({ tone, children }: { tone: "wait" | "run" | "sleep" | "done" | "fail"; children: ReactNode }) {
   return <span className={`chip ${tone}`}>{children}</span>;
 }
 

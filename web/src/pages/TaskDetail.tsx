@@ -21,14 +21,14 @@ import { statusLabel, workSteps } from "./Tasks";
 
 const TIER_LABEL: Record<ModelTier, string> = { big: "Bigger model", small: "Smaller model", none: "No AI" };
 
-function stepState(s: TaskStepItem): { cls: string; label: string } {
+function stepState(s: TaskStepItem, asleep: boolean): { cls: string; label: string } {
   switch (s.status) {
     case "done":
       return { cls: "ok", label: TIER_LABEL[s.model_tier] };
     case "running":
       return { cls: "now", label: "Working" };
     case "waiting":
-      return { cls: "now", label: "Waiting for you" };
+      return { cls: "now", label: asleep ? "Waiting for a reply" : "Waiting for you" };
     case "failed":
       return { cls: "bad", label: "Stopped here" };
     case "skipped":
@@ -63,6 +63,14 @@ export default function TaskDetail() {
       if (retry) clearTimeout(retry);
     };
   }, [id, working, setData, reload, signOut]);
+
+  // A reply can come at any time, so look again now and then.
+  const asleep = t?.status === "watching";
+  useEffect(() => {
+    if (!asleep) return;
+    const timer = setInterval(() => void reload(), 20000);
+    return () => clearInterval(timer);
+  }, [asleep, reload]);
 
   async function act(run: () => Promise<unknown>, done?: string) {
     setBusy(true);
@@ -109,6 +117,14 @@ export default function TaskDetail() {
       <div className="row mt">
         <div style={{ flex: "1.5 1 480px", display: "flex", flexDirection: "column", gap: 24, minWidth: 0 }}>
           {ask && <TaskAsk ask={ask} busy={busy} act={act} />}
+          {t.watching && (
+            <section className="card page" style={{ background: "#e9eef8", boxShadow: "none" }}>
+              <h2>Waiting for a reply</h2>
+              <p style={{ marginTop: 6, overflowWrap: "anywhere" }}>
+                I’m watching your Gmail for an answer from {t.watching.senders.join(" or ")}. I’ll tell you when it comes. If nothing comes by {when(t.watching.until)}, I’ll stop and let you know.
+              </p>
+            </section>
+          )}
           {t.status === "failed" && (
             <section className="card" style={{ background: "#141d38", color: "#fff" }}>
               <h2>I stopped</h2>
@@ -127,7 +143,7 @@ export default function TaskDetail() {
             <div className="between" style={{ marginBottom: 10 }}>
               <h2>Steps</h2>
               {(working || t.status === "waiting") && t.sources.includes("Its browser") && <Link to="/computer" className="btn quiet">Watch the browser</Link>}
-              {(working || t.status === "waiting") && (
+              {(working || asleep || t.status === "waiting") && (
                 <button className="btn quiet" disabled={busy} onClick={() => act(() => cancelTask(t.id), "Task stopped.")}>Stop task</button>
               )}
             </div>
@@ -136,7 +152,7 @@ export default function TaskDetail() {
             ) : (
               <ol className="steps">
                 {steps.map((s) => {
-                  const { cls, label } = stepState(s);
+                  const { cls, label } = stepState(s, asleep);
                   return (
                     <li key={s.id} className={cls}>
                       <span className="dot" aria-hidden="true">

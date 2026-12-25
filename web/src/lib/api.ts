@@ -318,6 +318,7 @@ export function toolLabel(toolName: string): string {
     read_page: "Read this page",
     search_email: "Search your email",
     read_email: "Read this email",
+    wait_for_reply: "Wait for a reply",
     list_calendar_events: "Look at your calendar",
   };
   return names[toolName] ?? toolName.replace(/_/g, " ");
@@ -326,8 +327,11 @@ export function toolLabel(toolName: string): string {
 /** The bot waits while the user does a part themselves, such as logging in. */
 export const HAND_OVER = "browser_hand_over";
 
+/** The email a task was waiting for. There is nothing to approve, only to read. */
+export const REPLY = "email_reply";
+
 /** These ask every time; the server refuses to change that. */
-export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "browser_submit", HAND_OVER].includes(toolName);
+export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "browser_submit", HAND_OVER, REPLY].includes(toolName);
 
 export const actionLabel = (a: PendingAction): string => toolLabel(a.tool_name);
 
@@ -471,7 +475,7 @@ export const runSkill = (id: string) => request<TaskItem>("POST", `/api/v1/skill
 
 // ---------- tasks ----------
 
-export type TaskStatus = "queued" | "running" | "waiting" | "done" | "failed" | "cancelled";
+export type TaskStatus = "queued" | "running" | "waiting" | "watching" | "done" | "failed" | "cancelled";
 export type ModelTier = "big" | "small" | "none";
 
 export type TaskStepItem = {
@@ -506,16 +510,19 @@ export type TaskItem = {
   cost_usd: number | null;
   steps: TaskStepItem[];
   pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown> } | null;
+  /** Set while the task sleeps until one of these people emails back. */
+  watching: { senders: string[]; until: string } | null;
   created_at: string;
   updated_at: string;
   started_at: string | null;
   finished_at: string | null;
 };
 
-/** The four looks the design has for a task. */
-export type TaskTone = "wait" | "run" | "done" | "fail";
+/** The looks a task can have. "wait" needs the user; "sleep" waits for someone else. */
+export type TaskTone = "wait" | "run" | "sleep" | "done" | "fail";
 export function taskTone(s: TaskStatus): TaskTone {
   if (s === "waiting") return "wait";
+  if (s === "watching") return "sleep";
   if (s === "queued" || s === "running") return "run";
   if (s === "done") return "done";
   return "fail";

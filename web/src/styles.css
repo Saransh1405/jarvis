@@ -83,6 +83,7 @@ h3 { font-size: 18px; line-height: 1.35; }
 .chip { flex: none; min-width: 92px; text-align: center; padding: 4px 13px; border-radius: 15px; font-size: 15px; font-weight: 600; white-space: nowrap; }
 .chip.wait { background: var(--coral-soft); color: #6b1f08; }
 .chip.run { background: var(--blue-soft); color: #1a2fa8; }
+.chip.sleep { background: #e6e9f2; color: #35405f; }
 .chip.done { background: var(--green-soft); color: #0e5236; }
 .chip.fail { background: var(--ink); color: #fff; }
 

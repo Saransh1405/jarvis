@@ -4,6 +4,7 @@ import asyncio
 import base64
 import html
 import re
+from datetime import datetime
 from email.message import EmailMessage
 from email.utils import getaddresses
 from typing import Any
@@ -13,6 +14,7 @@ from jarvis_ai.google.service import GMAIL_READ, GMAIL_SEND, GoogleError, Google
 MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 BODY_LIMIT = 6000
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_QUOTE = re.compile(r"(?:^|\n)On [^\n]{5,200}(?:\n[^\n]{0,120})?wrote:[ \t]*(?=\n|$)")
 _ADDRESS = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
 
 
@@ -51,6 +53,46 @@ async def read(google: GoogleService, user_id: str, message_id: str) -> dict[str
         "cut": len(body) > BODY_LIMIT,
         "attachments": [p["filename"] for p in _parts(payload) if p.get("filename")],
     }
+
+
+async def find_reply(
+    google: GoogleService, user_id: str, senders: list[str], since: datetime
+) -> dict[str, Any] | None:
+    """The first email from any of these people since then.
+
+    When the user wrote to them in that time, only answers in the same conversation count.
+    """
+    after = int(since.timestamp())
+
+    async def listed(query: str) -> list[dict[str, str]]:
+        params = {"q": f"{query} after:{after}", "maxResults": 25}
+        return (await google.request(user_id, GMAIL_READ, "GET", MESSAGES_URL, params=params)).get("messages", [])
+
+    incoming = await listed(f"{{{' '.join(f'from:{a}' for a in senders)}}} -in:sent")
+    if not incoming:
+        return None
+    sent = await listed(f"in:sent {{{' '.join(f'to:{a}' for a in senders)}}}")
+    threads = {m["threadId"] for m in sent}
+    for found in reversed(incoming):  # Gmail lists the newest first
+        if threads and found["threadId"] not in threads:
+            continue
+        automatic = _header(await _metadata(google, user_id, found["id"], ("Auto-Submitted",)), "Auto-Submitted")
+        if automatic and automatic.lower() != "no":
+            continue  # an out-of-office note is not an answer
+        mail = await read(google, user_id, found["id"])
+        return {
+            "id": found["id"],
+            "from": mail["from"],
+            "subject": mail["subject"] or "(no subject)",
+            "text": _without_quote(mail["body"]),
+        }
+    return None
+
+
+def _without_quote(body: str) -> str:
+    """Their own words, without the copy of the earlier email underneath."""
+    own = _QUOTE.split(body, maxsplit=1)[0].strip()
+    return own or body
 
 
 async def send(

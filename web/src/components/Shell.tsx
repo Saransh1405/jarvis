@@ -22,6 +22,7 @@ const KIND: Record<string, string> = {
   reminder: "Reminder",
   daily_brief: "Morning brief",
   approval: "Needs your OK",
+  task: "Task",
 };
 
 export default function Shell() {

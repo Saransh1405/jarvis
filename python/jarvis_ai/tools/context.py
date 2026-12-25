@@ -105,4 +105,5 @@ class ToolContext:
     browser: Any | None = None  # Browsers, when set up; background tasks only
     task_id: str | None = None
     task_text: str = ""
+    wait: dict[str, Any] | None = None  # set by wait_for_reply: the task sleeps after this step
     check: Callable[[], Awaitable[None]] | None = None  # raises when the task should stop now

@@ -65,6 +65,16 @@ _WEBSITE = (
 )
 
 
+_REPLIES = (
+    "When something should happen after a person replies, use wait_for_reply, then one step without a tool for each "
+    "thing to do with the reply. If the user only wants to be told, or the task moved to 'Needs you', wait_for_reply is "
+    'the last step: it tells them itself. Example request: "mail a@b.com about the invoice, and when she answers, sum it up". Its steps: '
+    '[{"name": "Email her about the invoice", "tool": "send_email", "arguments": {"to": ["a@b.com"], "subject": "Invoice", '
+    '"body": "..."}}, {"name": "Wait for her reply", "tool": "wait_for_reply", "arguments": {"from": ["a@b.com"]}}, '
+    '{"name": "Sum up her reply"}]\n\n'
+)
+
+
 def _join_website_steps(raw_steps: list, website: bool) -> list:
     """Planners split a form into a step per field anyway, and then the later steps have lost the page.
 
@@ -109,7 +119,12 @@ def plan_prompt(request: str, registry: ToolRegistry, now: str = "", hidden: fro
     tools = "\n".join(f"- {t.name}: {t.description}{_argument_help(t)}" for t in registry.list_tools() if t.name not in hidden)
     clock = f"The user's time now: {now}\n\n" if now else ""
     website = _WEBSITE if registry.get("browser_open") is not None and "browser_open" not in hidden else ""
-    return f"Tools you can name:\n{tools}\n\n{website}{clock}Request:\n{request}"
+    replies = _REPLIES if registry.get("wait_for_reply") is not None and "wait_for_reply" not in hidden else ""
+    return f"Tools you can name:\n{tools}\n\n{website}{replies}{clock}Request:\n{request}"
+
+
+# Small models close a step that has no arguments twice: {"name": "Sum it up"}}
+_EXTRA_BRACE = re.compile(r'("name"\s*:\s*"(?:[^"\\]|\\.)*"\s*)\}\s*\}')
 
 
 def _json_object(text: str) -> dict[str, Any] | None:
@@ -117,10 +132,14 @@ def _json_object(text: str) -> dict[str, Any] | None:
     start, end = cleaned.find("{"), cleaned.rfind("}")
     if start < 0 or end <= start:
         return None
+    body = cleaned[start : end + 1]
     try:
-        value = json.loads(cleaned[start : end + 1])
+        value = json.loads(body)
     except json.JSONDecodeError:
-        return None
+        try:
+            value = json.loads(_EXTRA_BRACE.sub(r"\1}", body))
+        except json.JSONDecodeError:
+            return None
     return value if isinstance(value, dict) else None
 
 

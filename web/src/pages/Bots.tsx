@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Bar, Chip, ErrorNote, Loading, Toast } from "../components/ui";
-import { createBot, deleteBot, fetchBots, fetchTasks, isTaskWorking, updateBot, type Bot, type BotFields, type RuleChoice, type TaskItem, type TaskTone } from "../lib/api";
+import { createBot, deleteBot, fetchBots, fetchTasks, isTaskWorking, REPLY, updateBot, type Bot, type BotFields, type RuleChoice, type TaskItem, type TaskTone } from "../lib/api";
 import { num } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
 
@@ -14,9 +14,11 @@ function state(b: Bot, tasks: TaskItem[]): { label: string; tone: TaskTone; now:
   const waiting = tasks.find((t) => t.status === "waiting");
   const working = tasks.filter((t) => isTaskWorking(t.status));
   if (b.paused) return { label: "Paused", tone: "fail", now: "Nothing runs until you start it again." };
-  if (waiting) return { label: "Needs you", tone: "wait", now: `Waiting for your OK: ${waiting.title}` };
+  if (waiting) return { label: "Needs you", tone: "wait", now: `${waiting.pending_action?.tool_name === REPLY ? "A reply came" : "Waiting for your OK"}: ${waiting.title}` };
   if (overLimit(b)) return { label: "Limit reached", tone: "fail", now: "It can carry on after midnight, or raise its limit in Settings." };
   if (working.length) return { label: "Working", tone: "run", now: working.length > 1 ? `${working[0]!.title}, and ${working.length - 1} more` : working[0]!.title };
+  const asleep = tasks.find((t) => t.status === "watching");
+  if (asleep) return { label: "Waiting", tone: "sleep", now: `Waiting for a reply: ${asleep.title}` };
   return { label: "Ready", tone: "done", now: "Nothing running. Chat with it or give it a task." };
 }
 

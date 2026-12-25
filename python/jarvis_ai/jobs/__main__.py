@@ -28,7 +28,7 @@ from jarvis_ai.notes.repository import NotesRepository
 from jarvis_ai.observability.tool_log import ToolCallLogger
 from jarvis_ai.reminders.repository import RemindersRepository
 from jarvis_ai.skills import Skills, skills_store
-from jarvis_ai.tasks import TASK_JOB_KIND, JobDispatcher, TaskRunHandler, TaskService, build_task_runner
+from jarvis_ai.tasks import TASK_JOB_KIND, JobDispatcher, ReplyWatcher, TaskRunHandler, TaskService, build_task_runner
 from jarvis_ai.tasks.repository import TasksRepository
 from jarvis_ai.user_settings.repository import UserSettingsRepository
 from jarvis_ai.web import build_web
@@ -64,13 +64,21 @@ async def _loop() -> None:
     skills = Skills(
         skills_store(pool), bots=bots, billing=billing, user_settings=user_settings, notifier=stack.notifier
     )
+    task_handlers = _task_handlers(
+        settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
+        bots, skills, browsers,
+    )
+    watcher = ReplyWatcher(
+        TasksRepository(pool),
+        google=google,
+        pending_actions=pending,
+        dispatch=JobDispatcher(stack.jobs),
+        notifier=stack.notifier,
+    )
     # Tasks can take minutes, so they run beside the quick jobs instead of holding up reminders.
     lane = TaskLane(
         stack.jobs,
-        _task_handlers(
-            settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-            bots, skills, browsers,
-        ),
+        task_handlers,
         kinds=(TASK_JOB_KIND,),
         lease_seconds=settings.job_lease_seconds,
         slots=settings.worker_task_slots,
@@ -103,6 +111,7 @@ async def _loop() -> None:
                 if skills.tasks is not None:
                     await skills.fire_due()
                 await lane.fill()
+                watcher.poke()
                 claimed = await run_once(
                     stack.jobs,
                     handlers,
@@ -117,6 +126,7 @@ async def _loop() -> None:
             await asyncio.sleep(settings.worker_poll_interval_seconds)
     finally:
         await lane.stop()
+        await watcher.stop()
         if browsers is not None:
             await browsers.aclose()
         if stack.telegram_client is not None:

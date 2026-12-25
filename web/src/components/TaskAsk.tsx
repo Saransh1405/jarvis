@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { approveAction, canAlwaysAllow, HAND_OVER, rejectAction, toolLabel, type TaskItem } from "../lib/api";
+import { approveAction, canAlwaysAllow, HAND_OVER, REPLY, rejectAction, toolLabel, type TaskItem } from "../lib/api";
 import { describeArgs } from "../lib/format";
 
 /** What a waiting task needs from the user: a yes or no, or their turn in the browser. */
@@ -10,6 +10,19 @@ export default function TaskAsk({ ask, busy, act, onComputer = false }: {
   onComputer?: boolean;
 }) {
   const yourTurn = ask.tool_name === HAND_OVER;
+  if (ask.tool_name === REPLY) {
+    const { from, subject, message } = ask.arguments as Record<string, string>;
+    return (
+      <section className="card alert page">
+        <h2>The reply is here</h2>
+        <p style={{ margin: "6px 0 0", overflowWrap: "anywhere" }}><strong>{from}</strong> · {subject}</p>
+        <p style={{ margin: "10px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{message}</p>
+        <button className="btn go" style={{ marginTop: 16 }} disabled={busy} onClick={() => act(() => approveAction(ask.action_id), "Marked as done.")}>
+          Mark as done
+        </button>
+      </section>
+    );
+  }
   return (
     <section className="card alert page">
       <h2>{yourTurn ? "Your turn on the website" : `${toolLabel(ask.tool_name)}?`}</h2>

@@ -5,11 +5,11 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-TaskStatus = Literal["queued", "running", "waiting", "done", "failed", "cancelled"]
+TaskStatus = Literal["queued", "running", "waiting", "watching", "done", "failed", "cancelled"]
 StepStatus = Literal["pending", "running", "waiting", "done", "failed", "skipped"]
 ModelTier = Literal["big", "small", "none"]
 
-ACTIVE_STATUSES: tuple[str, ...] = ("queued", "running", "waiting")
+ACTIVE_STATUSES: tuple[str, ...] = ("queued", "running", "waiting", "watching")  # waiting: for the user; watching: for an email
 FINAL_STATUSES: tuple[str, ...] = ("done", "failed", "cancelled")
 
 
@@ -65,6 +65,7 @@ class Task:
     sources: list[str] = field(default_factory=list)
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    check_at: datetime | None = None  # when to look for the email again
     steps: list[TaskStep] = field(default_factory=list)
 
     @property

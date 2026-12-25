@@ -118,7 +118,7 @@ const step = (name: string, model_tier: ModelTier, tokens: number, status: TaskS
 function task(id: string, title: string, status: TaskStatus, created_at: string, steps: TaskStepItem[], more: Partial<TaskItem> = {}): TaskItem {
   return withTotals({
     id, title, request: title, status, bot_id: null, source: "web", skill_id: null, result: null, error: null, sources: [], tokens: 0, cost_usd: 0,
-    steps: steps.map((s, idx) => ({ ...s, idx })), pending_action: null, created_at, updated_at: created_at, started_at: created_at,
+    steps: steps.map((s, idx) => ({ ...s, idx })), pending_action: null, watching: null, created_at, updated_at: created_at, started_at: created_at,
     finished_at: status === "done" || status === "failed" ? created_at : null, ...more,
   });
 }
@@ -144,6 +144,12 @@ let tasks: TaskItem[] = [
       sources: ["23 emails from Nisha", "Your calendar for today", "Memory: Nisha runs the vendor contracts"],
       pending_action: { action_id: "act-nisha", tool_name: "create_calendar_event", arguments: { title: "Follow-up with Nisha", start: at(1, 16), end: at(1, 16, 30), attendees: ["nisha@example.com"] } },
     }),
+  task("quote", "Ask Meera for the venue quote", "watching", ago(50 * MIN),
+    [step("Plan the steps", "big", 1100), step("Send the email", "none", 0, "done", "send_email"), step("Wait for Meera’s reply", "none", 0, "waiting", "wait_for_reply")],
+    { sources: ["Your Gmail"], watching: { senders: ["meera@example.com"], until: at(7, 10) } }),
+  task("caterer", "Ask the caterer about Friday", "waiting", ago(3 * 60 * MIN),
+    [step("Plan the steps", "big", 1050), step("Send the email", "none", 0, "done", "send_email"), step("Wait for the reply", "none", 0, "waiting", "wait_for_reply")],
+    { sources: ["Your Gmail"], pending_action: { action_id: "act-caterer", tool_name: "email_reply", arguments: { from: "Dev <dev@example.com>", subject: "Re: Lunch on Friday", message: "Hi,\n\nYes, Friday works. We can serve 30 people from 12:30.\n\nDev" } } }),
   task("goa", "Plan the Goa trip for March", "running", ago(2 * MIN),
     [step("Plan the steps", "big", 1900), step("Compare train times", "small", 820, "running", "web_search"), step("Check your calendar", "none", 0, "pending"), step("Draft the itinerary", "small", 1450, "pending")],
     { sources: ["Train timetables for Bangalore to Goa", "Memory: you’d rather take the train"] }),
@@ -567,7 +573,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
           }
         }, init.signal);
       }
-      if (action === "cancel") change(id, (t) => ({ ...t, status: "cancelled", pending_action: null, steps: t.steps.map((s) => (s.status === "done" ? s : { ...s, status: "skipped" })) }));
+      if (action === "cancel") change(id, (t) => ({ ...t, status: "cancelled", pending_action: null, watching: null, steps: t.steps.map((s) => (s.status === "done" ? s : { ...s, status: "skipped" })) }));
       if (action === "retry") {
         const from = found.steps.findIndex((s) => s.status !== "done");
         change(id, (t) => ({ ...t, status: "running", error: null, finished_at: null, steps: t.steps.map((s, i) => (i < from ? s : { ...s, status: i === from ? "running" : "pending" })) }));

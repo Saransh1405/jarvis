@@ -21,11 +21,12 @@ backup() {
   echo "saved $file"
 }
 
+# Joined with && because set -e does nothing inside "if start".
 start() {
   local tag=$1
-  compose "$tag" up -d --wait --wait-timeout 120 postgres redis
-  cat "$REPO"/go/migrations/*.sql | compose "$tag" exec -T postgres psql -qX -U jarvis -d jarvis -v ON_ERROR_STOP=1 >/dev/null
-  compose "$tag" up -d --wait --wait-timeout 180 --remove-orphans
+  compose "$tag" up -d --wait --wait-timeout 120 postgres redis &&
+  cat "$REPO"/go/migrations/*.sql | compose "$tag" exec -T postgres psql -qX -U jarvis -d jarvis -v ON_ERROR_STOP=1 >/dev/null &&
+  compose "$tag" up -d --wait --wait-timeout 180 --remove-orphans &&
   curl -fsS --max-time 10 http://127.0.0.1:8080/ready >/dev/null
 }
 
@@ -38,7 +39,7 @@ deploy() {
   git -C "$REPO" fetch --quiet origin main
   git -C "$REPO" merge-base --is-ancestor "$tag" origin/main || { echo "that commit is not on main" >&2; exit 2; }
 
-  login=$(mktemp -d); trap 'rm -rf "$login"' EXIT
+  login=$(mktemp -d); trap "rm -rf '$login'" EXIT  # filled in now: the name is gone by the time this runs
   if [ -n "$token" ]; then
     # Kept out of /root/.docker: the token is only for this run.
     DOCKER_CONFIG=$login docker login ghcr.io -u github --password-stdin <<< "$token" >/dev/null

@@ -49,6 +49,11 @@ class TaskAsk(BaseModel):
     arguments: dict[str, Any]
 
 
+class Watching(BaseModel):
+    senders: list[str]
+    until: str
+
+
 class TaskOut(BaseModel):
     id: str
     title: str
@@ -64,6 +69,7 @@ class TaskOut(BaseModel):
     cost_usd: float | None = None
     steps: list[StepOut]
     pending_action: TaskAsk | None = None
+    watching: Watching | None = None  # whose email it is waiting for
     created_at: str
     updated_at: str
     started_at: str | None = None
@@ -96,6 +102,12 @@ def _step_out(step: TaskStep) -> StepOut:
 def task_out(task: Task) -> TaskOut:
     waiting = task.waiting_step() if task.status == "waiting" else None
     ask = TaskAsk(**waiting.ask) if waiting is not None and waiting.ask else None
+    asleep = task.waiting_step() if task.status == "watching" else None
+    watching = (
+        Watching(senders=asleep.ask["arguments"]["from"], until=asleep.ask["until"])
+        if asleep is not None and asleep.ask and "until" in asleep.ask
+        else None
+    )
     cost = task.cost_usd
     return TaskOut(
         id=task.id,
@@ -112,6 +124,7 @@ def task_out(task: Task) -> TaskOut:
         cost_usd=float(cost) if cost is not None else None,
         steps=[_step_out(s) for s in task.steps],
         pending_action=ask,
+        watching=watching,
         created_at=_iso(task.created_at) or "",
         updated_at=_iso(task.updated_at) or "",
         started_at=_iso(task.started_at),
@@ -163,7 +176,7 @@ async def create_task(
 async def list_tasks(
     request: Request,
     x_user_id: str | None = Header(default=None, alias="X-User-ID"),
-    status: str | None = Query(default=None, pattern="^(queued|running|waiting|done|failed|cancelled)$"),
+    status: str | None = Query(default=None, pattern="^(queued|running|waiting|watching|done|failed|cancelled)$"),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[TaskOut]:
     user_id = _user(request, x_user_id)
@@ -238,7 +251,7 @@ async def stream_task(
             if snapshot != last:
                 last = snapshot
                 yield f'data: {{"type": "task", "task": {snapshot}}}\n\n'
-            if task.status in FINAL_STATUSES or task.status == "waiting":
+            if task.status in FINAL_STATUSES or task.status in ("waiting", "watching"):
                 yield f"data: {json.dumps({'type': 'end', 'status': task.status})}\n\n"
                 return
             if await request.is_disconnected():

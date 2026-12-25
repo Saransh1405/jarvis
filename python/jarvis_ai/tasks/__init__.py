@@ -14,6 +14,7 @@ from jarvis_ai.tasks.service import (
     TaskRunHandler,
     TaskService,
 )
+from jarvis_ai.tasks.watch import ReplyWatcher
 from jarvis_ai.tools.registry import build_default_registry
 
 
@@ -35,6 +36,7 @@ def build_task_runner(settings: Settings, planner: LLMProvider, meter=None, **st
             google=stores.get("google") is not None,
             web=stores.get("web") is not None,
             browser=stores.get("browsers") is not None,
+            tasks=True,
         ),
         **stores,
     )
@@ -45,6 +47,7 @@ __all__ = [
     "InMemoryTasksStore",
     "InlineDispatcher",
     "JobDispatcher",
+    "ReplyWatcher",
     "Task",
     "TaskConflict",
     "TaskRunHandler",

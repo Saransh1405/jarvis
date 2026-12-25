@@ -8,7 +8,8 @@ ENV PIP_NO_CACHE_DIR=1 \
 
 COPY pyproject.toml ./
 COPY jarvis_ai ./jarvis_ai
-RUN pip install --prefix=/install .
+# Files keep the permissions they had on the computer that built this; the app user must be able to read them.
+RUN chmod -R a+rX jarvis_ai && pip install --prefix=/install .
 
 FROM python:3.14-slim-bookworm
 
@@ -22,7 +23,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN useradd --system --uid 1000 --create-home app
 
 COPY --from=builder /install /install
-COPY jarvis_ai ./jarvis_ai
+COPY --from=builder /app/jarvis_ai ./jarvis_ai
 
 USER app
 

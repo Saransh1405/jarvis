@@ -2,13 +2,13 @@
 
 import copy
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
 from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
 
-TASK_FIELDS = frozenset({"title", "result", "error", "sources", "started_at", "finished_at", "status"})
+TASK_FIELDS = frozenset({"title", "result", "error", "sources", "started_at", "finished_at", "status", "check_at"})
 STEP_FIELDS = frozenset(
     {
         "status",
@@ -99,6 +99,12 @@ class InMemoryTasksStore:
             setattr(task, key, value)
         task.updated_at = _now()
         return True
+
+    async def claim_watching(self, now: datetime, lease: timedelta, limit: int) -> list[Task]:
+        due = [t for t in self._tasks.values() if t.status == "watching" and t.check_at and t.check_at <= now]
+        for task in due[:limit]:
+            task.check_at = now + lease
+        return [copy.deepcopy(t) for t in due[:limit]]
 
     async def update(self, task_id: str, **fields: Any) -> None:
         check_fields(fields, TASK_FIELDS)

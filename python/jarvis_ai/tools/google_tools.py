@@ -12,6 +12,8 @@ from jarvis_ai.tools.base import Tool
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.outside import outside_text
 
+WAIT_DAYS, MAX_WAIT_DAYS = 7, 30
+
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[str]]
 
 
@@ -140,12 +142,57 @@ async def _send_email(args: dict[str, Any], ctx: ToolContext) -> str:
     return f"Email sent to {', '.join(to)}."
 
 
+@_google_tool
+async def _wait_for_reply(args: dict[str, Any], ctx: ToolContext) -> str:
+    if not ctx.task_id:
+        return "Error: only a background task can wait. Ask the user to start this in Tasks."
+    try:
+        senders = gmail.clean_addresses(args.get("from") or [])
+    except ValueError as exc:
+        return f"Error: {exc}"
+    if not senders:
+        return "Error: say whose reply to wait for."
+    try:
+        days = min(max(int(args.get("days") or WAIT_DAYS), 1), MAX_WAIT_DAYS)
+    except (TypeError, ValueError):
+        days = WAIT_DAYS
+    status = await ctx.google.status(ctx.user_id)
+    if status["status"] != "active" or not status["gmail"]:
+        return "Error: Gmail isn’t connected. Connect Google in Apps."
+    ctx.wait = {"from": senders, "days": days}
+    return f"Waiting for a reply from {' or '.join(senders)}, for up to {days} days. Stop here; the task carries on when it comes."
+
+
 def _object(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": properties, "required": required}
 
 
 def _string(description: str) -> dict[str, str]:
     return {"type": "string", "description": description}
+
+
+def wait_tool() -> Tool:
+    """Only for background tasks: a chat can't sleep."""
+    return Tool(
+        name="wait_for_reply",
+        description=(
+            "Pause the task until someone answers by email, even for days. Use this, never search_email, whenever the "
+            "user wants something to happen when a person replies or responds. When the reply comes, the user is told, "
+            "shown the reply, and the task moves to 'Needs you', all automatically: never add a step or reminder for "
+            "that. Anything else the user wants done with the reply, such as answering it or summing it up, does need its "
+            "own step after this one, without a tool; those steps run once the reply is here."
+        ),
+        tier=Tier.SAFE,
+        parameters=_object(
+            {
+                "from": {"type": "array", "items": {"type": "string"},
+                         "description": "Email addresses. The first of them to reply ends the wait."},
+                "days": {"type": "integer", "description": f"Longest wait, 1 to {MAX_WAIT_DAYS}. Default {WAIT_DAYS}."},
+            },
+            ["from"],
+        ),
+        async_run=_wait_for_reply,
+    )
 
 
 def google_tools() -> list[Tool]:

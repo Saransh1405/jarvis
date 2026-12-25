@@ -9,10 +9,11 @@ const TABS: [TaskTone | "all", string][] = [
   ["all", "All"],
   ["wait", "Needs you"],
   ["run", "Working"],
+  ["sleep", "Waiting for a reply"],
   ["done", "Done"],
   ["fail", "Stopped"],
 ];
-export const STATUS_LABEL: Record<TaskTone, string> = { wait: "Needs you", run: "Working", done: "Done", fail: "Stopped" };
+export const STATUS_LABEL: Record<TaskTone, string> = { wait: "Needs you", run: "Working", sleep: "Waiting for a reply", done: "Done", fail: "Stopped" };
 
 export const statusLabel = (t: TaskItem): string => (t.status === "cancelled" ? "Cancelled" : STATUS_LABEL[taskTone(t.status)]);
 
@@ -42,12 +43,14 @@ export default function Tasks() {
   const shown = tab === "all" ? tasks : tasks.filter((t) => taskTone(t.status) === tab);
   const working = tasks.some((t) => isTaskWorking(t.status));
 
-  // Keep the list fresh while something is running.
+  const asleep = tasks.some((t) => t.status === "watching");
+
+  // Keep the list fresh while something is running, and now and then while a reply may come.
   useEffect(() => {
-    if (!working) return;
-    const timer = setInterval(() => void reload(), 3000);
+    if (!working && !asleep) return;
+    const timer = setInterval(() => void reload(), working ? 3000 : 30000);
     return () => clearInterval(timer);
-  }, [working, reload]);
+  }, [working, asleep, reload]);
 
   async function start(e: FormEvent) {
     e.preventDefault();

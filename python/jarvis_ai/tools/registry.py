@@ -10,7 +10,7 @@ from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.forget_all_memories import forget_all_memories_tool
 from jarvis_ai.tools.forget_memory import forget_memory_tool
 from jarvis_ai.tools.get_note import get_note_tool
-from jarvis_ai.tools.google_tools import google_tools
+from jarvis_ai.tools.google_tools import google_tools, wait_tool
 from jarvis_ai.tools.list_reminders import list_reminders_tool
 from jarvis_ai.tools.remember_fact import remember_fact_tool
 from jarvis_ai.tools.save_note import save_note_tool
@@ -56,8 +56,8 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.list_tools() if tool.name not in hidden]
 
 
-def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False) -> ToolRegistry:
-    """Registry with all built-in tools. Google, web and browser tools only when set up."""
+def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False) -> ToolRegistry:
+    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks."""
     registry = ToolRegistry()
     registry.register(calculator_tool())
     registry.register(save_note_tool())
@@ -75,6 +75,8 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
     if google:
         for tool in google_tools():
             registry.register(tool)
+        if tasks:
+            registry.register(wait_tool())
     if web:
         for tool in web_tools():
             registry.register(tool)

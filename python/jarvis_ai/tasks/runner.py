@@ -34,6 +34,7 @@ from jarvis_ai.tasks.planner import (
     parse_plan,
     plan_prompt,
 )
+from jarvis_ai.tasks.watch import FIRST_CHECK, REPLY_ASK, WAIT_TOOL, wait_ask
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.registry import ToolRegistry
 from jarvis_ai.user_settings.formatting import now_local_iso
@@ -76,6 +77,7 @@ _SOURCE_LABELS = {
     "search_email": "Your Gmail",
     "read_email": "Your Gmail",
     "send_email": "Your Gmail",
+    "wait_for_reply": "Your Gmail",
     "web_search": "The web",
     "read_page": "The web",
     **dict.fromkeys(BROWSER_TOOLS, "Its browser"),
@@ -104,7 +106,7 @@ def source_label(tool_name: str) -> str:
 
 @dataclass
 class StepOutcome:
-    status: str  # done | waiting | failed
+    status: str  # done | waiting (for the user) | watching (for an email) | failed
     output: str | None = None
     ask: dict[str, Any] | None = None
     tools_used: list[str] = field(default_factory=list)
@@ -212,7 +214,7 @@ class TaskRunner:
         task = await self._store.get(user_id, task_id)
         if task is not None and task.status == "waiting":
             await self._browsers.park(task_id)
-        elif task is None or task.status in FINAL_STATUSES:
+        elif task is None or task.status in (*FINAL_STATUSES, "watching"):
             await self._browsers.close(task_id, force=task is None or task.status == "cancelled")
 
     def is_interactive(self, tool_name: str) -> bool:
@@ -228,6 +230,8 @@ class TaskRunner:
             await self._store.transition(
                 task.id, ("waiting",), "failed", error=outcome.output, finished_at=_now()
             )
+        elif outcome.status == "watching":
+            await self._store.transition(task.id, ("waiting",), "watching", check_at=_now() + FIRST_CHECK)
         return outcome
 
     async def _carry_on(self, task: Task, step: TaskStep, bot: Bot) -> StepOutcome | None:
@@ -248,7 +252,10 @@ class TaskRunner:
         ctx = await self._tool_context(task, bot)
         with usage_scope("task_step", user_id=task.user_id, task_id=task.id, conversation_id=None, bot_id=bot.scope), usage_tally() as tally:
             try:
-                if step.tool:
+                if record.tool_name == REPLY_ASK:  # the user has seen the answer they waited for
+                    seen = record.arguments
+                    outcome = StepOutcome("done", f"{seen['from']} replied: {seen['subject']}\n\n{seen['message']}")
+                elif step.tool:
                     output = await self._registry.run(record.tool_name, record.arguments, ctx)
                     await self._log_tool(ctx, record.tool_name, record.arguments, output)
                     problem = tool_error(output)
@@ -269,8 +276,15 @@ class TaskRunner:
             except Exception as exc:
                 logger.exception("task %s step %s failed after approval", task.id, step.idx)
                 outcome = StepOutcome("failed", await self._why(task.user_id, exc))
+        outcome = self._asleep(task, outcome, ctx)
         await self._save_step(task, step, outcome, tally)
         return outcome
+
+    def _asleep(self, task: Task, outcome: StepOutcome, ctx: ToolContext) -> StepOutcome:
+        """The step asked to wait for an email, on its own or through the model."""
+        if outcome.status != "done" or ctx.wait is None:
+            return outcome
+        return StepOutcome("watching", ask=wait_ask(task, ctx.wait), tools_used=outcome.tools_used)
 
     async def reject(self, record: PendingActionRecord) -> None:
         task, step = await self._waiting_step(record)
@@ -316,6 +330,11 @@ class TaskRunner:
             task = await self._store.get(user_id, task_id)
             if task is None or task.status != "running":
                 return False  # cancelled, or another run moved it on
+            paused = task.waiting_step()
+            if paused is not None:  # an earlier run died between pausing the step and pausing the task
+                if (paused.ask or {}).get("tool_name") == WAIT_TOOL:
+                    return await self._store.transition(task_id, ("running",), "watching", check_at=_now() + FIRST_CHECK)
+                return await self._store.transition(task_id, ("running",), "waiting")
             step = next((s for s in task.steps if s.status in ("pending", "running")), None)
             if step is None:
                 return await self._finish(task)
@@ -330,6 +349,8 @@ class TaskRunner:
                 outcome = await self._execute(task, step, await self._tool_context(task, bot), bot)
             if outcome.status == "waiting":
                 return await self._store.transition(task_id, ("running",), "waiting")
+            if outcome.status == "watching":
+                return await self._store.transition(task_id, ("running",), "watching", check_at=_now() + FIRST_CHECK)
             if outcome.status == "failed":
                 return await self._store.transition(
                     task_id, ("running",), "failed", error=outcome.output, finished_at=_now()
@@ -351,6 +372,7 @@ class TaskRunner:
             except Exception as exc:
                 logger.exception("task %s step %s failed", task.id, step.idx)
                 outcome = StepOutcome("failed", await self._why(task.user_id, exc))
+        outcome = self._asleep(task, outcome, ctx)
         await self._save_step(task, step, outcome, tally)
         return outcome
 
@@ -490,13 +512,13 @@ class TaskRunner:
         if tally.cost_usd is not None:
             cost = (cost or Decimal(0)) + tally.cost_usd
         fields: dict[str, Any] = {
-            "status": outcome.status,
+            "status": "waiting" if outcome.status == "watching" else outcome.status,
             "calls": step.calls + tally.calls,
             "input_tokens": step.input_tokens + tally.input_tokens,
             "output_tokens": step.output_tokens + tally.output_tokens,
             "cost_usd": cost,
         }
-        if outcome.status == "waiting":
+        if outcome.status in ("waiting", "watching"):
             fields["action_id"] = (outcome.ask or {}).get("action_id")
             fields["ask"] = outcome.ask
         else:

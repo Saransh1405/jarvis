@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 from typing import Any
 
 import asyncpg
@@ -192,6 +193,25 @@ class TasksRepository:
             *values,
         )
         return result.endswith(" 1")
+
+    async def claim_watching(self, now: datetime, lease: timedelta, limit: int) -> list[Task]:
+        """Sleeping tasks that are due a look, put off by `lease` so no other worker takes them too."""
+        rows = await self._pool.fetch(
+            f"""
+            UPDATE tasks SET check_at = $2
+            WHERE id IN (
+                SELECT id FROM tasks WHERE status = 'watching' AND check_at <= $1
+                ORDER BY check_at LIMIT $3
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING {_TASK_COLUMNS}
+            """,
+            now,
+            now + lease,
+            limit,
+        )
+        steps = await self._steps_for([r["id"] for r in rows])
+        return [_task(r, steps.get(r["id"], [])) for r in rows]
 
     async def update(self, task_id: str, **fields: Any) -> None:
         check_fields(fields, TASK_FIELDS)
