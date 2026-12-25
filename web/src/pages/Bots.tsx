@@ -120,6 +120,7 @@ export default function Bots() {
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: "auto" }}>
                   <Link to={`/chat${link}`} className="btn go">Chat</Link>
                   <Link to={`/tasks${link}`} className="btn quiet">Give it a task</Link>
+                  <Link to={`/findings${link}`} className="btn quiet">What it found</Link>
                   <button className="btn quiet" onClick={() => { setOpen(open === b.id ? "" : b.id); setRemoving(""); }} aria-expanded={open === b.id}>Settings</button>
                 </div>
                 {open === b.id && (

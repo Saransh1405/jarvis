@@ -350,3 +350,93 @@ def test_routes() -> None:
         assert client.patch(bot, json={"rules": {"save_skills": "allow"}}, headers=me).status_code == 422
         choices = {r["id"]: r["choice"] for r in client.get("/api/v1/bots", headers=me).json()[0]["rules"]}
         assert (choices["send_email"], choices["save_skills"], choices["read_email"]) == ("never", "ask", "allow")
+
+
+def test_days_off_are_skipped() -> None:
+    every, friday = list(range(5)), datetime(2026, 12, 25, 1, 0, tzinfo=UTC)
+    skip = ["2026-12-25 Christmas", "2026-12-28"]
+    assert next_run(every, "08:00", "Asia/Kolkata", friday, skip) == datetime(2026, 12, 29, 2, 30, tzinfo=UTC)
+    weeks = [f"2027-01-{d:02}" for d in range(1, 32)]
+    assert next_run([4], "08:00", "UTC", datetime(2026, 12, 31, tzinfo=UTC), weeks) == datetime(2027, 2, 5, 8, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_a_routine_does_not_run_on_its_days_off() -> None:
+    w = SkillWorld()
+    skill = await w.skills.create("u", None, name="Brief", instructions="x", days=list(range(7)), at_time="08:00")
+    first, second = skill.next_run_at, skill.next_run_at + timedelta(days=1)
+    changed = await w.skills.update("u", skill.id, skip=[f"{first.date()} Holiday", f"{first.date()} Same day"])
+    assert changed.next_run_at == second and changed.skip == [f"{first.date()} Same day"]
+    assert await w.skills.fire_due(first + timedelta(minutes=1)) == 0
+    assert await w.skills.fire_due(second + timedelta(minutes=1)) == 1
+    assert any("have all passed" in text for _, text, _ in w.told) == (second.date() > first.date())
+    assert (await w.skills.update("u", skill.id, name="Renamed")).skip == changed.skip
+    assert (await w.skills.update("u", skill.id, days=None, at_time=None)).skip == []
+    with pytest.raises(SkillError):
+        await w.skills.update("u", skill.id, days=[0], at_time="08:00", skip=["2027-02-31"])
+
+
+@pytest.mark.asyncio
+async def test_holidays_come_only_from_what_the_page_says() -> None:
+    from datetime import date
+    from types import SimpleNamespace as NS
+
+    from jarvis_ai.skills.days_off import find_days_off
+
+    class Web:
+        async def search(self, user_id, query):
+            assert "2027" in query
+            return [NS(url="https://a.example"), NS(url="https://b.example")]
+
+        async def read(self, user_id, url):
+            return "Holidays 2027", "Closed" if url.endswith("a.example") else "26 January Republic Day, 26 March 2027 Good Friday"
+
+    class Model:
+        async def complete(self, message, system=None):
+            return '{"days": [{"date": "2027-03-26", "name": "Good Friday"}, {"date": "2027-01-26", "name": "Republic Day"}, {"date": "2027-08-15", "name": "Invented"}, "x"]}'
+
+    found = await find_days_off(Web(), Model(), "u", "NSE", date(2026, 12, 26))
+    assert found == {"days": ["2027-01-26 Republic Day", "2027-03-26 Good Friday"], "url": "https://b.example"}
+
+
+def test_looking_up_holidays_over_http() -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from jarvis_ai.skills.routes import router
+    from jarvis_ai.web.search import WebError
+
+    class Web:
+        broken = False
+
+        async def search(self, user_id, query):
+            if self.broken:
+                raise WebError("Search is down.")
+            return [SimpleNamespace(url="https://a.example")]
+
+        async def read(self, user_id, url):
+            return "Holidays", "Far off"
+
+    class Model:
+        async def complete(self, message, system=None):
+            return '{"days": []}'
+
+    async def settings(_user):
+        return SimpleNamespace(timezone="Asia/Kolkata")
+
+    w, app = SkillWorld(limits=True), FastAPI()
+    app.include_router(router)
+    state = app.state
+    state.web, state.bots, state.billing, state.skills = Web(), w.bots, w.billing, w.skills
+    state.user_settings, state.model_keys = SimpleNamespace(get=settings), None
+    state.orchestrator = SimpleNamespace(llm=Model())
+    with TestClient(app) as client:
+        ask = lambda about="NSE": client.post("/api/v1/skills/days-off", json={"about": about}, headers={"X-User-ID": "u"})
+        assert ask("x").status_code == 422
+        Web.broken = True
+        for _ in range(5):  # a failed search isn't counted
+            assert ask().status_code == 502
+        Web.broken = False
+        assert [ask().status_code for _ in range(4)] == [200, 200, 200, 402]  # three searches a day on Free
+        state.web = None
+        assert ask().status_code == 409

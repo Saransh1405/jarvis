@@ -450,8 +450,8 @@ export const deleteBot = (id: string) => request<null>("DELETE", `/api/v1/bots/$
 
 // ---------- skills and routines ----------
 
-/** days: 0 = Monday. time: HH:MM in the user's time zone. */
-export type Schedule = { days: number[]; time: string };
+/** days: 0 = Monday. time: HH:MM in the user's time zone. skip: days off, "2027-01-26 Republic Day". */
+export type Schedule = { days: number[]; time: string; skip: string[] };
 export type Skill = {
   id: string;
   bot_id: string | null;
@@ -473,7 +473,17 @@ export const createSkill = (skill: SkillFields & { bot_id: string | null }) => r
 export const updateSkill = (id: string, patch: Partial<SkillFields & { paused: boolean }>) =>
   request<Skill>("PATCH", `/api/v1/skills/${encodeURIComponent(id)}`, "Couldn’t save that skill.", patch);
 export const deleteSkill = (id: string) => request<null>("DELETE", `/api/v1/skills/${encodeURIComponent(id)}`, "Couldn’t delete that skill.");
+/** A list of holidays to approve; nothing is saved by this. */
+export const findDaysOff = (about: string) => request<{ days: string[]; url: string }>("POST", "/api/v1/skills/days-off", "Couldn’t look up those days.", { about });
 export const runSkill = (id: string) => request<TaskItem>("POST", `/api/v1/skills/${encodeURIComponent(id)}/run`, "Couldn’t start that skill.", {});
+
+// ---------- findings ----------
+
+export type Finding = { id: string; task_id: string; text: string; url: string; created_at: string };
+export type ReportItem = { task_id: string; title: string; finished_at: string | null; routine: boolean };
+export const fetchFindings = (botId = "") =>
+  request<{ reports: ReportItem[]; findings: Finding[] }>("GET", withBot("/api/v1/findings", botId), "Couldn’t load what this bot found.");
+export const deleteFinding = (id: string) => request<null>("DELETE", `/api/v1/findings/${encodeURIComponent(id)}`, "Couldn’t remove that.");
 
 // ---------- tasks ----------
 

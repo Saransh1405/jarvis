@@ -10,6 +10,7 @@ from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots.models import BotUnavailable
 from jarvis_ai.channels.base import OutboundMessage
 from jarvis_ai.skills.models import Skill, next_run
+from jarvis_ai.web.dates import parse_day
 from jarvis_ai.tasks.models import ACTIVE_STATUSES, StepSpec, Task
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,17 @@ RESULT_LIMIT = 3000
 
 class SkillError(Exception):
     """Worded for the user."""
+
+
+def tidy_days(skip: list[str]) -> list[str]:
+    """One entry per real day, in order. Raises SkillError."""
+    days: dict[str, str] = {}
+    for entry in skip:
+        text = " ".join(entry.split())[:80]
+        if parse_day(text) is None:
+            raise SkillError(f"“{text}” isn’t a day I understand. Write it like 2027-01-26.")
+        days[text[:10]] = text
+    return [days[day] for day in sorted(days)]
 
 
 def _now() -> datetime:
@@ -45,7 +57,7 @@ class Skills:
             zone, now = await self._zone(user_id), _now()
             for i, s in enumerate(skills):
                 if s.is_routine and s.next_run_at and s.next_run_at > now:
-                    right = next_run(s.days, s.at_time, zone, now)
+                    right = next_run(s.days, s.at_time, zone, now, s.skip)
                     if right != s.next_run_at and await self._store.advance(s, right):
                         skills[i] = replace(s, next_run_at=right)
         return skills
@@ -67,6 +79,7 @@ class Skills:
         steps: list[str] | None = None,
         days: list[int] | None = None,
         at_time: str | None = None,
+        skip: list[str] | None = None,
     ) -> Skill:
         scope = (await self._bots.resolve(user_id, bot_id)).scope
         if len(await self._store.list(user_id)) >= MAX_SKILLS:
@@ -75,7 +88,7 @@ class Skills:
         fields = {"name": name, "instructions": instructions, "steps": steps or []}
         if days and at_time:
             await self._check_room(user_id)
-            fields |= await self._schedule(user_id, days, at_time)
+            fields |= await self._schedule(user_id, days, at_time, skip or [])
         return await self._store.create(user_id, scope, **fields)
 
     async def update(self, user_id: str, skill_id: str, **fields) -> Skill:
@@ -84,17 +97,18 @@ class Skills:
         if "name" in fields:
             await self._check_name(user_id, skill.bot_id, fields["name"], skill.id)
         days, at_time = fields.pop("days", skill.days), fields.pop("at_time", skill.at_time)
+        skip = tidy_days(fields.pop("skip", None) or []) if "skip" in fields else skill.skip
         paused = fields.get("paused", skill.paused)
         if not (days and at_time):
-            fields |= {"days": None, "at_time": None, "next_run_at": None, "paused": False, "failures": 0, "last_error": None}
+            fields |= {"days": None, "at_time": None, "skip": [], "next_run_at": None, "paused": False, "failures": 0, "last_error": None}
         elif not paused:
             if skill.paused or not skill.is_routine:
                 await self._check_room(user_id, skill.id)
                 fields |= {"failures": 0, "last_error": None}
-            if skill.paused or (days, at_time) != (skill.days, skill.at_time):
-                fields |= await self._schedule(user_id, days, at_time)
+            if skill.paused or (days, at_time, skip) != (skill.days, skill.at_time, skill.skip):
+                fields |= await self._schedule(user_id, days, at_time, skip)
         else:
-            fields |= {"days": days, "at_time": at_time, "next_run_at": None}
+            fields |= {"days": days, "at_time": at_time, "skip": skip, "next_run_at": None}
         await self._store.update(skill.id, **fields)
         return await self._require(user_id, skill_id)
 
@@ -118,9 +132,10 @@ class Skills:
         active = [s for s in await self._store.list(user_id) if s.is_routine and not s.paused and s.id != own_id]
         await self._billing.check_routines(user_id, len(active))
 
-    async def _schedule(self, user_id: str, days: list[int], at_time: str) -> dict:
-        days = sorted(set(days))
-        return {"days": days, "at_time": at_time, "next_run_at": next_run(days, at_time, await self._zone(user_id), _now())}
+    async def _schedule(self, user_id: str, days: list[int], at_time: str, skip: list[str]) -> dict:
+        days, skip = sorted(set(days)), tidy_days(skip)
+        when = next_run(days, at_time, await self._zone(user_id), _now(), skip)
+        return {"days": days, "at_time": at_time, "skip": skip, "next_run_at": when}
 
     async def _zone(self, user_id: str) -> str:
         return (await self._settings.get(user_id)).timezone or "UTC" if self._settings is not None else "UTC"
@@ -157,9 +172,9 @@ class Skills:
     async def _fire(self, skill: Skill, now: datetime) -> bool:
         # Move the schedule on first: a crash then skips one run instead of doing it twice.
         zone = await self._zone(skill.user_id)
-        if not await self._store.advance(skill, next_run(skill.days, skill.at_time, zone, now)):
+        if not await self._store.advance(skill, next_run(skill.days, skill.at_time, zone, now, skill.skip)):
             return False
-        if next_run(skill.days, skill.at_time, zone, skill.next_run_at - timedelta(seconds=1)) != skill.next_run_at:
+        if next_run(skill.days, skill.at_time, zone, skill.next_run_at - timedelta(seconds=1), skill.skip) != skill.next_run_at:
             return False  # the user changed time zone since this was planned
         if now - skill.next_run_at > TOO_LATE:
             await self._store.update(skill.id, last_error="Skipped once, because Jarvis was offline at that time.")
@@ -167,6 +182,8 @@ class Skills:
         if (await self._bots.resolve(skill.user_id, skill.bot_id)).paused:
             await self._store.update(skill.id, last_error="Skipped, because its bot is paused.")
             return False
+        if skill.skip and max(skill.skip)[:10] < now.date().isoformat():  # told once per list
+            await self._tell(skill, "The days off you gave me have all passed. Add the next ones in Skills.", f"skip:{max(skill.skip)[:10]}")
         last = await self.tasks.get(skill.user_id, skill.last_task_id) if skill.last_task_id else None
         if last is not None and last.status in ACTIVE_STATUSES:
             why = "Skipped, because the last run is still waiting for your OK." if last.status == "waiting" else (
@@ -192,7 +209,7 @@ class Skills:
             await self._store.update(skill.id, failures=0, last_error=None)
             text = task.result or "Done."
             text = text if len(text) <= RESULT_LIMIT else text[:RESULT_LIMIT].rstrip() + "… Open Tasks to read the rest."
-            await self._tell(skill, text, f"{task.id}:done")
+            await self._tell(skill, text, f"{task.id}:done", rich=True)
         elif task.status == "waiting":
             waiting = task.waiting_step()
             ask = (waiting.ask or {}).get("tool_name", "something") if waiting else "something"
@@ -211,14 +228,14 @@ class Skills:
             await self._store.update(skill.id, **fields)
             await self._tell(skill, text, f"{task.id}:failed:{failures}")
 
-    async def _tell(self, skill: Skill, text: str, key: str) -> None:
+    async def _tell(self, skill: Skill, text: str, key: str, rich: bool = False) -> None:
         if self._notifier is None:
             return
         try:  # the user chose this time, so quiet hours don't apply
             await self._notifier.notify(
                 skill.user_id,
                 "routine",
-                OutboundMessage(text=f"{skill.name}\n{text}", format="plain"),
+                OutboundMessage(text=f"{skill.name}\n{text}", format="rich" if rich else "plain"),
                 dedupe_key=f"routine:{skill.id}:{key}",
                 bypass_quiet_hours=True,
                 ref_id=skill.last_task_id,

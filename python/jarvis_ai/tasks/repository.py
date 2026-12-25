@@ -161,6 +161,20 @@ class TasksRepository:
         steps = await self._steps_for([r["id"] for r in rows])
         return [_task(r, steps.get(r["id"], [])) for r in rows]
 
+    async def reports(self, user_id: str, bot_id: str | None, limit: int = 30) -> list[Task]:
+        """Finished open-ended tasks, newest first, without their steps."""
+        rows = await self._pool.fetch(
+            f"""
+            SELECT {_TASK_COLUMNS} FROM tasks
+            WHERE user_id = $1 AND bot_id IS NOT DISTINCT FROM $2 AND status = 'done' AND goal IS NOT NULL
+            ORDER BY finished_at DESC LIMIT $3
+            """,
+            user_id,
+            bot_id,
+            limit,
+        )
+        return [_task(r, []) for r in rows]
+
     async def _steps_for(self, task_ids: list[str]) -> dict[str, list[TaskStep]]:
         if not task_ids:
             return {}

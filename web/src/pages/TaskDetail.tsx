@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import TaskAsk from "../components/TaskAsk";
-import { Bar, Chip, ErrorNote, Linked, Loading, Toast } from "../components/ui";
+import { Bar, Chip, ErrorNote, Loading, Report, Toast } from "../components/ui";
 import {
   cancelTask,
   createSkill,
@@ -20,6 +20,8 @@ import { useLoad, useToast } from "../lib/hooks";
 import { statusLabel, workSteps } from "./Tasks";
 
 const TIER_LABEL: Record<ModelTier, string> = { big: "Bigger model", small: "Smaller model", none: "No AI" };
+
+const REPEATS = { never: [], weekdays: [0, 1, 2, 3, 4], daily: [0, 1, 2, 3, 4, 5, 6], weekly: [0] } as const;
 
 function stepState(s: TaskStepItem, asleep: boolean): { cls: string; label: string } {
   switch (s.status) {
@@ -45,6 +47,8 @@ export default function TaskDetail() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [repeat, setRepeat] = useState<keyof typeof REPEATS>("never");
+  const [at, setAt] = useState("09:00");
   const { toast, show } = useToast();
   const working = t ? isTaskWorking(t.status) : false;
 
@@ -81,7 +85,11 @@ export default function TaskDetail() {
       await reload();
     } catch (e) {
       if (e instanceof UnauthorizedError) signOut();
-      else setActionError(e instanceof Error ? e.message : "That didn’t work.");
+      else {
+        const why = e instanceof Error ? e.message : "That didn’t work.";
+        setActionError(why);
+        show(why); // the button may be far below the note
+      }
     } finally {
       setBusy(false);
     }
@@ -148,7 +156,8 @@ export default function TaskDetail() {
           {(t.status === "done" || t.status === "cancelled") && t.result && (
             <section className="card page" style={{ background: t.status === "done" ? "var(--green-soft)" : undefined, boxShadow: "none" }}>
               <h2>{t.status === "done" ? "Done" : "Stopped"}</h2>
-              <p style={{ marginTop: 6, whiteSpace: "pre-wrap" }}><Linked text={t.result} /></p>
+              <div style={{ marginTop: 8 }}><Report text={t.result} /></div>
+              {t.goal && t.status === "done" && <Link to={`/findings${t.bot_id ? `?bot=${encodeURIComponent(t.bot_id)}` : ""}`} className="btn quiet" style={{ marginTop: 16 }}>What I’ll remember</Link>}
             </section>
           )}
 
@@ -209,15 +218,27 @@ export default function TaskDetail() {
           {t.status === "done" && !t.skill_id && steps.length > 0 && (
             <section className="card">
               <h2>Do this again?</h2>
-              <p className="muted small" style={{ margin: "6px 0 14px" }}>{t.goal ? "Save it as a skill to run it again with one tap, or put it on a schedule." : "A skill repeats these steps without planning them again, which costs less. You can also put it on a schedule."}</p>
+              <p className="muted small" style={{ margin: "6px 0 14px" }}>{t.goal ? "Put it on a schedule and I’ll send you what’s new each time. Or save it and run it when you like." : "A skill repeats these steps without planning them again, which costs less. You can also put it on a schedule."}</p>
+              {!saved && (
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
+                  <select className="field" style={{ width: "auto" }} aria-label="When to run it" value={repeat} onChange={(e) => setRepeat(e.target.value as keyof typeof REPEATS)}>
+                    <option value="never">Only when I ask</option>
+                    <option value="weekdays">Every weekday</option>
+                    <option value="daily">Every day</option>
+                    <option value="weekly">Every Monday</option>
+                  </select>
+                  {repeat !== "never" && <input className="field" style={{ width: "auto" }} type="time" aria-label="Start time" value={at} onChange={(e) => setAt(e.target.value.slice(0, 5))} />}
+                  {repeat !== "never" && t.goal && <p className="muted small">It starts at this time. The report can take a few minutes, so pick a time a little before you need it.</p>}
+                </div>
+              )}
               {saved ? (
                 <Link to="/skills" className="btn ink">Saved. See it in Skills</Link>
               ) : (
-                <button className="btn go" disabled={busy} onClick={() => act(async () => {
-                  await createSkill({ name: t.title.slice(0, 80), instructions: t.request, steps: t.goal ? [] : steps.slice(0, 6).map((s) => s.name), schedule: null, bot_id: t.bot_id });
+                <button className="btn go" disabled={busy || (repeat !== "never" && !at)} onClick={() => act(async () => {
+                  await createSkill({ name: t.title.slice(0, 80), instructions: t.request, steps: t.goal ? [] : steps.slice(0, 6).map((s) => s.name), schedule: REPEATS[repeat].length ? { days: [...REPEATS[repeat]], time: at, skip: [] } : null, bot_id: t.bot_id });
                   setSaved(true);
                 })}>
-                  Save as a skill
+                  {repeat === "never" ? "Save as a skill" : "Put it on schedule"}
                 </button>
               )}
             </section>

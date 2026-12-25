@@ -153,6 +153,9 @@ let tasks: TaskItem[] = [
   task("rival", "What rivals launched this week", "running", ago(3 * MIN),
     [step("Plan the work", "big", 1900), step("Search the web for “planner app launch this week”", "small", 3100, "done", "web_search"), step("Read news.example.com/planner-apps", "small", 4200, "done", "read_page"), step("Read blog.example.com/release-notes", "small", 4600, "running", "read_page")],
     { bot_id: "launch", sources: ["The web"], goal: { done_when: ["At least 3 launches from the last 7 days", "A date and a link for each one", "Signs of what people liked"], limit_inr: 10, stopped: null } }),
+  task("rivalold", "What rivals launched last week", "done", ago(26 * 60 * MIN),
+    [step("Plan the work", "big", 1900), step("Search the web for “planner app launch”", "small", 3100, "done", "web_search"), step("Read news.example.com/daybook", "small", 4200, "done", "read_page")],
+    { bot_id: "launch", finished_at: ago(26 * 60 * MIN), sources: ["The web"], goal: { done_when: ["Launches with dates and links"], limit_inr: 10, stopped: null }, result: "### What’s new\n\n1. **Daybook added shared lists** on 21 December.\n   - People liked that a list can be shared without an account.\n   - Source: [Daybook news](https://news.example.com/daybook)\n\n### A post you could write\n\n- Shared lists or a group chat: which one gets the shopping done?" }),
   task("goa", "Plan the Goa trip for March", "running", ago(2 * MIN),
     [step("Plan the steps", "big", 1900), step("Compare train times", "small", 820, "running", "web_search"), step("Check your calendar", "none", 0, "pending"), step("Draft the itinerary", "small", 1450, "pending")],
     { sources: ["Train timetables for Bangalore to Goa", "Memory: you’d rather take the train"] }),
@@ -190,8 +193,8 @@ const skill = (id: string, name: string, instructions: string, more: Partial<Ski
   return { ...s, next_run_at: nextRun(s.schedule, s.paused) };
 };
 let skills: Skill[] = [
-  skill("sk-bills", "Bills due this week", "Find bills in my email that are due in the next 7 days. List each one with its amount and date.", { steps: ["Search mail for bills", "List the due dates"], schedule: { days: [0], time: "09:00" }, runs: 6, last_run_at: ago(DAY + 60 * MIN), last_task_id: "bills" }),
-  skill("sk-inbox", "Sum up unread email", "Read my unread email and tell me what matters, in at most 8 lines.", { bot_id: "inbox", schedule: { days: [0, 1, 2, 3, 4], time: "08:00" }, runs: 14, last_run_at: ago(2 * DAY), last_error: "Skipped, because its bot is paused." }),
+  skill("sk-bills", "Bills due this week", "Find bills in my email that are due in the next 7 days. List each one with its amount and date.", { steps: ["Search mail for bills", "List the due dates"], schedule: { days: [0], time: "09:00", skip: [] }, runs: 6, last_run_at: ago(DAY + 60 * MIN), last_task_id: "bills" }),
+  skill("sk-inbox", "Sum up unread email", "Read my unread email and tell me what matters, in at most 8 lines.", { bot_id: "inbox", schedule: { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] }, runs: 14, last_run_at: ago(2 * DAY), last_error: "Skipped, because its bot is paused." }),
   skill("sk-launch", "Launch checklist", "Go through the launch checklist and tell me what is still open and who owns it.", { bot_id: "launch", runs: 3, last_run_at: ago(3 * DAY) }),
 ];
 
@@ -380,6 +383,11 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 const fail = (status: number, message: string) => json({ error: { message } }, status);
 const nothing = () => new Response(null, { status: 204 });
 
+let findings = [
+  { id: "f1", bot_id: "launch", task_id: "rivalold", text: "Daybook, a planner app, launched shared lists on 21 December.", url: "https://news.example.com/daybook", created_at: ago(26 * 60 * MIN) },
+  { id: "f2", bot_id: "launch", task_id: "rivalold", text: "Suggested a post comparing shared lists with group chats.", url: "", created_at: ago(26 * 60 * MIN) },
+];
+
 /** Stands in for fetch(): answers any /api/v1 call from the sample data above. */
 export async function hardcodedFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const url = new URL(input, window.location.origin);
@@ -426,6 +434,17 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       const bot = scopeOf(url.searchParams.get("bot_id"));
       return json(memories.filter((m) => m.bot_id === bot && (!kind || m.kind === kind) && m.content.toLowerCase().includes(q)));
+    }
+    case "findings": {
+      if (method === "DELETE") {
+        findings = findings.filter((f) => f.id !== id);
+        return nothing();
+      }
+      const bot = scopeOf(url.searchParams.get("bot_id"));
+      return json({
+        reports: tasks.filter((t) => t.goal && t.status === "done" && t.bot_id === bot).map((t) => ({ task_id: t.id, title: t.title, finished_at: t.finished_at, routine: t.source === "routine" })),
+        findings: findings.filter((f) => f.bot_id === bot),
+      });
     }
     case "channels":
       if (action === "link") {
@@ -490,6 +509,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
     }
     case "skills": {
       if (!id && method === "GET") return json(skills);
+      if (id === "days-off") return json({ days: ["2027-01-26 Republic Day", "2027-03-26 Good Friday"], url: "https://exchange.example.com/holidays" });
       const old = skills.find((s) => s.id === id);
       if (id && !old) return fail(404, "That skill doesn’t exist any more.");
       if (method === "DELETE") {

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Chip, ErrorNote, Loading, Toast } from "../components/ui";
-import { createSkill, deleteSkill, fetchBots, fetchSettings, fetchSkills, PlanLimitError, runSkill, updateSettings, updateSkill, type Bot, type Schedule, type Skill, type SkillFields } from "../lib/api";
+import { createSkill, deleteSkill, fetchBots, fetchSettings, findDaysOff, fetchSkills, PlanLimitError, runSkill, updateSettings, updateSkill, type Bot, type Schedule, type Skill, type SkillFields } from "../lib/api";
 import { when } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
 
@@ -22,10 +22,14 @@ const clock = (time: string) => {
   const [h = 0, m = 0] = time.split(":").map(Number);
   return new Date(2000, 0, 1, h, m).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 };
-function scheduleText({ days, time }: Schedule): string {
+const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
+const dayOff = (d: string) => `${new Date(`${d.slice(0, 10)}T12:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}${d.slice(10)}`;
+
+function scheduleText({ days, time, skip }: Schedule): string {
   const key = [...days].sort().join("");
   const which = key === "0123456" ? "Every day" : key === "01234" ? "Every weekday" : key === "56" ? "Weekends" : [...days].sort().map((d) => DAYS[d]).join(", ");
-  return `${which}, ${clock(time)}`;
+  const off = skip.filter((d) => d.slice(0, 10) >= today()).length;
+  return `${which}, ${clock(time)}${off ? `, except ${off} day${off === 1 ? "" : "s"} off` : ""}`;
 }
 
 export default function Skills() {
@@ -193,11 +197,12 @@ function SkillForm({ start, bots, busy, onSave, onCancel }: FormProps) {
   const [scheduled, setScheduled] = useState(!!start?.schedule);
   const [days, setDays] = useState(start?.schedule?.days ?? [0, 1, 2, 3, 4]);
   const [time, setTime] = useState(start?.schedule?.time ?? "08:00");
+  const [skip, setSkip] = useState(start?.schedule?.skip ?? []);
   const stepList = steps.split("\n").map((s) => s.trim()).filter(Boolean);
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    void onSave({ name: name.trim(), instructions: instructions.trim(), steps: stepList, schedule: scheduled ? { days, time } : null }, botId || null);
+    void onSave({ name: name.trim(), instructions: instructions.trim(), steps: stepList, schedule: scheduled ? { days, time, skip } : null }, botId || null);
   }
 
   return (
@@ -236,6 +241,7 @@ function SkillForm({ start, bots, busy, onSave, onCancel }: FormProps) {
             <span className="lbl">Time, in the time zone from Settings</span>
             <input className="field" type="time" required value={time} onChange={(e) => setTime(e.target.value.slice(0, 5))} />
           </label>
+          <DaysOff skip={skip} setSkip={setSkip} />
         </>
       )}
       <details open={stepList.length > 0 || undefined}>
@@ -248,5 +254,64 @@ function SkillForm({ start, bots, busy, onSave, onCancel }: FormProps) {
         <button className="btn quiet" type="button" onClick={onCancel}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+const addDays = (old: string[], more: string[]) => [...new Map([...old, ...more].map((d) => [d.slice(0, 10), d])).values()].sort();
+
+function DaysOff({ skip, setSkip }: { skip: string[]; setSkip: (days: string[]) => void }) {
+  const [day, setDay] = useState("");
+  const [about, setAbout] = useState("");
+  const [found, setFound] = useState<{ days: string[]; url: string } | null>(null);
+  const [looking, setLooking] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function look() {
+    setLooking(true);
+    setProblem("");
+    setFound(null);
+    try {
+      const list = await findDaysOff(about.trim());
+      if (list.days.length) setFound(list);
+      else setProblem("I couldn’t find a list I trust. Try other words, or add the days yourself.");
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "Couldn’t look up those days.");
+    } finally {
+      setLooking(false);
+    }
+  }
+
+  return (
+    <details open={skip.length > 0 || undefined}>
+      <summary style={{ cursor: "pointer", lineHeight: "44px" }}>Days off (optional)</summary>
+      <div style={{ display: "grid", gap: 12 }}>
+        {skip.map((d) => (
+          <div key={d} className="between" style={{ flexWrap: "nowrap", gap: 10 }}>
+            <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{dayOff(d)}</span>
+            <button type="button" className="btn quiet" style={{ flex: "none" }} aria-label={`Remove ${dayOff(d)}`} onClick={() => setSkip(skip.filter((x) => x !== d))}>Remove</button>
+          </div>
+        ))}
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <input className="field" style={{ flex: "1 1 160px", width: "auto" }} type="date" aria-label="A day off" min={today()} value={day} onChange={(e) => setDay(e.target.value)} />
+          <button type="button" className="btn quiet" disabled={!day} onClick={() => { setSkip(addDays(skip, [day])); setDay(""); }}>Add day</button>
+        </div>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <input className="field" style={{ flex: "1 1 160px", width: "auto" }} aria-label="Look up holidays for" placeholder="NSE stock market" maxLength={100} value={about} onChange={(e) => setAbout(e.target.value)} />
+          <button type="button" className="btn quiet" disabled={looking || about.trim().length < 2} onClick={() => void look()}>{looking ? "Looking…" : "Find holidays"}</button>
+        </div>
+        {problem && <p role="alert" className="error">{problem}</p>}
+        {found && (
+          <div className="card" style={{ background: "#e9eef8", boxShadow: "none" }}>
+            <h3>Is this list right?</h3>
+            <ul style={{ margin: "8px 0", paddingLeft: 20 }}>{found.days.map((d) => <li key={d}>{dayOff(d)}</li>)}</ul>
+            <p className="small muted" style={{ marginBottom: 12, overflowWrap: "anywhere" }}>From <a href={found.url} target="_blank" rel="noopener noreferrer">{found.url}</a>. Check it before you add it.</p>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <button type="button" className="btn ink" onClick={() => { setSkip(addDays(skip, found.days)); setFound(null); }}>Add these {found.days.length} days</button>
+              <button type="button" className="btn quiet" onClick={() => setFound(null)}>Don’t add</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </details>
   );
 }

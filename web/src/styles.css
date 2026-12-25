@@ -139,6 +139,12 @@ label.lbl { display: block; margin-bottom: 6px; font-weight: 600; }
 .chat-toggle { display: none; }
 @media (max-width: 860px) { .chat-toggle { display: inline-flex; } }
 .preview-note { margin: 18px 0 0; padding: 10px 16px; border-radius: 14px; background: #fff4d6; color: #5c4300; font-size: 15px; display: inline-block; }
+.report { overflow-wrap: anywhere; }
+.report > * + * { margin-top: 8px; }
+.report h3 { font-family: var(--display); font-size: 20px; margin-top: 18px; }
+.report h3:first-child { margin-top: 0; }
+.report .bullet { display: flex; gap: 8px; }
+.report .bullet > span:last-child { min-width: 0; }
 .steps { list-style: none; margin: 0; padding: 0; }
 .steps li { position: relative; display: flex; gap: 16px; align-items: center; padding: 10px 0; overflow-wrap: anywhere; }
 .dot { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 2px solid #b9c4de; display: grid; place-items: center; background: #fff; }

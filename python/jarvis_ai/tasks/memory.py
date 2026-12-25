@@ -87,6 +87,11 @@ class InMemoryTasksStore:
         rows.sort(key=lambda t: t.created_at, reverse=True)
         return [copy.deepcopy(t) for t in rows[:limit]]
 
+    async def reports(self, user_id: str, bot_id: str | None, limit: int = 30) -> list[Task]:
+        done = await self.list_for_user(user_id, "done", len(self._tasks))
+        rows = [t for t in done if t.bot_id == bot_id and t.goal is not None]
+        return sorted(rows, key=lambda t: t.finished_at, reverse=True)[:limit]
+
     async def transition(
         self, task_id: str, from_statuses: Iterable[str], to: str, **fields: Any
     ) -> bool:

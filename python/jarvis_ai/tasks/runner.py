@@ -164,6 +164,7 @@ class TaskRunner:
         billing=None,
         bots=None,
         skills=None,
+        findings=None,
         browsers=None,
         max_turns: int = DEFAULT_MAX_TURNS,
         usd_inr: float = 88,
@@ -186,6 +187,7 @@ class TaskRunner:
         self._billing = billing
         self._bots = bots
         self._skills = skills
+        self._findings = findings
         self._browsers = browsers
         self._max_turns = max_turns
         self._goals = GoalRun(self, Decimal(str(usd_inr)))
@@ -415,7 +417,9 @@ class TaskRunner:
         if plan.title and task.skill_id is None:
             await self._store.update(task.id, title=plan.title)
         if plan.done_when:
-            await self._store.update(task.id, goal=new_goal(plan.done_when, bot.run_limit_inr))
+            known, last = await self._goals.known(task, ctx.timezone)
+            goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or plan.since)
+            await self._store.update(task.id, goal=goal)
             return StepOutcome("done", "Set the goal.")
         await self._store.add_steps(task.id, plan.steps)
         count = len(plan.steps)
@@ -626,6 +630,7 @@ class TaskRunner:
             web=self._web,
             billing=self._billing,
             skills=self._skills,
+            findings=self._findings,
             bot_scope=bot.scope,
             rules=bot.rules,
             hidden=frozenset() if browser is not None else frozenset(BROWSER_TOOLS),

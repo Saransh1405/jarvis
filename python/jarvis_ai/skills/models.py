@@ -1,5 +1,6 @@
 """A skill: instructions a bot can follow again. With days and a time it is also a routine."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 
@@ -18,6 +19,7 @@ class Skill:
     steps: list[str] = field(default_factory=list)  # empty = plan again on every run
     days: list[int] | None = None  # 0 = Monday
     at_time: str | None = None  # HH:MM, the user's time
+    skip: list[str] = field(default_factory=list)  # days it doesn't run: "2027-01-26 Republic Day"
     paused: bool = False
     next_run_at: datetime | None = None
     last_run_at: datetime | None = None
@@ -39,14 +41,15 @@ class Skill:
         return f"{days} at {self.at_time}{', paused' if self.paused else ''}"
 
 
-def next_run(days: list[int], at_time: str, tz_name: str, now: datetime) -> datetime:
-    """The first matching local time after now."""
+def next_run(days: list[int], at_time: str, tz_name: str, now: datetime, skip: Iterable[str] = ()) -> datetime:
+    """The first matching local time after now that isn't on a day to skip."""
     zone = resolve_zone(tz_name)
     clock = time.fromisoformat(at_time)
     today = now.astimezone(zone).date()
-    for ahead in range(8):
+    off = {day[:10] for day in skip}
+    for ahead in range(8 + 7 * len(off)):
         day = today + timedelta(days=ahead)
         moment = datetime.combine(day, clock, tzinfo=zone).astimezone(timezone.utc)
-        if day.weekday() in days and moment > now:
+        if day.weekday() in days and moment > now and day.isoformat() not in off:
             return moment
     raise ValueError("Pick at least one day.")

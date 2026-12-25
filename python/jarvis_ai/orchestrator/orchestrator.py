@@ -145,6 +145,7 @@ class Orchestrator:
         web=None,
         billing=None,
         bots=None,
+        findings=None,
         skills=None,
         browsers=None,
     ) -> None:
@@ -168,6 +169,7 @@ class Orchestrator:
         self._billing = billing
         self._bots = bots
         self._skills = skills
+        self._findings = findings
         self._browsers = browsers
 
     @property
@@ -230,6 +232,7 @@ class Orchestrator:
             web=self._web,
             billing=self._billing,
             skills=self._skills,
+            findings=self._findings,
             bot_scope=bot.scope,
             rules=bot.rules,
         )

@@ -99,6 +99,7 @@ class ToolContext:
     web: Any | None = None  # WebService, when set up
     billing: Any | None = None  # Billing, for daily limits
     skills: Any | None = None  # Skills service
+    findings: Any | None = None  # what its bots found in earlier tasks
     bot_scope: str | None = None  # whose skills; None = the main bot
     rules: dict[str, str] = field(default_factory=dict)  # what this bot may do without asking
     hidden: frozenset[str] = frozenset()  # tools the user's plan doesn't have

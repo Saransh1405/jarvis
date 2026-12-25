@@ -9,6 +9,8 @@ _FENCE = re.compile(r"```(?:[a-zA-Z0-9_+-]+)?\n?(.*?)```", re.DOTALL)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 _LINK = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
+_HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
+_BULLET = re.compile(r"^([ \t]*)[-*][ \t]+", re.MULTILINE)
 _ITALIC = re.compile(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)")
 
 
@@ -37,6 +39,8 @@ def render_telegram_html(text: str) -> str:
         lambda m: f'<a href="{html.escape(m.group(2), quote=True)}">{m.group(1)}</a>',
         escaped,
     )
+    escaped = _HEADING.sub(lambda m: f"**{m.group(1).replace('**', '')}**", escaped)
+    escaped = _BULLET.sub(r"\1• ", escaped)
     escaped = _BOLD.sub(r"<b>\1</b>", escaped)
     escaped = _ITALIC.sub(r"<i>\1</i>", escaped)
 

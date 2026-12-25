@@ -9,6 +9,7 @@ import pytest
 
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.bots import Bot
+from jarvis_ai.findings import InMemoryFindings
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
 from jarvis_ai.llm.patience import patiently
 from jarvis_ai.llm.stub import StubLLMProvider
@@ -21,7 +22,7 @@ from jarvis_ai.tasks.planner import parse_plan
 from jarvis_ai.tasks.routes import task_out
 from jarvis_ai.tools.registry import build_default_registry
 from jarvis_ai.web.page import page_links
-from jarvis_ai.web.search import SearchResult
+from jarvis_ai.web.search import SearchResult, WebError
 
 USER = "u"
 PAGE = "https://rival.example/news"
@@ -32,8 +33,9 @@ def act(name: str, **args) -> AgentTurn:
     return AgentTurn(tool_calls=[ToolCall(id="c", name=name, arguments=args)])
 
 
-def finish(result: str) -> AgentTurn:
-    return act("finish", result=result)
+def finish(result: str, *findings) -> AgentTurn:
+    """findings: (text, date, url)"""
+    return act("finish", result=result, findings=[dict(zip(("text", "date", "url"), f)) for f in findings])
 
 
 class LLM(StubLLMProvider):
@@ -44,6 +46,8 @@ class LLM(StubLLMProvider):
         self.turns, self.checks, self.tokens = list(turns), list(checks), tokens
         self.seen: list[str] = []
         self.writes = 0
+        self.findings: list[dict] = []
+        self.remembered: list[str] = []
 
     @property
     def model(self) -> str:
@@ -60,6 +64,9 @@ class LLM(StubLLMProvider):
             return json.dumps({"missing": self.checks.pop(0) if self.checks else []})
         if "take notes" in system:
             return "- 21 December: voice mode launched"
+        if "should remember" in system:
+            self.remembered.append(message)
+            return json.dumps({"findings": self.findings})
         self.writes += 1
         return "Written from notes."
 
@@ -101,10 +108,11 @@ class World:
     def __init__(self, llm, bots=None) -> None:
         self.llm, self.web, self.notes = llm, Web(), InMemoryNotesStore()
         llm.meter = InMemoryUsageMeter()
+        self.findings = InMemoryFindings()
         self.store, self.pending = InMemoryTasksStore(), InMemoryPendingActionsStore()
         self.runner = TaskRunner(
             self.store, planner_llm=llm, registry=build_default_registry(web=True), pending_actions=self.pending,
-            web=self.web, notes=self.notes, bots=bots or Bots(),
+            web=self.web, notes=self.notes, bots=bots or Bots(), findings=self.findings,
         )
         self.dispatch = InlineDispatcher(self.runner)
         self.tasks = TaskService(self.store, self.runner, self.pending, self.dispatch)
@@ -121,9 +129,9 @@ class World:
 @pytest.mark.asyncio
 async def test_works_until_the_goal_is_met() -> None:
     w = World(LLM([act("web_search", query="rival news"), act("read_page", url=PAGE),
-                   finish(f"Voice mode, [21 December]({PAGE})")]))
+                   finish("Voice mode is out.", ("Voice mode launched", "2026-12-21", PAGE))]))
     task = await w.start()
-    assert task.status == "done" and task.result.startswith("Voice mode") and task.title == "Rival news"
+    assert task.status == "done" and task.result == f"Voice mode is out.\n\n### What I found\n- **21 Dec 2026**: Voice mode launched [rival.example]({PAGE})" and task.title == "Rival news"
     assert [s.name for s in task.steps[1:]] == ["Search the web for “rival news”", "Read rival.example/news", "Check the result"]
     assert task.goal["notes"][1] == f"Read rival.example/news ({PAGE})\n- 21 December: voice mode launched"
     assert "voice mode launched" in w.llm.seen[2] and "https://rival.example/voice" in w.llm.seen[2]
@@ -153,12 +161,23 @@ async def test_made_up_links_are_sent_back_then_flagged() -> None:
 
 @pytest.mark.asyncio
 async def test_pages_seen_only_in_search_are_opened_or_marked() -> None:
-    w = World(LLM([act("web_search", query="a"), finish(f"See {PAGE}"), act("read_page", url=PAGE), finish(f"See {PAGE}")]))
+    cites = finish("Found it.", ("Voice mode launched", "none", PAGE))
+    w = World(LLM([act("web_search", query="a"), cites]))
     task = await w.start()
-    assert "only saw a preview" in w.llm.seen[2] and task.result == f"See {PAGE}"
+    assert [s.name for s in task.steps[2:]] == ["Read rival.example/news", "Check the result"]
+    assert "pages you cited are open now" in w.llm.seen[2] and "voice mode launched" in w.llm.seen[2]
+    assert "Not confirmed" not in task.result and task.goal["checks"] == 0
+    assert task.cost_usd == sum(e.cost_usd for e in w.llm.meter.events)
 
-    w = World(LLM([act("web_search", query="a"), finish(f"See {PAGE}")]))  # never opens it
-    assert f"not the whole page: {PAGE}" in (await w.start()).result
+    w = World(LLM([act("web_search", query="a"), cites]))
+
+    async def blocked(*_):
+        raise WebError("That page can’t be read.")
+
+    w.web.read_with_links = blocked
+    task = await w.start()
+    assert "### Not confirmed\n- Voice mode launched" in task.result and "only seen in a search preview" in task.result
+    assert w.web.searches == 2 and "Search the web for “Voice mode launched”" in [s.name for s in task.steps]  # looked elsewhere
 
 
 @pytest.mark.asyncio

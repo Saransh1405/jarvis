@@ -7,6 +7,7 @@ import Chat from "./pages/Chat";
 import GoogleCallback from "./pages/GoogleCallback";
 import Home from "./pages/Home";
 import Landing from "./pages/Landing";
+import Findings from "./pages/Findings";
 import Memory from "./pages/Memory";
 import Models from "./pages/Models";
 import Plans from "./pages/Plans";
@@ -57,6 +58,7 @@ export default function App() {
         <Route path="/chat" element={<BotChat />} />
         <Route path="/chat/:id" element={<BotChat />} />
         <Route path="/usage" element={<Suspense fallback={<Loading />}><Usage /></Suspense>} />
+        <Route path="/findings" element={<Findings />} />
         <Route path="/memory" element={<Memory />} />
         <Route path="/tasks" element={<Tasks />} />
         <Route path="/tasks/:id" element={<TaskDetail />} />

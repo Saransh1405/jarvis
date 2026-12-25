@@ -67,11 +67,29 @@ export function Linked({ text }: { text: string }) {
     parts.push(
       text.slice(from, m.index),
       <a key={m.index} href={url} target="_blank" rel="noopener noreferrer">{m[1] ?? url}</a>,
-      m[1] ? ` (${site(url)})` : "",
+      m[1] && m[1] !== site(url) ? ` (${site(url)})` : "",
     );
     from = m.index + m[0].length;
   }
   return <>{parts}{text.slice(from)}</>;
+}
+
+const inline = (text: string): ReactNode[] =>
+  text.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i}><Linked text={part} /></strong> : <Linked key={i} text={part} />));
+
+/** A bot's report: headings, bullets, bold and links. Anything else stays as written. */
+export function Report({ text }: { text: string }) {
+  return (
+    <div className="report">
+      {text.split("\n").map((line, i) => {
+        const heading = /^#{1,6}\s+(.+)$/.exec(line);
+        if (heading) return <h3 key={i}>{inline(heading[1]!.replace(/\*\*/g, ""))}</h3>;
+        const bullet = /^(\s*)(?:[-*•]|(\d+)[.)])\s+(.+)$/.exec(line);
+        if (bullet) return <p key={i} className="bullet" style={{ marginLeft: Math.min(bullet[1]!.length, 6) * 8 }}><span>{bullet[2] ? `${bullet[2]}.` : "•"}</span><span>{inline(bullet[3]!)}</span></p>;
+        return line.trim() ? <p key={i}>{inline(line)}</p> : null;
+      })}
+    </div>
+  );
 }
 
 /** Marks a screen that runs on sample data until its backend exists. */

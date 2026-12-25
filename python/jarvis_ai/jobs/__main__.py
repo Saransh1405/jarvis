@@ -11,6 +11,7 @@ from jarvis_ai.browser import build_browsers
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
+from jarvis_ai.findings import findings_store
 from jarvis_ai.google import build_google
 from jarvis_ai.conversations.repository import ConversationsRepository
 from jarvis_ai.jobs.memory_extract import (
@@ -166,6 +167,7 @@ def _task_handlers(
         billing=billing,
         bots=bots,
         skills=skills,
+        findings=findings_store(pool),
         browsers=browsers,
     )
     skills.tasks = TaskService(tasks, runner, pending, JobDispatcher(stack.jobs), billing, bots)

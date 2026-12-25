@@ -12,7 +12,7 @@ import asyncpg
 from jarvis_ai.skills.models import Skill
 
 FIELDS = frozenset(
-    {"name", "instructions", "steps", "days", "at_time", "paused", "next_run_at", "last_run_at", "last_task_id",
+    {"name", "instructions", "steps", "days", "at_time", "skip", "paused", "next_run_at", "last_run_at", "last_task_id",
      "last_error", "failures", "runs"}
 )
 
@@ -66,7 +66,7 @@ class InMemorySkillsStore:
         return True
 
 
-_COLUMNS = """id::text, user_id, bot_id, name, instructions, steps, days, at_time, paused, next_run_at, last_run_at,
+_COLUMNS = """id::text, user_id, bot_id, name, instructions, steps, days, at_time, skip, paused, next_run_at, last_run_at,
     last_task_id, last_error, failures, runs, created_at"""
 
 

@@ -12,6 +12,7 @@ from jarvis_ai.tools.forget_memory import forget_memory_tool
 from jarvis_ai.tools.get_note import get_note_tool
 from jarvis_ai.tools.google_tools import google_tools, wait_tool
 from jarvis_ai.tools.list_reminders import list_reminders_tool
+from jarvis_ai.tools.past_findings import past_findings_tool
 from jarvis_ai.tools.remember_fact import remember_fact_tool
 from jarvis_ai.tools.save_note import save_note_tool
 from jarvis_ai.tools.search_memory import search_memory_tool
@@ -70,6 +71,7 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
     registry.register(search_memory_tool())
     registry.register(forget_memory_tool())
     registry.register(forget_all_memories_tool())
+    registry.register(past_findings_tool())
     for tool in skill_tools():
         registry.register(tool)
     if google:

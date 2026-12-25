@@ -9,12 +9,14 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from jarvis_ai.web.dates import published
 from jarvis_ai.web.search import WebError
 
 MAX_BYTES = 2_000_000
 MAX_TEXT = 8_000
 MAX_LINKS = 40
 MAX_REDIRECTS = 5
+PUBLISHED = "Published: "  # first line of a page that says when
 TIMEOUT_SECONDS = 20
 _HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; JarvisReader/1.0)",
@@ -181,14 +183,16 @@ async def read_page_with_links(client: httpx.AsyncClient, url: str) -> tuple[str
         text = body.decode(charset, errors="replace")
     except LookupError:
         text = body.decode("utf-8", errors="replace")
-    title, links = "", []
+    title, links, day = "", [], ""
     if kind in ("text/html", "application/xhtml+xml"):
-        links = page_links(text, url)
+        links, day = page_links(text, url), published(text)
         title, text = page_text(text)
     if not text.strip():
         raise WebError("That page has no text I can read.")
     if len(text) > MAX_TEXT:
         text = text[:MAX_TEXT] + "\n[The page is longer; this is the first part.]"
+    if day:
+        text = f"{PUBLISHED}{day}\n{text}"
     return title, text, links
 
 

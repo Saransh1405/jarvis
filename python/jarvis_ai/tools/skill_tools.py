@@ -43,7 +43,8 @@ async def _save(args: dict[str, Any], ctx: ToolContext) -> str:
         return "Error: time must be HH:MM on a 24-hour clock."
     try:
         skill = await ctx.skills.create(
-            ctx.user_id, ctx.bot_scope, name=name, instructions=instructions, days=days or None, at_time=at_time or None
+            ctx.user_id, ctx.bot_scope, name=name, instructions=instructions, days=days or None, at_time=at_time or None,
+            skip=[str(d) for d in args.get("skip_dates") or []] if isinstance(args.get("skip_dates"), list) else [],
         )
     except (SkillError, PlanLimitError) as exc:
         return f"Error: {exc}"
@@ -89,6 +90,7 @@ def skill_tools() -> list[Tool]:
                     },
                     "days": {"type": "array", "items": {"type": "string", "enum": list(_DAYS)}},
                     "time": {"type": "string", "description": "HH:MM, 24-hour, the user's local time."},
+                    "skip_dates": {"type": "array", "items": {"type": "string"}, "description": "Days it should not run, YYYY-MM-DD, only if the user named them."},
                 },
                 "required": ["name", "instructions"],
             },

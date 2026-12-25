@@ -16,6 +16,8 @@ from jarvis_ai.browser import build_browsers
 from jarvis_ai.browser.routes import router as browser_router
 from jarvis_ai.billing.routes import router as billing_router
 from jarvis_ai.bots import build_bots
+from jarvis_ai.findings import findings_store
+from jarvis_ai.findings.routes import router as findings_router
 from jarvis_ai.skills import Skills, skills_store
 from jarvis_ai.skills.routes import router as skills_router
 from jarvis_ai.bots.routes import router as bots_router, scope_for
@@ -115,12 +117,17 @@ async def lifespan(app: FastAPI):
         tasks_store = InMemoryTasksStore()
 
     saved_skills = skills_store(pool)
+    findings = findings_store(pool)
     bots = build_bots(
-        settings, pool, memory=memory, conversations=conversations, tasks=tasks_store, skills=saved_skills
+        settings, pool, memory=memory, conversations=conversations, tasks=tasks_store, skills=saved_skills,
+        findings=findings,
     )
     skills = Skills(saved_skills, bots=bots, billing=billing, user_settings=user_settings)
     app.state.bots = bots
     app.state.skills = skills
+    app.state.findings = findings
+    app.state.web = web
+    app.state.user_settings = user_settings
     app.state.db_pool = pool
     app.state.settings = settings
     app.state.google = google
@@ -148,6 +155,7 @@ async def lifespan(app: FastAPI):
         billing=billing,
         bots=bots,
         skills=skills,
+        findings=findings,
         browsers=browsers,
     )
     task_runner = build_task_runner(
@@ -168,6 +176,7 @@ async def lifespan(app: FastAPI):
         billing=billing,
         bots=bots,
         skills=skills,
+        findings=findings,
         browsers=browsers,
     )
     # With a database the job worker runs tasks; without one they run in this process.
@@ -219,6 +228,7 @@ app.include_router(model_keys_router)
 app.include_router(billing_router)
 app.include_router(bots_router)
 app.include_router(skills_router)
+app.include_router(findings_router)
 app.include_router(browser_router)
 
 

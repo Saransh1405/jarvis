@@ -71,7 +71,7 @@ def web_tools() -> list[Tool]:
             parameters={
                 "type": "object",
                 "properties": {"query": {"type": "string", "description": "What to search for."},
-                    "recent": {"type": "string", "enum": list(RECENT), "description": "Only pages from the last day, week, month or year."},
+                    "recent": {"type": "string", "enum": [*RECENT, "any"], "description": "Only pages from the last day, week, month or year. any = older ones too."},
                 },
                 "required": ["query"],
             },
