@@ -33,6 +33,10 @@ Google sends people back to `GOOGLE_REDIRECT_URI`, which points at the live app'
 | `src/lib/api.ts` | The gateway's calls. A near copy of `../web/src/lib/api.ts`, so change both together |
 | `src/lib/hardcoded.ts` | The pretend gateway for sample data. An exact copy of the one in `../web` |
 
+## Making a bot
+
+`/bots/new` sends the description to `POST /bots/draft`, which answers with questions, a refusal or a setup, and saves nothing. The checked setup goes to `POST /bots/build`, which makes the bot, its rules and its routines together. Routines start off.
+
 ## Rules of the design
 
 - **Coral means Jarvis needs you.** The logo's dot, the count and approval cards use it. Never use it for decoration, charts or errors.

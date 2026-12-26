@@ -7,7 +7,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { MAIN, saveRoutine, useStore, type RoutineFields } from "@/data/store";
-import type { Routine } from "@/data/types";
+import type { Routine, Schedule } from "@/data/types";
 import { findDaysOff } from "@/lib/api";
 import { DAY_NAMES, nextRun, shortDate, when } from "@/lib/format";
 import { otherClock } from "@/lib/zone";
@@ -44,7 +44,6 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
   const bots = useStore((s) => s.bots);
   const [f, setF] = useState<RoutineFields>({ name: "", instructions: "", steps: [], bot_id: MAIN, schedule: { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] }, ...start, ...(routine ? { name: routine.name, instructions: routine.instructions, steps: routine.steps, bot_id: routine.bot_id, schedule: routine.schedule } : {}) });
   const [tried, setTried] = useState(false);
-  const [off, setOff] = useState("");
   const [steps, setSteps] = useState(f.steps.join("\n"));
   const [busy, setBusy] = useState(false);
   const zone = useStore((s) => s.settings.timezone);
@@ -77,20 +76,7 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
           <Switch id="r-sched" checked={s !== null} onCheckedChange={(on) => setF({ ...f, schedule: on ? { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] } : null })} />
         </div>
         {s && (
-          <>
-            <div><DayPicker days={s.days} onChange={(days) => setF({ ...f, schedule: { ...s, days } })} />{tried && errors.days && <p role="alert" className="mt-1 text-destructive">{errors.days}</p>}</div>
-            <Field label="Time" hint={elsewhere ? `In ${zone.replace(/_/g, " ")} time, from Settings.` : undefined}>{(p) => <Input {...p} type="time" className="w-36" value={s.time} onChange={(e) => e.target.value && setF({ ...f, schedule: { ...s, time: e.target.value } })} />}</Field>
-            <div>
-              <Field label="Days off" hint="It won’t run on these dates.">{(p) => (
-                <div className="flex gap-2">
-                  <Input {...p} type="date" className="w-44" min={new Date().toLocaleDateString("en-CA")} value={off} onChange={(e) => setOff(e.target.value)} />
-                  <Button type="button" variant="outline" disabled={!off || s.skip.some((d) => d.startsWith(off))} onClick={() => { setF({ ...f, schedule: { ...s, skip: addDays(s.skip, [off]) } }); setOff(""); }}>Add</Button>
-                </div>
-              )}</Field>
-              {s.skip.length > 0 && <ul className="mt-2.5 flex flex-wrap gap-2">{s.skip.map((d) => <li key={d} className="flex h-8 items-center gap-1 rounded-md bg-secondary pr-1 pl-2.5">{dayOff(d)}<button type="button" aria-label={`Remove ${dayOff(d)}`} onClick={() => setF({ ...f, schedule: { ...s, skip: s.skip.filter((x) => x !== d) } })} className="grid size-6 place-items-center rounded-sm hover:bg-background"><X className="size-3.5" /></button></li>)}</ul>}
-              <Holidays onAdd={(days) => setF({ ...f, schedule: { ...s, skip: addDays(s.skip, days) } })} />
-            </div>
-          </>
+          <ScheduleFields value={s} onChange={(schedule) => setF({ ...f, schedule })} error={tried ? errors.days : ""} />
         )}
         <details className="group border-t pt-5" open={f.steps.length > 0 || undefined}>
           <summary className="flex cursor-pointer list-none items-center justify-between rounded-sm font-medium [&::-webkit-details-marker]:hidden">Steps, if you want to set them yourself<ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" /></summary>
@@ -102,13 +88,35 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
   );
 }
 
+/** Days, time and days off. holidays = whose to offer looking up, when the user asked to skip them. */
+export function ScheduleFields({ value: s, onChange, error, holidays = "" }: { value: Schedule; onChange: (s: Schedule) => void; error?: string; holidays?: string }) {
+  const [off, setOff] = useState("");
+  const zone = useStore((st) => st.settings.timezone);
+  return (
+    <>
+      <div><DayPicker days={s.days} onChange={(days) => onChange({ ...s, days })} />{error && <p role="alert" className="mt-1 text-destructive">{error}</p>}</div>
+      <Field label="Time" hint={otherClock(zone) ? `In ${zone.replace(/_/g, " ")} time, from Settings.` : undefined}>{(p) => <Input {...p} type="time" className="w-36" value={s.time} onChange={(e) => e.target.value && onChange({ ...s, time: e.target.value })} />}</Field>
+      <div>
+        <Field label="Days off" hint={holidays && !s.skip.length ? "You asked it to skip holidays. Find the dates below, or it runs on them too." : "It won’t run on these dates."}>{(p) => (
+          <div className="flex gap-2">
+            <Input {...p} type="date" className="w-44" min={new Date().toLocaleDateString("en-CA")} value={off} onChange={(e) => setOff(e.target.value)} />
+            <Button type="button" variant="outline" disabled={!off || s.skip.some((d) => d.startsWith(off))} onClick={() => { onChange({ ...s, skip: addDays(s.skip, [off]) }); setOff(""); }}>Add</Button>
+          </div>
+        )}</Field>
+        {s.skip.length > 0 && <ul className="mt-2.5 flex flex-wrap gap-2">{s.skip.map((d) => <li key={d} className="flex h-8 items-center gap-1 rounded-md bg-secondary pr-1 pl-2.5">{dayOff(d)}<button type="button" aria-label={`Remove ${dayOff(d)}`} onClick={() => onChange({ ...s, skip: s.skip.filter((x) => x !== d) })} className="grid size-6 place-items-center rounded-sm hover:bg-background"><X className="size-3.5" /></button></li>)}</ul>}
+        <Holidays start={holidays} onAdd={(days) => onChange({ ...s, skip: addDays(s.skip, days) })} />
+      </div>
+    </>
+  );
+}
+
 /** Days off are kept as "2027-01-26 Republic Day"; the name is optional. */
 const dayOff = (d: string) => `${shortDate(`${d.slice(0, 10)}T12:00`)}${d.slice(10)}`;
 const addDays = (old: string[], more: string[]) => [...new Map([...old, ...more].map((d) => [d.slice(0, 10), d])).values()].sort();
 
 /** Looks up a list of holidays online. Nothing is added until you've seen the list and where it came from. */
-function Holidays({ onAdd }: { onAdd: (days: string[]) => void }) {
-  const [about, setAbout] = useState("");
+function Holidays({ start, onAdd }: { start: string; onAdd: (days: string[]) => void }) {
+  const [about, setAbout] = useState(start);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [found, setFound] = useState<{ days: string[]; url: string } | null>(null);

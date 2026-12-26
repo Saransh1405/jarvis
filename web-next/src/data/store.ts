@@ -355,15 +355,18 @@ export type BotFields = api.BotFields;
 let mainId = ""; // what the server calls the main bot, for changing it
 const putBot = (b: api.Bot) => setState((s) => { const v = toBot(b); return { bots: s.bots.some((x) => x.id === v.id) ? s.bots.map((x) => (x.id === v.id ? v : x)) : [...s.bots, v] }; });
 
-export async function createBot(fields: BotFields, rules: Record<string, RuleChoice> = {}): Promise<Bot | null> {
-  const r = await change("The bot wasn’t created", () => api.createBot(fields));
+/** Asks for a setup to check. Nothing is saved. */
+export async function draftBot(description: string, answers: { question: string; answer: string }[]): Promise<api.BotDraft | null> {
+  const r = await change("The bot wasn’t set up", () => api.draftBot(description, answers));
+  void refresh("billing"); // it used one message
+  return r.ok ? r.value : null;
+}
+/** Makes the bot with its rules and routines, all or nothing. Routines start off. */
+export async function buildBot(setup: Parameters<typeof api.buildBot>[0]): Promise<Bot | null> {
+  const r = await change("The bot wasn’t created", () => api.buildBot(setup));
   if (!r.ok) return null;
   putBot(r.value);
-  // Rules are a second call. The bot exists either way, and its page shows the rules it really has.
-  if (Object.keys(rules).length) {
-    const after = await change("The bot is ready, but its rules weren’t saved", () => api.updateBot(r.value.id, { rules }));
-    if (after.ok) putBot(after.value);
-  }
+  void refresh("routines");
   return toBot(r.value);
 }
 export async function updateBot(id: string, patch: Partial<BotFields & { paused: boolean; rules: Record<string, RuleChoice> }>): Promise<boolean> {

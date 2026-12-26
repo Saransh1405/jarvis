@@ -84,7 +84,7 @@ function Overview({ bot, now }: { bot: Bot; now: string }) {
       <div className="min-w-0 space-y-9">
         <Section title="Now"><p className="mb-4">{now}</p><SpendBar bot={bot} /></Section>
         <Section title="Routines" action={<Button asChild variant="link" className="px-0"><Link to={`/routines?new=1&bot=${bot.id}`}>Add</Link></Button>}>
-          {routines.length === 0 ? <p className="text-muted-foreground">None. Add one and {bot.name} works by itself.</p> : <ul className="space-y-3">{routines.map((r) => { const next = bot.paused || r.paused ? null : r.next_run_at; return <li key={r.id}><Link to="/routines" className="font-medium hover:underline">{r.name}</Link><p className="text-muted-foreground">{r.schedule ? scheduleText(r.schedule) : "Started by you"}{next && `. Next: ${when(next)}`}</p></li>; })}</ul>}
+          {routines.length === 0 ? <p className="text-muted-foreground">None. Add one and {bot.name} works by itself.</p> : <ul className="space-y-3">{routines.map((r) => { const next = bot.paused || r.paused ? null : r.next_run_at; return <li key={r.id}><Link to="/routines" className="font-medium hover:underline">{r.name}</Link><p className="text-muted-foreground">{r.schedule ? `${scheduleText(r.schedule)}${r.paused ? ". Off" : ""}` : "Started by you"}{next && `. Next: ${when(next)}`}</p></li>; })}</ul>}
         </Section>
         <Section title="Memory"><p className="text-muted-foreground">What it saves from its own chats stays with it. <Link to={`/memory?bot=${bot.id}`} className="font-medium text-link hover:underline">See memory</Link></p></Section>
       </div>

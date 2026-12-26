@@ -491,9 +491,27 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       return json(billing());
     case "bots": {
       if (method === "GET") return json(bots);
-      if (method === "POST") {
-        const made = { is_main: false, paused: false, spent_today_inr: 0, unpriced_calls: 0, rules: RULES, ...body, id: newId("bot") } as Bot;
+      if (id === "draft") {
+        await pause(900);
+        const said = String(body.description ?? "");
+        const answers = (body.answers ?? []) as { question: string; answer: string }[];
+        if (said.length < 25 && !answers.length) return json({ questions: ["What should it do for you?", "What does your company do?"], cannot: "", instead: "", bot: null });
+        return json({
+          questions: [], cannot: "", instead: "",
+          bot: {
+            name: "Market Brief", job: "You follow the Indian stock market for the user. Always say where a fact comes from.", daily_limit_inr: 50, run_limit_inr: 10,
+            rules: withRules(RULES, { send_email: "never", read_email: "never", add_events: "never", read_calendar: "never", browser: "never", browser_submit: "never" }),
+            routines: [{ name: "Morning brief", instructions: "Find the 5 things that matter most for the Indian stock market today. For each, say what happened, why it matters, and link the source.", schedule: { days: [0, 1, 2, 3, 4], time: "09:30", skip: [] }, holidays: "NSE stock market" }],
+            limits: ["It reports once a day, so it can’t warn you about sudden moves during the day."],
+            setup: answers.filter((a) => !a.answer).map((a) => `You skipped this, so add it to the job below if it matters: ${a.question}`),
+          },
+        });
+      }
+      if (id === "build") {
+        const { rules, routines, ...fields } = body as unknown as Partial<Bot> & { rules: Record<string, BotRule["choice"]>; routines: Pick<Skill, "name" | "instructions" | "schedule">[] };
+        const made = { is_main: false, paused: false, spent_today_inr: 0, unpriced_calls: 0, ...fields, rules: withRules(RULES, rules), id: newId("bot") } as Bot;
         bots = [...bots, made];
+        skills = [...skills, ...routines.map((r) => ({ ...skill(newId("skill"), r.name, r.instructions, { schedule: r.schedule, bot_id: made.id }), paused: !!r.schedule, next_run_at: null }))];
         return json(made, 201);
       }
       if (method === "DELETE") {

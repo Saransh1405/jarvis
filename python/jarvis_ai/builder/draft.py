@@ -25,7 +25,7 @@ GUARDED = ("send_email", "read_email", "add_events", "read_calendar", "browser",
 _AT = r"\d{1,2}(?:[:.]\d\d)?(?:\s*(?:a\.m\.|p\.m\.|[ap]m\b))?"
 _WHEN = re.compile(
     r"(?<!\bfor)(?<!\bof)(?<![.!?])\s+(?:on\s+)?every\s+(?:single\s+)?(?:week)?(?:day|end|week|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|evening|night)"
-    rf"(?:\s+(?:morning|afternoon|evening|night))?(?:\s+at\s+{_AT}(?:\s*(?:,|and|&)\s*(?:at\s+)?{_AT})*)?(?=[\s,.;!]|$)",
+    rf"(?:\s+(?:morning|afternoon|evening|night))?(?:\s+at\s+{_AT}(?:\s*(?:,|and|&)\s*(?:at\s+)?{_AT})*(?:\s+(?:utc|gmt|ist)\b)?)?(?=[\s,.;!]|$)",
     re.IGNORECASE,
 )
 _CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")

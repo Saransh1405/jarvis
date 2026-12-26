@@ -1,19 +1,19 @@
-import { ArrowRight, Loader, Pencil } from "lucide-react";
+import { ArrowRight, Loader, Pencil, Plus, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { BotFieldset, RuleList } from "@/components/app/bot-form";
 import { Field, SwitchRow } from "@/components/app/field";
 import { Page, Section } from "@/components/app/page";
-import { DayPicker } from "@/components/app/routine-form";
+import { ScheduleFields } from "@/components/app/routine-form";
 import { BotAvatar } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { BOT_COLORS, RULES } from "@/data/constants";
-import { createBot, saveRoutine, useStore, type BotFields } from "@/data/store";
-import type { Resource, RuleChoice } from "@/data/types";
+import { buildBot, draftBot, useStore, type BotFields } from "@/data/store";
+import type { BotRule, BotSetup, Resource } from "@/data/types";
 import { scheduleText } from "@/lib/format";
 
 const IDEAS = [
@@ -22,80 +22,140 @@ const IDEAS = [
   ["Bill tracker", "Track my bills from my email and tell me every Monday what’s due. Always ask before emailing anyone."],
 ] as const;
 
-type Draft = { fields: BotFields; schedule: { days: number[]; time: string }; repeats: boolean; rules: Record<string, RuleChoice> };
-/** Turns a description into a first draft of the bot. Rough on purpose: you check and change everything before it is made. */
-function draftFrom(text: string, count: number): Draft {
-  const t = text.toLowerCase();
-  const name = /price/.test(t) ? "Price Bot" : /market|stock/.test(t) ? "Market Bot" : /bill/.test(t) ? "Bills Bot" : /news/.test(t) ? "News Bot" : /e-?mail|inbox/.test(t) ? "Mail Bot" : /job/.test(t) ? "Jobs Bot" : "New Bot";
-  const time = /(\d{1,2})[:.](\d{2})/.exec(t);
-  const one = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"].findIndex((d) => t.includes(d));
-  const days = one >= 0 ? [one] : /weekday/.test(t) ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6];
-  const mail = /e-?mail|inbox|bill/.test(t);
-  return {
-    fields: { name, job: text.trim(), color: BOT_COLORS[count % BOT_COLORS.length]![0], daily_limit_inr: 25, run_limit_inr: 5 },
-    schedule: { days, time: time ? `${time[1]!.padStart(2, "0")}:${time[2]}` : "09:00" },
-    repeats: /every|daily|weekday|morning|each/.test(t),
-    rules: { read_email: mail ? "allow" : "never", read_calendar: /calendar|meeting/.test(t) ? "allow" : "never" },
-  };
-}
+const MAX_ROUTINES = 3;
+
+type RoutineDraft = BotSetup["routines"][number] & { key: number };
+type Draft = Pick<BotSetup, "limits" | "setup"> & { fields: BotFields; rules: BotRule[]; routines: RoutineDraft[]; byHand: boolean };
+const blankRoutine = (key: number): RoutineDraft => ({ key, name: "", instructions: "", schedule: { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] }, holidays: "" });
 
 const NEED: Resource[] = ["bots"];
 export default function BotNew() {
   const count = useStore((s) => s.bots).length;
   const navigate = useNavigate();
   const [text, setText] = useState("");
+  const [asked, setAsked] = useState<{ question: string; answer: string }[]>([]);
+  const [refusal, setRefusal] = useState<{ cannot: string; instead: string } | null>(null);
   const [error, setError] = useState("");
-  const [stage, setStage] = useState<"describe" | "review">("describe");
   const [d, setD] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const color = BOT_COLORS[count % BOT_COLORS.length]![0];
 
-  function describe(e: FormEvent) {
+  function write(words: string) {
+    setText(words);
+    setAsked([]); // they were about the old words
+    setRefusal(null);
+    setError("");
+  }
+  async function describe(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (text.trim().length < 10) return setError("Say a little more, such as what to look for and how often.");
-    setD(draftFrom(text, count));
-    setStage("review");
-  }
-  async function create() {
-    if (!d || busy) return;
-    if (!d.fields.name.trim()) return setError("Give the bot a name.");
-    if (d.repeats && !d.schedule.days.length) return void toast.error("Pick at least one day", { description: "Or turn off “Run by itself”." });
     setBusy(true);
-    const bot = await createBot({ ...d.fields, name: d.fields.name.trim() }, d.rules);
-    const repeats = bot && d.repeats && (await saveRoutine({ name: `${bot.name}’s routine`, instructions: d.fields.job.trim() || text.trim(), steps: [], bot_id: bot.id, schedule: { ...d.schedule, skip: [] } }));
+    setRefusal(null);
+    const got = await draftBot(text.trim(), asked.map((a) => ({ ...a, answer: a.answer.trim() })));
     setBusy(false);
-    if (!bot) return;
-    toast.success(`${bot.name} is ready`, { description: repeats ? `Runs by itself: ${scheduleText(d.schedule)}.` : "Give it a task or chat with it." });
-    navigate(`/bots/${bot.id}`);
+    if (!got) return;
+    if (got.bot) {
+      const { rules, routines, limits, setup, ...fields } = got.bot;
+      setD({ fields: { ...fields, color }, rules, routines: routines.map((r, key) => ({ ...r, key })), limits, setup, byHand: false });
+    } else if (got.questions.length) setAsked(got.questions.map((question) => ({ question, answer: "" })));
+    else setRefusal(got);
   }
+  const byHand = () => setD({ fields: { name: "", job: text.trim().slice(0, 500), color, daily_limit_inr: 50, run_limit_inr: 10 }, rules: RULES, routines: [], limits: [], setup: [], byHand: true });
 
   return (
-    <Page title="New bot" width="narrow" need={NEED} back={{ to: "/bots", label: "Bots" }} description={stage === "review" ? "A first draft from your words. Change anything that isn’t right." : "Describe the job in your own words. You’ll check everything before it starts."} skeleton={<></>}>
+    <Page title="New bot" width="narrow" need={NEED} back={{ to: "/bots", label: "Bots" }} description={d ? (d.byHand ? "Give it one job. Nothing is created until you say so." : "A first draft from your words. Change anything that isn’t right.") : "Describe the job in your own words. You’ll check everything before it starts."} skeleton={<></>}>
       <AnimatePresence mode="wait" initial={false}>
-        {stage !== "review" ? (
-          <motion.form key="describe" onSubmit={describe} noValidate exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.18 }}>
-            <Field label="What should this bot do?" error={error}>{(p) => <Textarea {...p} autoFocus rows={5} maxLength={500} className="min-h-36 p-4 text-base md:text-base" value={text} onChange={(e) => { setText(e.target.value); setError(""); }} placeholder="Say what to look for, how often, and what it must never do" />}</Field>
-            <div className="mt-5 flex min-h-10 items-center gap-4">
-              <Button type="submit">Set it up<ArrowRight /></Button>
-            </div>
-            <Section title="Or start from one of these" className="mt-12">
-              <ul className="grid gap-3 sm:grid-cols-3">{IDEAS.map(([title, body]) => <li key={title}><button type="button" onClick={() => { setText(body); setError(""); }} className="h-full w-full rounded-lg border p-4 text-left hover:border-input/60 hover:bg-muted"><span className="block font-medium">{title}</span><span className="mt-1 block text-muted-foreground">{body}</span></button></li>)}</ul>
-            </Section>
-          </motion.form>
-        ) : d && (
-          <motion.div key="review" className="space-y-10" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }}>
-            <div className="flex items-center gap-4 rounded-xl bg-muted p-5"><BotAvatar bot={{ ...d.fields, paused: false }} size="lg" /><div className="min-w-0"><p className="truncate text-lg font-semibold">{d.fields.name || "Unnamed bot"}</p><p className="text-muted-foreground">{d.repeats && d.schedule.days.length ? scheduleText(d.schedule) : "Works when you ask it to"}</p></div><Button variant="ghost" size="sm" className="ml-auto" onClick={() => setStage("describe")}><Pencil />Start over</Button></div>
-            <BotFieldset value={d.fields} onChange={(fields) => { setD({ ...d, fields }); setError(""); }} error={error} />
-            <Section title="When it runs">
-              <div className="rounded-lg border">
-                <SwitchRow label="Run by itself" hint="Saved as a routine you can change or pause." checked={d.repeats} onChange={(repeats) => setD({ ...d, repeats })} />
-                {d.repeats && <div className="grid gap-5 border-t p-4 sm:grid-cols-[1fr_auto]"><DayPicker days={d.schedule.days} onChange={(days) => setD({ ...d, schedule: { ...d.schedule, days } })} /><Field label="Time" className="content-start">{(p) => <Input {...p} type="time" className="w-36" value={d.schedule.time} onChange={(e) => e.target.value && setD({ ...d, schedule: { ...d.schedule, time: e.target.value } })} />}</Field></div>}
+        {!d ? (
+          <motion.form key="describe" onSubmit={(e) => void describe(e)} noValidate exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.18 }}>
+            <Field label="What should this bot do?" error={error}>{(p) => <Textarea {...p} autoFocus rows={5} maxLength={2000} disabled={busy} className="min-h-36 p-4 text-base md:text-base" value={text} onChange={(e) => write(e.target.value)} placeholder="Say what to look for, how often, and what it must never do" />}</Field>
+            {asked.length > 0 && (
+              <div className="mt-6 space-y-5">
+                {asked.map((a, i) => <Field key={a.question} label={a.question}>{(p) => <Input {...p} autoFocus={i === 0} maxLength={500} disabled={busy} value={a.answer} onChange={(e) => setAsked(asked.map((x, n) => (n === i ? { ...x, answer: e.target.value } : x)))} />}</Field>)}
+                <p className="text-muted-foreground">Not sure? Leave one empty and it’s set up without it.</p>
               </div>
-            </Section>
-            <Section title="What it may do" note="Email and calendar start off unless the job mentions them."><RuleList name="new" rules={RULES.map((r) => ({ ...r, choice: d.rules[r.id] ?? r.choice }))} onChange={(id, c) => setD({ ...d, rules: { ...d.rules, [id]: c } })} /></Section>
-            <div className="flex justify-end gap-2 border-t pt-5"><Button variant="outline" onClick={() => navigate("/bots")}>Cancel</Button><Button disabled={busy} onClick={() => void create()}>{busy && <Loader className="animate-spin" />}Create bot</Button></div>
+            )}
+            {refusal && (
+              <div role="status" className="mt-6 rounded-xl bg-muted p-5">
+                <p className="font-medium">{refusal.cannot}</p>
+                {refusal.instead && <><p className="mt-1 text-muted-foreground">It could do this: {refusal.instead}</p><Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => write(refusal.instead)}>Use that instead</Button></>}
+              </div>
+            )}
+            <div className="mt-5 flex min-h-10 flex-wrap items-center gap-2">
+              <Button type="submit" disabled={busy}>{busy ? <><Loader className="animate-spin" />Setting it up</> : <>{asked.length ? "Continue" : "Set it up"}<ArrowRight /></>}</Button>
+              <Button type="button" variant="ghost" disabled={busy} onClick={byHand}>Set up by hand</Button>
+              <p className="ml-auto text-xs text-muted-foreground">Uses one message from your plan</p>
+            </div>
+            {!text && (
+              <Section title="Or start from one of these" className="mt-12">
+                <ul className="grid gap-3 sm:grid-cols-3">{IDEAS.map(([title, body]) => <li key={title}><button type="button" onClick={() => write(body)} className="h-full w-full rounded-lg border p-4 text-left hover:border-input/60 hover:bg-muted"><span className="block font-medium">{title}</span><span className="mt-1 block text-muted-foreground">{body}</span></button></li>)}</ul>
+              </Section>
+            )}
+          </motion.form>
+        ) : (
+          <motion.div key="review" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }}>
+            <Review d={d} setD={setD} back={() => setD(null)} done={(id) => navigate(`/bots/${id}`)} />
           </motion.div>
         )}
       </AnimatePresence>
     </Page>
+  );
+}
+
+function Review({ d, setD, back, done }: { d: Draft; setD: (d: Draft) => void; back: () => void; done: (id: string) => void }) {
+  const navigate = useNavigate();
+  const [tried, setTried] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const timed = d.routines.filter((r) => r.schedule);
+  const change = (key: number, patch: Partial<RoutineDraft>) => setD({ ...d, routines: d.routines.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
+  const problems = (r: RoutineDraft) => ({ name: r.name.trim() ? "" : "Give it a name.", instructions: r.instructions.trim() ? "" : "Say what it should do.", days: r.schedule?.days.length === 0 ? "Pick at least one day." : "" });
+  const noName = d.fields.name.trim() ? "" : "Give the bot a name.";
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setTried(true);
+    if (noName || d.routines.some((r) => Object.values(problems(r)).some(Boolean))) return void toast.error("Something is missing", { description: "Check the fields marked in red." });
+    setBusy(true);
+    const bot = await buildBot({
+      ...d.fields, name: d.fields.name.trim(), job: d.fields.job.trim(), rules: Object.fromEntries(d.rules.map((r) => [r.id, r.choice])),
+      routines: d.routines.map((r) => ({ name: r.name.trim(), instructions: r.instructions.trim(), schedule: r.schedule })),
+    });
+    setBusy(false);
+    if (!bot) return;
+    toast.success(`${bot.name} is ready`, timed.length ? { description: "Its schedule is off. Try it in Routines, then turn it on.", duration: 8000, action: { label: "Routines", onClick: () => navigate("/routines") } } : { description: "Give it a task or chat with it." });
+    done(bot.id);
+  }
+
+  return (
+    <form noValidate onSubmit={(e) => void create(e)} className="space-y-10">
+      <div className="flex items-center gap-4 rounded-xl bg-muted p-5"><BotAvatar bot={{ ...d.fields, paused: false }} size="lg" /><div className="min-w-0"><p className="truncate text-lg font-semibold">{d.fields.name || "Unnamed bot"}</p><p className="text-muted-foreground">{timed.length && timed.every((r) => r.schedule!.days.length) ? timed.map((r) => scheduleText(r.schedule!)).join(". ") : "Works when you ask it to"}</p></div><Button type="button" variant="ghost" size="sm" className="ml-auto" disabled={busy} onClick={back}><Pencil />Start over</Button></div>
+      {d.setup.length > 0 && (
+        <div className="rounded-xl bg-attention-soft p-5"><h2 className="text-base font-semibold">Before it can work</h2><ul className="mt-2 list-disc space-y-1 pl-5">{d.setup.map((s) => <li key={s}>{s}{s.includes(" in Apps") && <> <Link to="/apps" target="_blank" className="font-medium text-link hover:underline">Open Apps</Link></>}</li>)}</ul></div>
+      )}
+      {d.limits.length > 0 && <Section title="What it can’t do"><ul className="list-disc space-y-1 pl-5">{d.limits.map((s) => <li key={s}>{s}</li>)}</ul></Section>}
+      <BotFieldset value={d.fields} onChange={(fields) => setD({ ...d, fields })} error={tried ? noName : ""} />
+      <Section title="What it does by itself" note="Saved as routines, which start off. Turn them on when you like the result.">
+        <div className="space-y-4">
+          {d.routines.map((r, i) => {
+            const errors = tried ? problems(r) : { name: "", instructions: "", days: "" };
+            return (
+              <div key={r.key} role="group" aria-label={r.name || `Routine ${i + 1}`} className="rounded-lg border">
+                <div className="space-y-5 p-4 sm:p-5">
+                  <Field label="Name" error={errors.name}>{(p) => <Input {...p} maxLength={80} value={r.name} onChange={(e) => change(r.key, { name: e.target.value })} />}</Field>
+                  <Field label="What to do each time" error={errors.instructions}>{(p) => <Textarea {...p} rows={4} className="min-h-28" maxLength={4000} value={r.instructions} onChange={(e) => change(r.key, { instructions: e.target.value })} />}</Field>
+                </div>
+                <div className="border-t"><SwitchRow label="Run on a schedule" hint="Turn off to start it by hand." checked={r.schedule !== null} onChange={(on) => change(r.key, { schedule: on ? blankRoutine(0).schedule : null })} /></div>
+                {r.schedule && <div className="space-y-5 border-t p-4 sm:p-5"><ScheduleFields value={r.schedule} onChange={(schedule) => change(r.key, { schedule })} error={errors.days} holidays={r.holidays} /></div>}
+                <div className="border-t p-2"><Button type="button" variant="ghost" size="sm" onClick={() => setD({ ...d, routines: d.routines.filter((x) => x.key !== r.key) })}><X />Remove this routine</Button></div>
+              </div>
+            );
+          })}
+          {d.routines.length < MAX_ROUTINES && <Button type="button" variant="outline" onClick={() => setD({ ...d, routines: [...d.routines, blankRoutine(Math.max(-1, ...d.routines.map((r) => r.key)) + 1)] })}><Plus />{d.routines.length ? "Add another" : "Add a routine"}</Button>}
+        </div>
+      </Section>
+      <Section title="What it may do" note={d.byHand ? undefined : "Email, calendar and browser start off unless the job needs them."}><RuleList name="new" rules={d.rules} onChange={(id, choice) => setD({ ...d, rules: d.rules.map((r) => (r.id === id ? { ...r, choice } : r)) })} /></Section>
+      <div className="flex justify-end gap-2 border-t pt-5"><Button type="button" variant="outline" onClick={() => navigate("/bots")}>Cancel</Button><Button type="submit" disabled={busy}>{busy && <Loader className="animate-spin" />}Create bot</Button></div>
+    </form>
   );
 }

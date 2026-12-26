@@ -97,6 +97,7 @@ def test_odd_schedules_and_names_are_tidied() -> None:
     [
         ("You check email every Monday morning for bills. Never reply.", "You check email for bills. Never reply."),
         ("You report the market every weekday at 9:30 AM.", "You report the market."),
+        ("You report the market every weekday at 9:30 AM UTC. Be brief.", "You report the market. Be brief."),
         ("You give cricket news every day at 8am and 8pm, briefly.", "You give cricket news, briefly."),
         ("You report news. Every day, gather five items.", "You report news. Every day, gather five items."),
         ("You write a meal plan for every day of the week.", "You write a meal plan for every day of the week."),
