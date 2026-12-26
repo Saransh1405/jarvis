@@ -23,7 +23,7 @@ WEB_PROMPT = (
 MAX_RESULTS = 6
 _URL = re.compile(r"https?://[^\s<>\"'\])]+", re.IGNORECASE)
 _MAX_USERS = 1000
-_MAX_URLS = 200
+_MAX_URLS = 1000  # per user; more than a long task remembers, see tasks/goal.py
 
 
 def _same(url: str) -> str:
