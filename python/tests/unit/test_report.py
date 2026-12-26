@@ -7,7 +7,9 @@ import pytest
 
 from jarvis_ai.tasks.goal import _same, _split, new_goal
 from jarvis_ai.tasks.planner import is_research, parse_plan
-from jarvis_ai.tasks.report import judge, read_findings, render, shortfall, strange_numbers, with_days, without_repeats
+from jarvis_ai.tasks.report import (
+    admit_unseen, beside, judge, merge, read_findings, render, shortfall, split_absent, strange_numbers, with_days, without_repeats,
+)
 from jarvis_ai.tools.registry import build_default_registry
 from jarvis_ai.web.dates import find_dates, period_start, published
 from tests.unit.test_goal import LLM, PAGE, USER, World, act, finish
@@ -268,3 +270,142 @@ def test_plans_and_written_answers() -> None:
     assert _split('```json\n{"result": "Hi", "findings": [{"text": "a"}]}\n```') == ("Hi", [{"text": "a", "date": "unknown", "url": ""}])
     assert _split("Just words {") == ("Just words {", [])
     assert USER
+
+
+TOPIC = """Quick commerce: Latest News
+Petcare brand raises Rs 11.3 crore
+It sells through quick commerce platforms.
+21 Dec, 2026, 06:02 PM IST
+Swiggy shares slide 5% after 25% surge
+Analysts see a limited impact from exiting 10 cities.
+14 Dec, 2026, 10:24 AM IST
+Rs 100 crore boost for Swiggy: 4 reasons why exiting 10 cities could prove beneficial
+Swiggy shares rallied after Instamart exited 10 cities, a move that could improve profitability and reduce cash burn.
+11 Dec, 2026, 01:59 PM IST
+Late entry has worked for Amazon
+8 Dec, 2026, 01:00 PM IST"""
+EXIT = "Swiggy Instamart exited 10 cities to improve profitability, reduce cash burn, and deliver up to Rs 100 crore in savings, meaning shops regain share"
+
+
+def test_a_story_in_a_list_gets_the_day_printed_beside_it() -> None:
+    page = {"lists": {_same(PAGE): {"text": TOPIC, "links": []}}, "days": {"2026-12-25"}, "sources": EXIT, "since": date(2026, 12, 16)}
+    assert beside(EXIT, TOPIC, TODAY) == {date(2026, 12, 11), date(2026, 12, 14)}
+    assert item(EXIT, "2026-12-25", **page).day == date(2026, 12, 14)  # before the 16th either way
+    assert item(EXIT, "2026-12-11", **page).day == date(2026, 12, 11)
+    assert item(EXIT, "2026-12-25", **{**page, "since": date(2026, 12, 12)}).day is None  # could be on either side
+    assert item("Zepto opened a warehouse in Pune for vegetables", "2026-12-25", **page).day is None  # not on the page
+    changelog = "December 20, 2026\n" + "\n".join(f"Fixed thing {i}" for i in range(9)) + "\nAdded Slack thread replies and handoffs"
+    assert beside("Grok Bot added Slack thread replies and handoffs", changelog, TODAY) == {date(2026, 12, 20)}
+
+
+def test_a_day_must_be_on_the_page_that_is_cited() -> None:
+    assert item(page_days={_same(PAGE): ["2026-12-08"]}).day is None
+    assert item(page_days={_same(PAGE): ["2026-12-25"]}).day == item(page_days={_same(PAGE): []}).day == date(2026, 12, 25)
+
+
+def test_one_story_from_two_pages_counts_once() -> None:
+    fees = "Blinkit, Swiggy Instamart, and Zepto raised delivery and handling fees and lifted free-delivery thresholds to focus on unit economics, meaning shops can win"
+    again = "Blinkit, Zepto, and Swiggy Instamart raised handling charges in a synchronised move with handling fees rising to ₹13–14, meaning the era is ending"
+    rows = merge([item(fees), item(again, "2026-12-23", days={"2026-12-23"}), item(EXIT), item(fees, opened=set())])
+    assert len(rows) == 2 and shortfall(rows, None, 3).endswith("I could confirm 2.")
+    [note] = rows[0].more
+    assert note.startswith("Also reported: Blinkit, Zepto") and "₹13–14." in note and note.endswith(f"[rival.example]({PAGE})")
+    assert len(merge([item(fees), item(again, "2026-12-08")])) == 2  # weeks apart
+    different = ["xAI added macOS virtual machines to Grok Build for mobile developers", "xAI announced Grok Build enterprise updates with custom roles",
+                 "Jubilant shares surged nearly 20% after a supply agreement", "Bondada shares rose nearly 17% after a large order"]
+    assert len(merge([item(t) for t in different])) == 4
+
+
+def test_short_titles_at_the_top_are_repeats_too() -> None:
+    fees = "Blinkit and Zepto raised delivery and handling fees and lifted free-delivery thresholds"
+    rows = read_findings([{"text": fees, "date": "2026-12-24", "url": PAGE}])
+    answer = f"### News\n1. **Fees and Free-Delivery Thresholds Hike Across Platforms (Dec 24, 2026)**\n   - **Source:** [x]({PAGE})\n   - **Meaning:** deliver free.\n\n### Advice\n1. Deliver free."
+    left, rows = without_repeats(answer, rows)
+    assert left == "### Advice\n1. Deliver free." and rows[0]["more"] == ["**Meaning:** deliver free."]
+
+
+def test_what_was_not_found_is_no_finding() -> None:
+    rows = read_findings([{"text": "The price of the Moonlight Pass could not be found.", "date": "unknown", "url": PAGE}, {"text": "Real", "date": "none", "url": PAGE}])
+    answer, left = split_absent("Summary.", rows)
+    assert answer == "Summary.\n\nThe price of the Moonlight Pass could not be found." and [r["text"] for r in left] == ["Real"]
+    assert split_absent("I couldn’t find the pass.", rows)[0] == "I couldn’t find the pass."
+
+
+@pytest.mark.asyncio
+async def test_the_article_behind_a_headline_is_opened(monkeypatch) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    today = datetime.now(timezone.utc).date()
+    old, article = today - timedelta(days=15), "https://rival.example/swiggy-exit"
+    monkeypatch.setitem(__import__("tests.unit.test_goal", fromlist=["PLAN"]).PLAN, "since", (today - timedelta(days=10)).isoformat())
+    cites = finish("Here.", (EXIT, today.isoformat(), PAGE))
+    w = World(LLM([act("web_search", query="a"), act("read_page", url=PAGE), cites, cites, cites, cites]))
+
+    async def search(user_id, query, recent=None):
+        from jarvis_ai.web.search import SearchResult
+        return [SearchResult(title="Latest news", url=PAGE, snippet="1 day ago")]
+
+    async def read(user_id, url):
+        if url == article:
+            return "Swiggy", f"Published: {old}\n{EXIT}", []
+        days = "\n".join(f"Something else {i}\n{today - timedelta(days=i)}" for i in range(5))
+        return "Latest news", days, [("Rs 100 crore boost for Swiggy: why exiting 10 cities helps", article)]
+
+    w.web.search, w.web.read_with_links = search, read
+    task = await w.start()
+    assert any((s.arguments or {}).get("url") == article for s in task.steps)
+    assert f"### Older, for background\n- **{old.day} {old:%b %Y}**: Swiggy Instamart exited" in task.result and f"]({article})" in task.result
+
+
+def test_a_goal_from_an_older_version_still_works() -> None:
+    from jarvis_ai.tasks.goal import upgrade
+
+    goal = {"done_when": ["x"], "notes": ["kept"], "instead": {"a": "https://a.example"}}
+    upgrade(goal)
+    assert goal["lists"] == {} and goal["instead"] == {} and goal["notes"] == ["kept"] and goal["done_when"] == ["x"]
+
+
+def test_advice_is_never_removed_as_a_repeat() -> None:
+    rows = read_findings([{"text": "Zepto and Swiggy Instamart now take grocery orders inside AI assistants", "date": "none", "url": PAGE}])
+    answer = "### 3 Things a Small Shop Should Do First\n1. **Take grocery orders like Zepto and Swiggy Instamart:** use WhatsApp.\n   - *Why*: it is quick."
+    assert without_repeats(answer, rows)[0] == answer
+    assert without_repeats(answer.replace("3 Things a Small Shop Should Do First", "News"), rows)[0] == ""
+
+
+def test_a_name_nobody_mentions_gets_no_facts() -> None:
+    name = "Zepto Moonlight Family Pass"
+    answer = f"### News\nFees rose.\n\n### {name} Launch Date & Price\n- **Price:** about ₹299 a month.\n\n### Advice\nWait."
+    told = admit_unseen(answer, [name])
+    assert "₹299" not in told and "### Advice\nWait." in told and told.count("I couldn’t find “Zepto Moonlight Family Pass”") == 1
+    assert admit_unseen("It costs ₹299.", [name]).startswith("I couldn’t find “Zepto Moonlight Family Pass”")
+    assert admit_unseen(answer, []) == answer
+
+
+@pytest.mark.asyncio
+async def test_a_made_up_name_is_not_hunted_or_described() -> None:
+    from jarvis_ai.web.search import SearchResult
+
+    for title, unseen in (("Zepto Pass costs 299", True), ("Zepto Moonlight Family-Pass costs 299", False)):
+        queries = ['"Zepto Moonlight Family Pass"', '"Zepto Moonlight" pass', "moonlight subscription zepto", "zepto moonlight offer", "Zepto news"]
+        done = finish("### Zepto Moonlight Family Pass\nIt costs 299.")
+        w = World(LLM([*(act("web_search", query=q) for q in queries), done, done, done]))
+
+        async def search(user_id, query, recent=None):
+            return [SearchResult(title=title, url=PAGE)]
+
+        w.web.search = search
+        task = await w.start('What does "Zepto Moonlight Family Pass" cost? Call the report "My price check".')
+        asked = [s.arguments["query"] for s in task.steps if s.tool == "web_search" and s.status == "done"]
+        assert (queries[3] not in asked) is unseen and queries[4] in asked
+        assert ("It costs 299" not in task.result) is unseen and ("I couldn’t find “Zepto" in task.result) is unseen
+        assert "My price check" not in task.result
+
+
+def test_unlinked_items_at_the_top_are_repeats_by_their_first_point() -> None:
+    rows = read_findings([{"text": "Blinkit reported positive adjusted EBITDA while Instamart and Zepto continued to face losses", "date": "none", "url": PAGE}])
+    answer = (
+        "### News\n1. **Blinkit Reaches Profitability Milestone** (2026-12-15)\n"
+        "   - *Details:* Blinkit posted a positive adjusted EBITDA while Zepto and Instamart continued facing pressures.\n   - *Meaning:* compete on service."
+    )
+    left, rows = without_repeats(answer, rows)
+    assert left == "" and rows[0]["more"] == ["*Meaning:* compete on service."]

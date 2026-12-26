@@ -12,7 +12,7 @@ from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
-from jarvis_ai.web.dates import MONTH, parse_day
+from jarvis_ai.web.dates import MONTH, find_dates, parse_day
 
 MAX_FINDINGS = 20
 _NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
@@ -26,13 +26,36 @@ _WORD = re.compile(r"[^\W_]{3,}|\d[\d,.]*\d")
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _BULLET = re.compile(r"\s*(?:[-*•]|\d+[.)])\s+")
 _SOURCE_POINT = re.compile(r"[*_]*(?:sources?|links?|date)\b[*_]*:", re.IGNORECASE)
+_POINT_NAME = re.compile(r"^[*_]{0,3}[\w ]{2,40}:[*_]{0,3}\s*")
 _CHILD = re.compile(r"\s+\S")
 _BOLD_TITLE = re.compile(r"\s*\*\*[^*]+\*\*:?\s*$")
 _NUMBERED = re.compile(r"^(\d+)([.)]\s)")
 _URL = re.compile(r"\]\((https?://[^)\s]+)\)")
 _HEADING = re.compile(r"\s*(#{1,6})\s")
+_ADVICE = re.compile(
+    r"\b(?:should|do first|build first|advice|recommend\w*|suggest\w*|tips?|ideas?|features?|risks?|next steps?|strateg\w+|actions?|what to)\b", re.IGNORECASE
+)
 _SOURCES = re.compile(r"\s*(?:#{1,6}\s*)?\**sources?\**\s*:?\**\s*$", re.IGNORECASE)
 _OPENING_DAY = re.compile(rf"^on (?:{MONTH}\s+\d{{1,2}}|\d{{1,2}}\s+{MONTH})(?:,?\s+20\d\d)?,?\s+(?=\S)", re.IGNORECASE)
+
+_ENDING = re.compile(r"(?<=\w{3})(?:ing|ed|e|y|i)$")
+_COMMON = frozenset(
+    "about across after also and are been but can for from had has have into its more new not now over said says that the their "
+    "them they this to up was were which while will with within would".split()
+)
+_MEANING = re.compile(r"[,;:.]?\s+(?:meaning|(?:this|which|that) means|signal\w+|showing|highlighting)\b|\.\s+(?=[A-Z])", re.IGNORECASE)
+_ABSENT = re.compile(
+    r"\b(?:could(?:n[’']t| not)(?: be)? (?:find|found|located?)|(?:was|were|is|are)(?:n[’']t| not) found|not found"
+    r"|no (?:information|records?|mention|results?)\b)",
+    re.IGNORECASE,
+)
+
+
+def _stems(text: str) -> set[str]:
+    """The words that say what a text is about, without dates, numbers and endings."""
+    plain = _DATE_WORDS.sub(" ", _LINK.sub(r"\1", text)).lower()
+    words = (w for w in _WORD.findall(plain) if not w[0].isdigit() and w not in _COMMON)
+    return {_ENDING.sub("", w[:-1] if w[-1] == "s" and w[-2] != "s" and len(w) > 3 else w) for w in words}
 
 
 @dataclass
@@ -51,6 +74,36 @@ def read_findings(raw: Any) -> list[dict[str, Any]]:
         if isinstance(item, dict) and (text := " ".join(str(item.get("text") or "").split())[:600]):
             rows.append({"text": text, "date": str(item.get("date") or "unknown").strip(), "url": str(item.get("url") or "").strip()})
     return rows[:MAX_FINDINGS]
+
+
+def admit_unseen(answer: str, names: list[str]) -> str:
+    """For names that no page or search result had: whatever the answer says about them is about something else."""
+    for name in names:
+        lines, out, inside, admitted = answer.splitlines(), [], 0, False
+        words = set(re.findall(r"\w+", name.lower()))
+        sorry = f"I couldn’t find “{name}” on any page I read, so I can’t say anything about it."
+        for line in lines:
+            level = _level(line)
+            if inside and level and level <= inside:
+                inside = 0
+            if inside:
+                continue
+            out.append(line)
+            if level and words <= set(re.findall(r"\w+", line.lower())):
+                inside, admitted = level, True
+                out += [sorry, ""]
+        answer = "\n".join(out).strip()
+        if not admitted:
+            answer = f"{sorry}\n\n{answer}".strip()
+    return answer
+
+
+def split_absent(answer: str, rows: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """Something that wasn't found is no finding: it belongs in the answer."""
+    absent = [r for r in rows if parse_day(r["date"]) is None and _ABSENT.search(r["text"])]
+    if absent and not _ABSENT.search(answer):
+        answer = "\n\n".join([answer, *(r["text"] for r in absent)]).strip()
+    return answer, [r for r in rows if r not in absent]
 
 
 def _numbers(text: str) -> list[str]:
@@ -79,7 +132,11 @@ def judge(
     today: date,
     linkless_ok: bool,
     same,
+    since: date | None = None,
+    page_days: dict[str, list[str]] | None = None,
+    lists: dict[str, dict[str, Any]] | None = None,
 ) -> list[Item]:
+    """page_days = the days each opened page names. lists = opened pages that list many stories, each with its own day."""
     items = []
     for row in rows:
         url, doubts = row["url"], []
@@ -87,7 +144,13 @@ def judge(
         page_day = parse_day(published.get(key, ""))
         timeless = row["date"].lower() == "none"
         day = parse_day(row["date"])
-        if day and page_day is None and day.isoformat() not in days:
+        if page_day is None and key in (lists or {}):
+            near = {d for d in beside(row["text"], lists[key]["text"], today) if d <= today}
+            if day not in near:
+                # Before or after the start: that much is sure only when all of them agree.
+                sure = len({since is None or d >= since for d in near}) == 1
+                day = max(near) if near and (len(near) == 1 or since and sure) else None
+        elif day and page_day is None and day.isoformat() not in ((page_days or {}).get(key) or days):
             day = None  # no page or search result named this day
         if day and day > today:
             day = None
@@ -107,6 +170,58 @@ def judge(
     return items
 
 
+def beside(text: str, page: str, today: date) -> set[date]:
+    """The days printed next to this story on a page that lists many. They stand under or over it, so there can be two."""
+    about, lines = _stems(_MEANING.split(text)[0]), page.splitlines()
+    days = [find_dates(line, today) if len(line) <= 80 else find_dates(line[:30], today) for line in lines]
+    scores = [len(about & _stems(line)) for line in lines]
+    best = max(scores, default=0)
+    if best < 3 or best < 0.3 * len(about):
+        return set()
+    near: set[date] = set()
+    for i, score in enumerate(scores):
+        if score < best:
+            continue
+        if days[i]:
+            near |= days[i]
+            continue
+        near |= next((d for d in days[i + 1 : i + 5] if d), set())
+        near |= next((d for d in reversed(days[:i]) if d), set())
+    return near
+
+
+def article_link(text: str, page_links: list[list[str]]) -> str:
+    """The link on a list page whose headline tells this story, or ""."""
+    about = _stems(_MEANING.split(text)[0])
+    best, best_share = "", 0.0
+    for label, url in page_links:
+        words = _stems(label)
+        shared = len(words & about)
+        if shared >= 3 and (share := shared / len(words)) >= 0.35 and share > best_share:
+            best, best_share = url, share
+    return best
+
+
+def same_story(a: str, b: str) -> bool:
+    one, two = _stems(_MEANING.split(a)[0]), _stems(_MEANING.split(b)[0])
+    shared = len(one & two)
+    return shared >= 4 and shared >= 0.55 * min(len(one), len(two))
+
+
+def merge(items: list[Item]) -> list[Item]:
+    """One entry per story. What another page adds is kept under it."""
+    kept: list[Item] = []
+    for item in sorted(items, key=lambda i: bool(i.doubts)):
+        first = next(
+            (k for k in kept if same_story(k.text, item.text) and (not k.day or not item.day or abs((k.day - item.day).days) <= 3)), None
+        )
+        if first is None:
+            kept.append(item)
+        elif not item.doubts:
+            first.more.append(f"Also reported: {_MEANING.split(item.text)[0].rstrip('.')}.{_site_link(item)}")
+    return kept
+
+
 def without_repeats(answer: str, rows: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """The answer without its own copy of the findings and sources, which are listed below it with their labels.
 
@@ -114,24 +229,29 @@ def without_repeats(answer: str, rows: list[dict[str, Any]]) -> tuple[str, list[
     if not rows:
         return answer, rows
     rows = [{**row, "more": []} for row in rows]
-    found = [set(_WORD.findall(row["text"].lower())) for row in rows]
+    found = [_stems(row["text"]) for row in rows]
+    all_lines = answer.splitlines()
     kept: list[str] = []
+    advice = False  # advice shares words with the news behind it, and must stay
     number, under = 0, None  # under = the finding whose line was just removed
-    for line in answer.splitlines():
+    for i, line in enumerate(all_lines):
         if _SOURCES.match(line):
             break
         if _CHILD.match(line):
             if under is None:
                 kept.append(line)
             elif (point := _BULLET.sub("", line, count=1).strip()) and not _SOURCE_POINT.match(point) and len(under["more"]) < 4:
-                under["more"].append(point[:400])
+                if not same_story(_POINT_NAME.sub("", point), under["text"]):
+                    under["more"].append(point[:400])
             continue
         if set(line.strip()) == {"-"}:  # a rule across the page
             continue
         if not line.strip():
             kept.append(line)
             continue
-        under = _same_story(line, rows, found) if _BULLET.match(line) else None
+        if _level(line):
+            advice = bool(_ADVICE.search(line))
+        under = _same_story(line, _block(all_lines, i), rows, found) if _BULLET.match(line) and not advice else None
         if under is not None:
             continue
         if _NUMBERED.match(line):
@@ -159,13 +279,26 @@ def tells(text: str, page: str) -> bool:
     return len(words) >= 4 and len(words & there) >= 0.7 * len(words) and not strange_numbers(start, page)
 
 
-def _same_story(line: str, rows: list[dict[str, Any]], found: list[set[str]]) -> dict[str, Any] | None:
-    words = set(_WORD.findall(_LINK.sub(r"\1", line).lower()))
+def _block(lines: list[str], start: int) -> str:
+    """A list line with the points under it."""
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or _CHILD.match(lines[end])):
+        end += 1
+    return "\n".join(lines[start:end])
+
+
+def _same_story(line: str, block: str, rows: list[dict[str, Any]], found: list[set[str]]) -> dict[str, Any] | None:
+    """The finding this list line repeats, by its words, its first point, or the page they link to."""
+    first_point = next((_POINT_NAME.sub("", _BULLET.sub("", x, count=1)) for x in block.splitlines()[1:] if x.strip()), "")
+    if told := next((row for row in rows if first_point and same_story(first_point, row["text"])), None):
+        return told
+    words = _stems(line)
     best, best_share = None, 0.0
     for row, there in zip(rows, found):
-        share = len(words & there) / len(words) if words else 0
+        shared = len(words & there)
+        share = shared / len(words) if shared > 1 else 0
         # The same page as well makes it the same story sooner.
-        if share >= (0.3 if row["url"] and row["url"] in line else 0.5) and share > best_share:
+        if share >= (0.3 if row["url"] and row["url"] in block else 0.5) and share > best_share:
             best, best_share = row, share
     return best
 
@@ -190,13 +323,17 @@ def with_days(answer: str, since: date | None, published: Callable[[str], str]) 
     return "\n".join(lines)
 
 
+def _site_link(item: Item) -> str:
+    site = urlsplit(item.url).netloc.removeprefix("www.")
+    return f" [{site}]({item.url})" if item.url and item.url not in item.text else ""
+
+
 def _line(item: Item) -> str:
     when = f"**{item.day.day} {item.day:%b %Y}**: " if item.day else "" if item.timeless else "**Date unknown**: "
     text = _OPENING_DAY.sub("", item.text) if item.day else item.text
     if text != item.text:
         text = text[:1].upper() + text[1:]
-    site = urlsplit(item.url).netloc.removeprefix("www.")
-    link = f" [{site}]({item.url})" if item.url and item.url not in item.text else ""
+    link = _site_link(item)
     doubt = f" ({'; '.join(item.doubts)})" if item.doubts else ""
     return "\n".join([f"- {when}{text}{link}{doubt}", *(f"  - {point}" for point in item.more)])
 

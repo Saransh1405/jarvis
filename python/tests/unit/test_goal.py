@@ -117,8 +117,8 @@ class World:
         self.dispatch = InlineDispatcher(self.runner)
         self.tasks = TaskService(self.store, self.runner, self.pending, self.dispatch)
 
-    async def start(self):
-        self.id = (await self.tasks.create(USER, "find what my rival announced", bot_id="b")).id
+    async def start(self, request="find what my rival announced"):
+        self.id = (await self.tasks.create(USER, request, bot_id="b")).id
         await self.dispatch.drain()
         return await self.task()
 
