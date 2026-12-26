@@ -16,6 +16,7 @@ from jarvis_ai.browser import build_browsers
 from jarvis_ai.browser.routes import router as browser_router
 from jarvis_ai.billing.routes import router as billing_router
 from jarvis_ai.bots import build_bots
+from jarvis_ai.builder.routes import router as builder_router
 from jarvis_ai.findings import findings_store
 from jarvis_ai.findings.routes import router as findings_router
 from jarvis_ai.skills import Skills, skills_store
@@ -227,6 +228,7 @@ app.include_router(google_router)
 app.include_router(model_keys_router)
 app.include_router(billing_router)
 app.include_router(bots_router)
+app.include_router(builder_router)
 app.include_router(skills_router)
 app.include_router(findings_router)
 app.include_router(browser_router)

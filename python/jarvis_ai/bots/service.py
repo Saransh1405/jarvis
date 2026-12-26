@@ -106,11 +106,24 @@ class Bots:
             "rules": policy_rules.view(bot.rules),
         }
 
-    async def create(self, user_id: str, name: str, job: str, color: str, daily_limit_inr: int | None, run_limit_inr: int = 10) -> dict:
+    async def create(
+        self,
+        user_id: str,
+        name: str,
+        job: str,
+        color: str,
+        daily_limit_inr: int | None,
+        run_limit_inr: int = 10,
+        rules: dict[str, str] | None = None,
+    ) -> dict:
+        policy_rules.check(rules or {})
         await self._store.ensure_main(user_id)
         if len(await self._store.list(user_id)) >= MAX_BOTS:
             raise BotUnavailable(f"You can have up to {MAX_BOTS} bots. Delete one to make room.")
         bot = await self._store.create(user_id, name, job, color, daily_limit_inr, run_limit_inr)
+        if rules:
+            await self._store.add_rules(user_id, bot.id, rules)
+            bot = await self.resolve(user_id, bot.id)
         return self._view(bot, {})
 
     async def update(self, user_id: str, bot_id: str, **fields) -> dict:

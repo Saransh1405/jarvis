@@ -448,7 +448,6 @@ export type BotFields = Pick<Bot, "name" | "job" | "color" | "daily_limit_inr" |
 
 /** The main bot comes first. */
 export const fetchBots = () => request<Bot[]>("GET", "/api/v1/bots", "Couldn’t load your bots.");
-export const createBot = (bot: BotFields) => request<Bot>("POST", "/api/v1/bots", "Couldn’t create that bot.", bot);
 export const updateBot = (id: string, patch: Partial<BotFields & { paused: boolean; rules: Record<string, RuleChoice> }>) =>
   request<Bot>("PATCH", `/api/v1/bots/${encodeURIComponent(id)}`, "Couldn’t save that bot.", patch);
 export const deleteBot = (id: string) => request<null>("DELETE", `/api/v1/bots/${encodeURIComponent(id)}`, "Couldn’t delete that bot.");
@@ -478,6 +477,21 @@ export const createSkill = (skill: SkillFields & { bot_id: string | null }) => r
 export const updateSkill = (id: string, patch: Partial<SkillFields & { paused: boolean }>) =>
   request<Skill>("PATCH", `/api/v1/skills/${encodeURIComponent(id)}`, "Couldn’t save that skill.", patch);
 export const deleteSkill = (id: string) => request<null>("DELETE", `/api/v1/skills/${encodeURIComponent(id)}`, "Couldn’t delete that skill.");
+// ---------- making a bot from a description ----------
+
+export type RoutineSetup = { name: string; instructions: string; schedule: Schedule | null; holidays: string };
+/** A proposed bot to check. limits: what it can't do. setup: what the user must do first. */
+export type BotSetup = Omit<BotFields, "color"> & { rules: BotRule[]; routines: RoutineSetup[]; limits: string[]; setup: string[] };
+/** One of: questions to answer first, why it can't be done, or a setup. */
+export type BotDraft = { questions: string[]; cannot: string; instead: string; bot: BotSetup | null };
+
+/** Saves nothing. Counts as one message. An empty answer means "you choose". */
+export const draftBot = (description: string, answers: { question: string; answer: string }[]) =>
+  request<BotDraft>("POST", "/api/v1/bots/draft", "Couldn’t set up that bot.", { description, answers });
+/** Creates the bot. Its routines start switched off. */
+export const buildBot = (bot: BotFields & { rules: Record<string, RuleChoice>; routines: Omit<RoutineSetup, "holidays">[] }) =>
+  request<Bot>("POST", "/api/v1/bots/build", "Couldn’t create that bot.", bot);
+
 /** A list of holidays to approve; nothing is saved by this. */
 export const findDaysOff = (about: string) => request<{ days: string[]; url: string }>("POST", "/api/v1/skills/days-off", "Couldn’t look up those days.", { about });
 export const runSkill = (id: string) => request<TaskItem>("POST", `/api/v1/skills/${encodeURIComponent(id)}/run`, "Couldn’t start that skill.", {});

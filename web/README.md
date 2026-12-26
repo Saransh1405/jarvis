@@ -27,7 +27,8 @@ Settings come from the repo-root `.env` (`envDir` is the repo root):
 | Now | `/now` | `GET /reminders`, `GET /tasks?status=waiting`, `GET /usage`, `GET /conversations`, `GET /me/settings`, `GET /channels/telegram` |
 | Chat | `/chat`, `/chat/:id` | `POST /chat/stream` (SSE), `GET /conversations`, `GET /conversations/:id/messages`, `POST /actions/:id/approve`, `POST /actions/:id/reject` |
 | Usage | `/usage` | `GET /usage?days=&tz=` |
-| Bots | `/bots` | `GET/POST /bots`, `PATCH/DELETE /bots/:id`, `GET /tasks`. Chat, Tasks and Memory take `?bot=<id>` and send it on as `bot_id`; without it they show the main bot |
+| New bot | `/bots/new` | `POST /bots/draft` proposes a setup from a description and saves nothing; `POST /bots/build` creates the checked one with its routines switched off |
+| Bots | `/bots` | `GET /bots`, `PATCH/DELETE /bots/:id`, `GET /tasks`. Chat, Tasks and Memory take `?bot=<id>` and send it on as `bot_id`; without it they show the main bot |
 | Skills and routines | `/skills` | `GET/POST /skills`, `PATCH/DELETE /skills/:id`, `POST /skills/:id/run`, `GET /bots`. A routine is a skill with a schedule; the job worker starts it |
 | Memory | `/memory` | `GET/PATCH/DELETE /memories`, `GET /memories/export` |
 | Apps | `/apps` | `GET/DELETE /channels/telegram`, `POST /channels/telegram/link`, `GET/DELETE /connections/google`, `POST /connections/google/start` |

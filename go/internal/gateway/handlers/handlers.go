@@ -117,6 +117,12 @@ func RegisterRoutes(
 		api.POST("/bots", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/bots")
 		})
+		api.POST("/bots/draft", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/bots/draft")
+		})
+		api.POST("/bots/build", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/bots/build")
+		})
 		api.PATCH("/bots/:id", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/bots/"+url.PathEscape(c.Param("id")))
 		})

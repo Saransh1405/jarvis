@@ -80,13 +80,17 @@ class Skills:
         days: list[int] | None = None,
         at_time: str | None = None,
         skip: list[str] | None = None,
+        paused: bool = False,
     ) -> Skill:
+        """paused = keep the schedule but don't start it, which needs no room in the plan yet."""
         scope = (await self._bots.resolve(user_id, bot_id)).scope
         if len(await self._store.list(user_id)) >= MAX_SKILLS:
             raise SkillError(f"You can have up to {MAX_SKILLS} skills. Delete one to make room.")
         await self._check_name(user_id, scope, name)
         fields = {"name": name, "instructions": instructions, "steps": steps or []}
-        if days and at_time:
+        if days and at_time and paused:
+            fields |= {"days": sorted(set(days)), "at_time": at_time, "skip": tidy_days(skip or []), "paused": True}
+        elif days and at_time:
             await self._check_room(user_id)
             fields |= await self._schedule(user_id, days, at_time, skip or [])
         return await self._store.create(user_id, scope, **fields)

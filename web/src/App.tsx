@@ -19,6 +19,7 @@ import Files from "./pages/Files";
 import Skills from "./pages/Skills";
 import TaskDetail from "./pages/TaskDetail";
 import Tasks from "./pages/Tasks";
+import NewBot from "./pages/NewBot";
 import Teach from "./pages/Teach";
 import Team from "./pages/Team";
 import Trips from "./pages/Trips";
@@ -63,6 +64,7 @@ export default function App() {
         <Route path="/tasks" element={<Tasks />} />
         <Route path="/tasks/:id" element={<TaskDetail />} />
         <Route path="/bots" element={<Bots />} />
+        <Route path="/bots/new" element={<NewBot />} />
         <Route path="/computer" element={<Computer />} />
         <Route path="/skills" element={<Skills />} />
         <Route path="/skills/teach" element={<Teach />} />

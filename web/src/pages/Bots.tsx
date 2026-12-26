@@ -1,13 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { BotInputs, Rules } from "../components/BotInputs";
 import { Bar, Chip, ErrorNote, Loading, Toast } from "../components/ui";
-import { createBot, deleteBot, fetchBots, fetchTasks, isTaskWorking, REPLY, updateBot, type Bot, type BotFields, type RuleChoice, type TaskItem, type TaskTone } from "../lib/api";
+import { deleteBot, fetchBots, fetchTasks, isTaskWorking, REPLY, updateBot, type Bot, type BotFields, type TaskItem, type TaskTone } from "../lib/api";
 import { num } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
-
-const COLORS = ["#6a4ce2", "#e0663f", "#1a9a8a", "#b83280", "#2038d6", "#8a6d1f"];
-const RUN_LIMITS = [2, 5, 10, 25, 50, 100];
-const LIMITS = [10, 25, 50, 100, 250, 500, 1000];
 
 const overLimit = (b: Bot) => b.daily_limit_inr != null && b.spent_today_inr >= b.daily_limit_inr;
 
@@ -30,7 +27,6 @@ export default function Bots() {
   });
   const { toast, show } = useToast();
   const [open, setOpen] = useState("");
-  const [creating, setCreating] = useState(false);
   const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -64,27 +60,8 @@ export default function Bots() {
           <h1>Your bots</h1>
           <p className="lead">Give a bot one job. It keeps its own chats, memory and tasks, and stops at the daily limit you set.</p>
         </div>
-        <button className="btn go" onClick={() => setCreating(!creating)} aria-expanded={creating}>New bot</button>
+        <Link to="/bots/new" className="btn go">New bot</Link>
       </div>
-
-      {creating && data && (
-        <section className="card page mt">
-          <h2 style={{ marginBottom: 14 }}>New bot</h2>
-          <BotForm
-            start={{ name: "", job: "", color: COLORS[(data.bots.length - 1) % COLORS.length]!, daily_limit_inr: 50, run_limit_inr: 10 }}
-            save="Create bot"
-            busy={busy}
-            onCancel={() => setCreating(false)}
-            onSave={async (fields) => {
-              const ok = await run(async () => {
-                const made = await createBot(fields);
-                setBots((all) => [...all, made]);
-              }, `${fields.name} is ready.`);
-              if (ok) setCreating(false);
-            }}
-          />
-        </section>
-      )}
 
       {loading && !data && <Loading />}
       <ErrorNote text={error} retry={reload} />
@@ -127,14 +104,16 @@ export default function Bots() {
                   <div className="page" style={{ paddingTop: 14, borderTop: "1px solid var(--line)", display: "grid", gap: 16 }}>
                     <BotForm
                       start={b}
-                      save="Save"
                       busy={busy}
                       onCancel={() => setOpen("")}
                       onSave={async (fields) => {
                         if (await change(b, fields, "Saved.")) setOpen("");
                       }}
                     />
-                    <Rules bot={b} busy={busy} onChange={(id, choice) => void change(b, { rules: { [id]: choice } }, "Saved.")} />
+                    <div>
+                      <h3>What it may do</h3>
+                      <Rules rules={b.rules} busy={busy} onChange={(id, choice) => void change(b, { rules: { [id]: choice } }, "Saved.")} />
+                    </div>
                     <div style={{ display: "flex", gap: 18, flexWrap: "wrap", alignItems: "center" }}>
                       <Link to={`/memory${link}`} className="link">What it remembers</Link>
                       <Link to="/computer" className="link">Its computer</Link>
@@ -177,33 +156,10 @@ export default function Bots() {
   );
 }
 
-function Rules({ bot, busy, onChange }: { bot: Bot; busy: boolean; onChange: (id: string, choice: RuleChoice) => void }) {
-  return (
-    <div>
-      <h3>What it may do</h3>
-      {bot.rules.map((r) => (
-        <div key={r.id} style={{ padding: "8px 0" }}>
-          <label style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", alignItems: "center" }}>
-            <span style={{ flex: "1 1 150px" }}>{r.label}</span>
-            <select className="field" style={{ width: "auto", flex: "0 1 170px" }} disabled={busy} value={r.choice} onChange={(e) => onChange(r.id, e.target.value as RuleChoice)}>
-              {!r.locked && <option value="allow">Always allow</option>}
-              <option value="ask">Ask first</option>
-              <option value="never">Never</option>
-            </select>
-          </label>
-          {r.choice === "allow" && r.warning && <p className="small muted">{r.warning}</p>}
-        </div>
-      ))}
-    </div>
-  );
-}
+type FormProps = { start: Bot; busy: boolean; onSave: (fields: BotFields) => Promise<void>; onCancel: () => void };
 
-type FormProps = { start: BotFields; save: string; busy: boolean; onSave: (fields: BotFields) => Promise<void>; onCancel: () => void };
-
-function BotForm({ start, save, busy, onSave, onCancel }: FormProps) {
+function BotForm({ start, busy, onSave, onCancel }: FormProps) {
   const [f, setF] = useState<BotFields>({ name: start.name, job: start.job, color: start.color, daily_limit_inr: start.daily_limit_inr, run_limit_inr: start.run_limit_inr });
-  const limits = [...new Set([...LIMITS, ...(start.daily_limit_inr != null ? [start.daily_limit_inr] : [])])].sort((a, b) => a - b);
-  const runLimits = [...new Set([...RUN_LIMITS, start.run_limit_inr])].sort((a, b) => a - b);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -212,35 +168,9 @@ function BotForm({ start, save, busy, onSave, onCancel }: FormProps) {
 
   return (
     <form onSubmit={submit} style={{ display: "grid", gap: 14 }}>
-      <label>
-        <span className="lbl">Name</span>
-        <input className="field" placeholder="Expenses Bot" maxLength={40} required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-      </label>
-      <label>
-        <span className="lbl">Its job</span>
-        <textarea className="field" rows={3} maxLength={500} placeholder="Track my bills and tell me what’s due. Always ask before emailing anyone." value={f.job} onChange={(e) => setF({ ...f, job: e.target.value })} style={{ paddingTop: 12, resize: "vertical" }} />
-      </label>
-      <label>
-        <span className="lbl">Daily spending limit</span>
-        <select className="field" value={f.daily_limit_inr ?? ""} onChange={(e) => setF({ ...f, daily_limit_inr: e.target.value ? Number(e.target.value) : null })}>
-          <option value="">No limit</option>
-          {limits.map((n) => <option key={n} value={n}>₹{num(n)} a day</option>)}
-        </select>
-      </label>
-      <label>
-        <span className="lbl">Most one task may cost</span>
-        <select className="field" value={f.run_limit_inr} onChange={(e) => setF({ ...f, run_limit_inr: Number(e.target.value) })}>
-          {runLimits.map((n) => <option key={n} value={n}>₹{num(n)}</option>)}
-        </select>
-        <span className="muted small">For open-ended work, like research. It stops there and gives you what it has.</span>
-      </label>
-      <div role="group" aria-label="Colour" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {COLORS.map((c, i) => (
-          <button key={c} type="button" aria-label={`Colour ${i + 1}`} aria-pressed={f.color === c} onClick={() => setF({ ...f, color: c })} style={{ width: 44, height: 44, borderRadius: 16, background: c, border: "3px solid #fff", outline: f.color === c ? "3px solid var(--ink)" : "none", cursor: "pointer" }} />
-        ))}
-      </div>
+      <BotInputs value={f} onChange={setF} />
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <button className="btn go" type="submit" disabled={busy || !f.name.trim()}>{save}</button>
+        <button className="btn go" type="submit" disabled={busy || !f.name.trim()}>Save</button>
         <button className="btn quiet" type="button" onClick={onCancel}>Cancel</button>
       </div>
     </form>
