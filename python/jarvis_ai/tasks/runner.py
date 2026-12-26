@@ -32,6 +32,7 @@ from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.rules import never
 from jarvis_ai.tasks.goal import GoalRun, named_in, new_goal
 from jarvis_ai.tasks.models import FINAL_STATUSES, StepSpec, Task, TaskStep
+from jarvis_ai.tasks.money import home
 from jarvis_ai.tasks.planner import (
     PLAN_SYSTEM,
     Plan,
@@ -443,6 +444,7 @@ class TaskRunner:
             named = start.isoformat() if (start := period_start(task.request, today)) else ""
             goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or named or (plan.since if is_news(task.request) else ""),
                             asked_for(task.request, plan.at_least), named_in(task.request, plan.subjects))
+            goal["money"] = list(home(task.request, ctx.timezone))
             await self._store.update(task.id, goal=goal)
             return StepOutcome("done", "Set the goal.")
         await self._store.add_steps(task.id, plan.steps)

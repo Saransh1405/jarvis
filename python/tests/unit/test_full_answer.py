@@ -46,8 +46,7 @@ async def test_news_left_in_the_notes_is_asked_for_and_then_added() -> None:
     task = await w.start(SHOPS.replace("4", "2"))
     assert "Your notes have more news than your result" in w.llm.seen[3] and REPORT in w.llm.seen[3]
     assert YEARLY in task.result and "I could confirm" not in task.result
-    assert "The page says this was only “in some locations”." in task.result
-    assert task.result.count("in some locations") == 1
+    assert "your notes say “in some locations”" in w.llm.seen[3] and "The page says" not in task.result
     order = [task.result.index(t) for t in ("### Summary", "### What’s new", "### 3 things to do first")]
     assert order == sorted(order)
 

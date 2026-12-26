@@ -13,6 +13,7 @@ import logging
 import re
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -29,6 +30,7 @@ from jarvis_ai.model_keys import llm_for
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.rules import never
 from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
+from jarvis_ai.tasks.money import foreign, home, mark_foreign
 from jarvis_ai.tasks.report import (
     ABSENT,
     Item,
@@ -73,6 +75,7 @@ MAX_FAILED_SEARCHES = 4
 SAME_PHRASE = 3  # searches for one quoted name; more would use up the rest of the task
 EACH_SUBJECT = 3  # searches kept for every name the request compares, when there are enough
 OLD_FACTS = 180  # days after which a page about prices or features may be out of date
+NEARLY = 0.92  # how alike two addresses are when one is a miscopy of the other
 MORE_PAGES = 4  # unread pages from the notes opened before a thin result is handed over
 LIST_DAYS = 4  # a page naming this many days is a list of stories
 LISTS_KEPT = 4
@@ -285,7 +288,7 @@ def new_goal(
     at_least = how many findings were asked for. subjects = the names to look into, each of which must be covered."""
     known = known or []
     seen = [url for line in known for url in links(line)]
-    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "page_numbers": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "found": list(seen), "other_story": [], "fresh": [], "missing": [],
+    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "page_numbers": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "found": list(seen), "other_story": [], "money": ["", ""], "fresh": [], "missing": [],
             "checks": 0, "refused": 0, "result": None, "stopped": None}
 
 
@@ -321,6 +324,25 @@ def links(text: str) -> list[str]:
 
 def _same(url: str) -> str:
     return url.split("#")[0].rstrip("/").lower().removeprefix("https://").removeprefix("http://").removeprefix("www.")
+
+
+def mend_links(text: str, goal: dict[str, Any]) -> str:
+    """Models miscopy long addresses. One that is nearly a page the task found becomes that page."""
+    known, found = {_same(u) for u in goal["urls"]}, {_same(u): u for u in goal["found"]}
+    for url in links(text):
+        key = _same(url)
+        if key in known:
+            continue
+        short = re.sub(r"(?:…|%e2%80%a6|\.\.\.).*$", "", key)
+        if short != key:  # cut off, as in the name of a step
+            alike = [k for k in found if len(short) >= 25 and k.startswith(short)]
+        else:
+            host = key.split("/")[0]
+            near = {k: SequenceMatcher(None, key, k, autojunk=False).ratio() for k in found if k.split("/")[0] == host}
+            alike = [k for k, share in near.items() if share >= NEARLY]
+        if len(alike) == 1:
+            text = re.sub(re.escape(url) + r"(?![\w/-])", lambda _: found[alike[0]], text)
+    return text
 
 
 def unknown_links(result: str, goal: dict[str, Any], request: str) -> list[str]:
@@ -787,9 +809,7 @@ class GoalRun:
         return [(i, lost) for i, lost in found if lost]
 
     def _annotate(self, goal: dict[str, Any], items: list[Item]) -> None:
-        """Say under a finding what its linked page adds or doesn't have."""
-        for item, lost in self._limits(goal, items):
-            item.more = [*item.more, f"The page says this was only “{lost}”."]
+        """Say under a finding which of its figures its linked page doesn't have."""
         others = [(line, url, goal["page_numbers"][_same(url)]) for line, url in self._note_lines(goal)]
         for item in items:
             cited = goal["page_numbers"].get(_same(item.url))
@@ -826,7 +846,9 @@ class GoalRun:
         lacking, everything = self._lacking(goal, answer, items), items
         if since is None:  # the answer tells it all, so only what it doesn't link to, or can't be sure of, is added
             linked = {_same(u) for u in links(answer)}
-            answer = self._only_official(goal, answer)
+            answer = mark_foreign(self._only_official(goal, answer), goal["money"][0])
+            for item in items:
+                item.text = mark_foreign(item.text.replace("\n", " "), goal["money"][0])
             items = [i for i in items if i.doubts or _same(i.url) not in linked]
         answer = with_days(answer, since, lambda url: goal["published"].get(_same(url), ""))
         short = shortfall(everything, since, goal["at_least"])
@@ -857,6 +879,7 @@ class GoalRun:
         self, task: Task, bot: Bot, answer: str, findings: list[dict[str, str]], tally: UsageTally, ctx: ToolContext
     ) -> None:
         r, goal = self._r, task.goal
+        answer, findings = self._mended(goal, answer, findings)
         answer = admit_unseen(answer, _unseen(task))
         findings = _without_unseen(task, findings)
         answer, findings = split_absent(answer, self._with_better_pages(goal, findings))
@@ -893,6 +916,11 @@ class GoalRun:
         for url in links(answer):
             if day := _old_page(goal, url):
                 missing.append(f"{url} is from {day:%B %Y}, so its prices may have changed. Use the company's current page instead if you have one.")
+        sign, country = goal["money"]
+        if not goal["since"] and (abroad := [line.strip(" -*")[:120] for line in answer.splitlines() if foreign(line, sign)]):
+            missing.insert(0, f"These prices are not in {sign}: {' | '.join(abroad[:3])}. The site showed its page for another country, where plans "
+                           f"and prices can differ. Look in your notes, or search for the price in {country} in {sign}, and use the plan sold there. "
+                           "Name the page it is from. If you can't find it, say so.")
         if goal["since"] and links(answer) and not findings:
             missing.append("Give each thing you found as its own entry in 'findings', with its day and address.")
         used, wrong = UsageTally(), []
@@ -917,7 +945,7 @@ class GoalRun:
             ]
             if missing:
                 goal["checks"] += 1
-                goal["missing"] = missing[:8] + [f"“{i.text[:120]}”: your notes say only “{lost}”. Say so." for i, lost in limits[:2]]
+                goal["missing"] = missing[:8] + [f"“{i.text[:120]}”: your notes say “{lost}”. If that limits this claim, say so." for i, lost in limits[:2]]
                 output = "Went back to work. Still missing:\n" + "\n".join(f"- {m}" for m in goal["missing"])
                 await r.save_action(task, step, output, None, used)
                 await r._store.update(task.id, goal=goal)
@@ -928,6 +956,10 @@ class GoalRun:
         await self._remember(task, bot, step)
         await r._store.update(task.id, goal=goal)
         await r.save_action(task, step, "Good to hand over.", None, used)
+
+    @staticmethod
+    def _mended(goal: dict[str, Any], answer: str, findings: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+        return mend_links(answer, goal), [{**f, "url": mend_links(f["url"], goal)} for f in findings]
 
     @staticmethod
     def _still_wrong(wrong: list[dict[str, str]]) -> str:
@@ -1124,6 +1156,7 @@ class GoalRun:
                 logger.exception("could not write up task %s", task.id)
         if not text and not findings:
             text = "Here is what I noted:\n\n" + "\n\n".join(goal["notes"]) if goal["notes"] else "I didn’t find anything useful."
+        text, findings = self._mended(goal, text, findings)
         text = admit_unseen(text, _unseen(task))
         findings = _without_unseen(task, findings)
         text, findings = split_absent(text, self._with_better_pages(goal, findings))
@@ -1269,6 +1302,9 @@ class GoalRun:
             parts.append(f"The result must cover each of these: {', '.join(goal['subjects'])}. Share your searches between them.")
         if not goal["since"]:
             parts.append(NOT_NEWS)
+            if goal["money"][0]:
+                parts.append("The user wants prices for {1}, in {0}. Sites may show you the plans and prices of another country: then search "
+                             "for the ones in {1}. Link the page you really got a price from.".format(*goal["money"]))
         if goal["missing"]:
             parts.append("Your last result was sent back. Still missing:\n" + "\n".join(f"- {m}" for m in goal["missing"]))
         parts.append(
