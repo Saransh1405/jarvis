@@ -47,6 +47,7 @@
   --destructive-soft: #fdeceb;
   --scrim: rgb(19 26 48 / 0.38);
   --shadow-color: 19 26 48;
+  --glow: 20%;
 }
 /* Warm near-black, white main buttons, blue only for links and data. */
 .dark {
@@ -86,6 +87,7 @@
   --destructive-soft: #3a2020;
   --scrim: rgb(0 0 0 / 0.62);
   --shadow-color: 0 0 0;
+  --glow: 24%;
 }
 
 @theme inline {
@@ -140,6 +142,18 @@
 
   --ease-out: cubic-bezier(0.22, 0.9, 0.3, 1);
 
+  /* The light on the public pages, see components/motion */
+  --animate-drift: drift 18s ease-in-out infinite alternate;
+  @keyframes drift {
+    from { transform: translate3d(-3%, -2%, 0) scale(1); }
+    to { transform: translate3d(3%, 3%, 0) scale(1.08); }
+  }
+  --animate-float: float 7s ease-in-out infinite alternate;
+  @keyframes float {
+    from { transform: translate3d(0, -7px, 0); }
+    to { transform: translate3d(0, 7px, 0); }
+  }
+
   /* Magic UI, animated-shiny-text */
   --animate-shiny-text: shiny-text 4s infinite;
   @keyframes shiny-text {
@@ -184,3 +198,12 @@
 }
 
 @utility tnum { font-variant-numeric: tabular-nums; }
+
+/* Answers slide open where the browser can do it, and simply open elsewhere. */
+@utility details-slide {
+  @supports (interpolate-size: allow-keywords) {
+    interpolate-size: allow-keywords;
+    &::details-content { block-size: 0; opacity: 0; overflow: clip; transition: block-size 0.3s var(--ease-out), opacity 0.3s, content-visibility 0.3s allow-discrete; }
+    &[open]::details-content { block-size: auto; opacity: 1; }
+  }
+}

@@ -39,7 +39,8 @@ Google sends people back to `GOOGLE_REDIRECT_URI`, which points at the live app'
 - In light mode, blue is for actions and links. In dark mode, main buttons are white on warm near-black, and blue is only for links and data. One main button per screen.
 - One typeface, Hanken Grotesk. Sentence case everywhere.
 - Deleting a routine or a memory waits a few seconds so Undo can stop it. Things that can't be undone ask first.
-- Motion only answers something the person did, or shows work in progress. It respects reduced motion.
+- In the signed-in app, motion only answers something the person did, or shows work in progress. It respects reduced motion.
+- The landing page has more, built from `src/components/motion`. Its light shows whose turn it is: blue working, coral needs you, green done. The scroll story is pinned with GSAP, and is a normal page with reduced motion or on very short screens. Don't use that folder on sign-in or inside the app.
 - Use `Page` for each screen. It handles the title, loading, errors and Try again.
 
 ## Not possible until the gateway can do it
@@ -56,4 +57,4 @@ The email shown in the account menu is remembered on the device, because the ser
 
 ## Credits
 
-shadcn/ui, Tailwind CSS, Motion, Lucide, TanStack Table, cmdk and Sonner. The shimmer on work in progress is from Magic UI. The composer's changing examples are inspired by Aceternity UI. taste-skill was used as design guidance and is not a dependency.
+shadcn/ui, Tailwind CSS, Motion, GSAP, Lucide, TanStack Table, cmdk and Sonner. The shimmer on work in progress is from Magic UI. The composer's changing examples are inspired by Aceternity UI. taste-skill was used as design guidance and is not a dependency.
