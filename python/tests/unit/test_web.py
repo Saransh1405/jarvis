@@ -37,6 +37,12 @@ def dns(monkeypatch):
     return hosts
 
 
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    monkeypatch.setattr("jarvis_ai.web.search.RETRY_AFTER", 0)
+    monkeypatch.setattr("jarvis_ai.web.search.GAP", 0)
+
+
 def make_web(handler, provider=None) -> WebService:
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return WebService(provider or SearxngSearch("http://searx:8080", client), client)
@@ -81,6 +87,35 @@ async def test_searxng_and_serper_results() -> None:
 async def test_search_trouble_is_explained(answer) -> None:
     with pytest.raises(WebError, match="Web search isn’t"):
         await make_web(lambda _: answer).search("u", "cafes")
+
+
+@pytest.mark.asyncio
+async def test_search_waits_its_turn_tries_again_and_has_a_backup(monkeypatch) -> None:
+    import asyncio
+
+    from jarvis_ai.web import search
+
+    monkeypatch.setattr(search, "RETRY_AFTER", 5.0)
+    monkeypatch.setattr(search, "GAP", 2.0)
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(round(seconds, 1))
+
+    monkeypatch.setattr(search, "asyncio", type("A", (), {"sleep": staticmethod(sleep), "Lock": asyncio.Lock}))
+    refused = httpx.Response(200, json={"results": [], "unresponsive_engines": [["duckduckgo", "CAPTCHA"]]})
+    rows = [{"title": "T", "url": "https://a.example"}, {"title": "Broken", "url": "http:///go/v1"}]
+    answers = [refused, httpx.Response(200, json={"results": rows})]
+    assert [r.url for r in await make_web(lambda _: answers.pop(0)).search("u", "cafes")] == ["https://a.example"]
+    assert waits[0] == 0 and search.RETRY_AFTER in waits and waits[-1] == search.GAP
+
+    class Paid:
+        async def search(self, query, limit, recent=None):
+            return [search.SearchResult(title="Paid", url="https://b.example")]
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: refused))
+    web = WebService(SearxngSearch("http://searx:8080", client), client, Paid())
+    assert [r.title for r in await web.search("u", "cafes")] == ["Paid"] and web.knows("u", "https://b.example")
 
 
 @pytest.mark.asyncio

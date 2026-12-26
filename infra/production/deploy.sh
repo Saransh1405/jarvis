@@ -21,12 +21,19 @@ backup() {
   echo "saved $file"
 }
 
+# Search reads its settings only when its container is created.
+search_settings() {
+  docker exec jarvis-searxng-1 cat /etc/searxng/settings.yml | cmp -s - "$REPO/infra/searxng/settings.yml" && return
+  compose "$1" up -d --wait --wait-timeout 60 --force-recreate --no-deps searxng
+}
+
 # Joined with && because set -e does nothing inside "if start".
 start() {
   local tag=$1
   compose "$tag" up -d --wait --wait-timeout 120 postgres redis &&
   cat "$REPO"/go/migrations/*.sql | compose "$tag" exec -T postgres psql -qX -U jarvis -d jarvis -v ON_ERROR_STOP=1 >/dev/null &&
   compose "$tag" up -d --wait --wait-timeout 180 --remove-orphans &&
+  search_settings "$tag" &&
   curl -fsS --max-time 10 http://127.0.0.1:8080/ready >/dev/null
 }
 

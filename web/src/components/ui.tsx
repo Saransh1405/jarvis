@@ -75,7 +75,10 @@ export function Linked({ text }: { text: string }) {
 }
 
 const inline = (text: string): ReactNode[] =>
-  text.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <strong key={i}><Linked text={part} /></strong> : <Linked key={i} text={part} />));
+  text.split(/(\*\*.+?\*\*|(?<![*\w])\*[^*\s](?:[^*]*[^*\s])?\*(?![*\w]))/g).map((part, i) => {
+    if (i % 2 === 0) return <Linked key={i} text={part} />;
+    return part.startsWith("**") ? <strong key={i}><Linked text={part.slice(2, -2)} /></strong> : <em key={i}><Linked text={part.slice(1, -1)} /></em>;
+  });
 
 /** A bot's report: headings, bullets, bold and links. Anything else stays as written. */
 export function Report({ text }: { text: string }) {

@@ -25,6 +25,19 @@ def parse_day(text: str) -> date | None:
         return None
 
 
+_PERIOD = re.compile(r"\b(?:last|past|previous)\s+(?:(\d{1,3}|two|three|four|six)\s+)?(day|week|month)s?\b", re.IGNORECASE)
+_WORDS = {"two": 2, "three": 3, "four": 4, "six": 6}
+
+
+def period_start(request: str, today: date) -> date | None:
+    """The first day of a time the request names, such as "the last 14 days". None when it names none, or several."""
+    starts = set()
+    for count, unit in _PERIOD.findall(request):
+        many = _WORDS.get(count.lower()) or int(count or 1)
+        starts.add(today - timedelta(days=many * {"day": 1, "week": 7, "month": 30}[unit.lower()]))
+    return starts.pop() if len(starts) == 1 else None
+
+
 def _make(year: int, month: int, day: int) -> date | None:
     try:
         return date(year, month, day)

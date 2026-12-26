@@ -6,3 +6,9 @@ search:
   formats:
     - html
     - json
+# More places to ask, because each one turns a busy server away now and then.
+engines:
+  - name: yahoo
+    disabled: false
+  - name: bing news
+    categories: [general, news]

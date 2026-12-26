@@ -33,6 +33,7 @@ PLAN_SYSTEM = (
     "When such a request is about news or recent events, also give \"since\": the first day that still counts as new, as "
     "YYYY-MM-DD. The latest or today's news starts 2 days ago, this week 7 days ago, trends or no period given 30 days ago. "
     "Leave since out when the request is not about recent events. "
+    "When it asks for a number of findings, such as at least 5 or 5 to 10, also give \"at_least\": the smallest number that is enough. "
     "A request with a known, short list of actions is never open-ended: one lookup, one email, one reminder, one form. "
     "Reply with JSON only, no prose, in this shape: "
     '{"title": "short title, at most 8 words", "steps": [{"name": "what this step does"}, '
@@ -45,7 +46,24 @@ class Plan:
     steps: list[StepSpec] = field(default_factory=list)
     title: str | None = None
     since: str = ""  # open-ended work about news: the first day that counts as new, YYYY-MM-DD
+    at_least: int = 0  # how many findings the request asks for
     done_when: list[str] = field(default_factory=list)  # set = open-ended: no steps, see tasks/goal.py
+
+
+RESEARCH_AGAIN = (
+    "Your plan was a list of steps, but this needs several searches or pages, so it is open-ended. "
+    'Reply again in the open-ended shape: "title", "done_when", and "since" and "at_least" when they apply. No "steps".'
+)
+
+
+_LOOKUP = re.compile(r"(?:search|research|find|look up|gather|identify)\b(?!.*\b(?:e-?mails?|inbox|calendar|notes?|contacts?)\b)", re.IGNORECASE)
+
+
+def is_research(plan: Plan) -> bool:
+    """Several steps that only look things up and write. That needs goal mode, which checks dates and sources."""
+    tools = [s.tool for s in plan.steps]
+    lookups = sum(s.tool == "web_search" or s.tool is None and bool(_LOOKUP.match(s.name)) for s in plan.steps)
+    return (lookups > 1 or lookups == 1 and len(tools) > 2) and set(tools) <= {"web_search", "read_page", None}
 
 
 def short_title(request: str) -> str:
@@ -170,7 +188,13 @@ def parse_plan(text: str, registry: ToolRegistry, website: bool = False) -> Plan
         done_when = [str(w).strip()[:300] for w in wanted if str(w).strip()][:6]
         if done_when:
             title = data.get("title")
-            return Plan(title=short_title(title) if isinstance(title, str) and title.strip() else None, done_when=done_when, since=str(data.get("since") or "")[:10])
+            count = data.get("at_least")
+            return Plan(
+                title=short_title(title) if isinstance(title, str) and title.strip() else None,
+                done_when=done_when,
+                since=str(data.get("since") or "")[:10],
+                at_least=min(count, 20) if type(count) is int and count > 0 else 0,
+            )
     raw_steps = data.get("steps")
     if not isinstance(raw_steps, list):
         return fallback_plan()

@@ -6,10 +6,10 @@ from datetime import date
 import pytest
 
 from jarvis_ai.tasks.goal import _same, _split, new_goal
-from jarvis_ai.tasks.planner import parse_plan
-from jarvis_ai.tasks.report import judge, read_findings, render, strange_numbers, with_days, without_repeats
+from jarvis_ai.tasks.planner import is_research, parse_plan
+from jarvis_ai.tasks.report import judge, read_findings, render, shortfall, strange_numbers, with_days, without_repeats
 from jarvis_ai.tools.registry import build_default_registry
-from jarvis_ai.web.dates import find_dates, published
+from jarvis_ai.web.dates import find_dates, period_start, published
 from tests.unit.test_goal import LLM, PAGE, USER, World, act, finish
 
 TODAY = date(2026, 12, 26)
@@ -107,8 +107,8 @@ def test_the_answer_does_not_tell_each_story_twice() -> None:
         "### Brief\n\n#### Summary\nMarkets fell.\n\n#### Stocks\n1. **Yes Bank**: rose nearly 8% on reports of a bigger SMFG stake.\n\n"
         "#### Risks\n- Oil is expensive and could stay so.\n\nSources:\n- [x](https://x.example)"
     )
-    assert without_repeats(answer, rows) == "### Brief\n\n#### Summary\nMarkets fell.\n\n#### Risks\n- Oil is expensive and could stay so."
-    assert without_repeats(answer, []) == answer
+    assert without_repeats(answer, rows)[0] == "### Brief\n\n#### Summary\nMarkets fell.\n\n#### Risks\n- Oil is expensive and could stay so."
+    assert without_repeats(answer, []) == (answer, [])
     told = render("", [item("On December 25, 2026, Yes Bank rose")], None)
     assert "**25 Dec 2026**: Yes Bank rose" in told
 
@@ -116,11 +116,150 @@ def test_the_answer_does_not_tell_each_story_twice() -> None:
 def test_lines_left_in_the_answer_are_renumbered_and_dated() -> None:
     rows = read_findings([{"text": "Alpha wins a big rail order in Gujarat", "date": "none", "url": PAGE}])
     answer = f"1. Alpha wins a big rail order\n2. **Beta** [slips]({PAGE}) after results\n3. Gamma\n\nMore\n\n1. Delta"
-    assert without_repeats(answer, rows) == f"1. **Beta** [slips]({PAGE}) after results\n2. Gamma\n\nMore\n\n1. Delta"
+    assert without_repeats(answer, rows)[0] == f"1. **Beta** [slips]({PAGE}) after results\n2. Gamma\n\nMore\n\n1. Delta"
     line = f"Beta [slips]({PAGE})"
     assert with_days(line, TODAY, lambda url: "2026-12-08") == f"{line} (8 Dec 2026)"
     assert with_days(line, TODAY, lambda url: "") == f"{line} (date unknown)"
     assert with_days(line, None, lambda url: "") == line and with_days("No link", TODAY, lambda url: "") == "No link"
+
+
+def test_points_under_a_removed_line_keep_their_subject() -> None:
+    rows = read_findings([{"text": "OpenAI brings its dots assistant to ChatGPT Plus", "date": "2026-12-25", "url": PAGE}])
+    answer = (
+        "**Announcements**\n1. **OpenAI (25 Dec):** brings dots assistant to ChatGPT Plus.\n   * *Meaning for you:* find a niche.\n   - *Source:* [x](https://x.example)\n"
+        "2. **Other:** something else entirely happened.\n   * *Meaning for you:* watch it."
+    )
+    left, rows = without_repeats(answer, rows)
+    assert left == "**Announcements**\n1. **Other:** something else entirely happened.\n   * *Meaning for you:* watch it."
+    items = judge(rows, opened={_same(PAGE)}, seen={_same(PAGE)}, published={}, days={"2026-12-25"}, sources="", today=TODAY,
+                  linkless_ok=False, same=_same)
+    assert "ChatGPT Plus [rival.example](" in render("", items, None) and render("", items, None).endswith("\n  - *Meaning for you:* find a niche.")
+    assert without_repeats("**Announcements**\n- OpenAI brings dots assistant to ChatGPT Plus", rows)[0] == ""
+
+
+def test_too_few_findings_are_admitted() -> None:
+    rows = [item("New"), item("Old", "2026-12-08"), item("Seen", opened=set()), item("When", "unknown")]
+    assert shortfall(rows, date(2026, 12, 12), 5) == "You asked for at least 5. I could confirm 1 from 12 Dec 2026 or later."
+    assert shortfall(rows, date(2026, 12, 12), 1) == "" == shortfall([], None, 0)
+    assert shortfall([], None, 2) == "You asked for at least 2. I could confirm none."
+    plan = lambda n: parse_plan(json.dumps({"done_when": ["x"], "at_least": n}), build_default_registry()).at_least
+    assert [plan(5), plan("5"), plan(-1), plan(True), plan(99), plan(None)] == [5, 0, 0, 0, 20, 0]
+
+
+@pytest.mark.asyncio
+async def test_too_few_findings_are_sent_back(monkeypatch) -> None:
+    monkeypatch.setitem(__import__("tests.unit.test_goal", fromlist=["PLAN"]).PLAN, "at_least", 2)
+    one = finish("Here.", ("Voice mode launched", "2026-12-21", PAGE))
+    w = World(LLM([act("read_page", url=PAGE), one, one, one]))
+    task = await w.start()
+    assert "Search for others, open their pages" in w.llm.seen[2]
+    assert task.result.startswith("**You asked for at least 2. I could confirm 1.**\n\nHere.")
+
+
+@pytest.mark.asyncio
+async def test_failed_searches_are_tried_again_not_counted_and_admitted(monkeypatch) -> None:
+    from jarvis_ai.tasks import goal as goals
+    from jarvis_ai.web.search import TRY_LATER, WebError
+
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(goals, "asyncio", __import__("types").SimpleNamespace(sleep=sleep))
+    searches = [act("web_search", query=f"q{i}") for i in range(5)]
+    w = World(LLM([*searches, finish("I couldn’t find any."), finish("I couldn’t find any.")]))
+
+    async def down(user_id, query, recent=None):
+        w.web.searches += 1
+        raise WebError(f"No answer. {TRY_LATER}")
+
+    w.web.search = down
+    task = await w.start()
+    assert waits == [goals.SEARCH_PAUSE] * 4 and w.web.searches == 8  # the fifth isn't tried
+    assert any("web search keeps failing" in (s.output or "") for s in task.steps)
+    assert "0 of 10 searches (4 more failed)" in w.llm.seen[4]
+    assert task.result.startswith("**4 of my 4 web searches got no answer, so I may have missed things.**")
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_page_is_replaced_by_one_with_the_same_story() -> None:
+    from jarvis_ai.web.search import SearchResult, WebError
+
+    story = "Rival launched its voice mode assistant for phones"
+    for page, replaced in ((f"Today {story} everywhere.", True), ("Something about cooking pasta.", False)):
+        cites = finish("Here.", (story, "2026-12-21", PAGE))
+        w = World(LLM([act("web_search", query="a"), cites, cites, cites, cites]))
+
+        async def search(user_id, query, recent=None):
+            return [SearchResult(title="News", url=PAGE, snippet="21 December 2026"), SearchResult(title="Copy", url="https://copy.example/a")]
+
+        async def read(user_id, url):
+            if url == PAGE:
+                raise WebError("That site wouldn’t let me read the page (error 401).")
+            return "Copy", page + " 21 December 2026", []
+
+        w.web.search, w.web.read_with_links = search, read
+        task = await w.start()
+        assert ("[copy.example](https://copy.example/a)" in task.result) is replaced
+        assert ("Not confirmed" in task.result) is not replaced
+
+
+@pytest.mark.asyncio
+async def test_research_planned_as_steps_becomes_a_goal(monkeypatch) -> None:
+    from tests.unit import test_goal
+
+    steps = {"title": "Rivals", "steps": [{"name": "Search", "tool": "web_search", "arguments": {"query": "a"}}, {"name": "Read"}, {"name": "Compare"}]}
+    for second, expected in ((test_goal.PLAN, test_goal.PLAN["done_when"]), (steps, None)):
+        w = World(LLM([act("read_page", url=PAGE), finish("Nothing."), finish("Nothing."), finish("Nothing.")]))
+        plans, usual = [steps, second], w.llm.complete
+
+        async def complete(message, system=None, **more):
+            if "plan background tasks" in (system or ""):
+                return json.dumps(plans.pop(0))
+            return await usual(message, system=system, **more)
+
+        w.llm.complete = complete
+        task = await w.start()
+        assert plans == [] and task.goal and (expected is None or task.goal["done_when"] == expected)
+    lookup = parse_plan(json.dumps({"steps": steps["steps"][:2]}), build_default_registry())
+    assert not is_research(lookup)
+    twice = parse_plan(json.dumps({"steps": steps["steps"][:1] * 2}), build_default_registry())
+    assert is_research(twice)
+
+
+def test_the_period_in_the_request_decides_what_is_new() -> None:
+    for text, start in {
+        "announced in the last 14 days": "2026-12-12", "over the past two weeks": "2026-12-12", "from the last week": "2026-12-19",
+        "Past month, please": "2026-11-26", "last 3 days or last 5 days": "None", "the latest news": "None", "at last, day one": "None",
+    }.items():
+        assert str(period_start(text, TODAY)) == start, text
+
+
+def test_plans_that_only_look_things_up() -> None:
+    plan = lambda *names: parse_plan(json.dumps({"steps": [{"name": n} for n in names]}), build_default_registry())
+    assert is_research(plan("Search for OpenAI news", "Search for Google news")) and is_research(plan("Find trends", "Compare", "Suggest"))
+    for names in (("Search my email for bills", "Find the calendar event", "Sum up"), ("Write a poem", "Shorten it", "Translate it"), ("Find the weather",)):
+        assert not is_research(plan(*names)), names
+
+
+@pytest.mark.asyncio
+async def test_one_name_does_not_use_up_all_searches() -> None:
+    queries = ['"Grok Bot Harvest"', "Grok Bot Harvest price", "harvest edition of grok bot", '"Grok Bot Harvest" site:x.ai', "Grok Bot news"]
+    w = World(LLM([*(act("web_search", query=q) for q in queries), finish("None."), finish("None."), finish("None.")]))
+    task = await w.start()
+    done = [s.arguments["query"] for s in task.steps if s.tool == "web_search" and s.status == "done"]
+    assert done == [*queries[:3], queries[4]]
+    assert any("work on the rest" in (s.output or "") for s in task.steps)
+
+
+def test_no_empty_heading_before_a_rule() -> None:
+    rows = read_findings([{"text": "Rival launched voice mode", "date": "none", "url": ""}])
+    assert without_repeats("### News\n- Rival launched voice mode\n\n---\n\n### Advice\nWait.", rows)[0] == "### Advice\nWait."
+
+
+def test_names_keep_their_letters() -> None:
+    assert "**25 Dec 2026**: xAI released it" in render("", [item("xAI released it")], None)
 
 
 def test_plans_and_written_answers() -> None:

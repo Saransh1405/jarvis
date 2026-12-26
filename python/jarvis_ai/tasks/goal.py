@@ -7,6 +7,7 @@ carries on from what is stored.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -28,7 +29,7 @@ from jarvis_ai.model_keys import llm_for
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.rules import never
 from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
-from jarvis_ai.tasks.report import judge, read_findings, render, strange_numbers, with_days, without_repeats
+from jarvis_ai.tasks.report import judge, read_findings, render, shortfall, strange_numbers, tells, with_days, without_repeats
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.outside import OUTSIDE_END, outside_text
 from jarvis_ai.tools.web_tools import PAGE_LINKS
@@ -37,6 +38,7 @@ from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web import WEB_PROMPT
 from jarvis_ai.web.dates import find_dates, parse_day
 from jarvis_ai.web.page import PUBLISHED
+from jarvis_ai.web.search import TRY_LATER
 
 if TYPE_CHECKING:
     from jarvis_ai.tasks.runner import TaskRunner
@@ -44,7 +46,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_ACTIONS = 40
-MAX_SEARCHES = 10
+MAX_SEARCHES = 10  # that got an answer
+MAX_FAILED_SEARCHES = 4
+SAME_PHRASE = 3  # searches for one quoted name; more would use up the rest of the task
+SPARE_SEARCHES = 3  # kept for finding another page when a cited one can't be opened
+SEARCH_PAUSE = 20.0  # seconds before trying a failed search once more
 MAX_CHECKS = 2  # times a result is sent back
 MAX_REFUSED = 5  # repeats and other dead ends, then it writes up what it has
 CALLS_AT_ONCE = 3
@@ -79,7 +85,9 @@ SYSTEM = (
     "Call finish when the goal is met, or when more work won't help. Give each thing you found as its own entry in "
     "'findings', with its day and the page it came from: they are shown to the user as a list, under your 'result'. Only "
     "state what your notes show. Use all the findings that matter, not just one. Say plainly in 'result' what you could not "
-    "find; never fill a gap with a guess."
+    "find; never fill a gap with a guess. When a search failed you could not look, so never say that something doesn't exist "
+    "or wasn't announced: say you couldn't find it.\n"
+    "What a finding means for the user belongs in its own 'text'."
 )
 NOTE_SYSTEM = (
     "You take notes for a research task. You get the task and one result (a page, a search, an email). Write down every fact "
@@ -97,7 +105,8 @@ CHECK_SYSTEM = (
     "means, and every part of the request, one by one. When the request names a time, such as this week, each finding needs "
     "a date inside it; a month is not enough. A finding needs a link to a page about it. News in the text above the lists "
     "that is missing from the lists must move into them. The parts 'Older' and 'Not confirmed' are honest labels, not "
-    "faults, but they don't count toward the number of findings asked for. "
+    "faults. A line at the top about too few findings or failed searches is honest too. Only 'What's new' or 'What I found' counts "
+    "toward the number of findings asked for. "
     "Accept that something is absent only when the result says so and the actions show real attempts: at least two different "
     "searches and one opened page for it. A statement "
     "or date the notes don't support is wrong: name it. So is leaving out important findings that are in the notes. "
@@ -121,6 +130,8 @@ STOPPED = {
     "stuck": "I stopped here because I wasn’t finding anything new.",
 }
 _URL = re.compile(r"https?://[^\s<>\"'\])]+", re.IGNORECASE)
+_QUOTED = re.compile(r"[\"“]([^\"“”\n]{3,80})[\"”]")
+_WORDS = re.compile(r"\w+")
 _FINISH_SCHEMA = {
     "type": "function",
     "function": {
@@ -158,11 +169,12 @@ _FINISH_SCHEMA = {
 }
 
 
-def new_goal(done_when: list[str], limit_inr: int, known: list[str] | None = None, since: str = "") -> dict[str, Any]:
-    """known = what the bot told the user in earlier tasks, one line each. since = the first day that counts as new."""
+def new_goal(done_when: list[str], limit_inr: int, known: list[str] | None = None, since: str = "", at_least: int = 0) -> dict[str, Any]:
+    """known = what the bot told the user in earlier tasks, one line each. since = the first day that counts as new.
+    at_least = how many findings were asked for."""
     known = known or []
     seen = [url for line in known for url in links(line)]
-    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "fresh": [], "missing": [],
+    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "instead": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "fresh": [], "missing": [],
             "checks": 0, "refused": 0, "result": None, "stopped": None}
 
 
@@ -209,6 +221,24 @@ def unopened_links(result: str, task: Task) -> list[str]:
 
 def _opened(step: TaskStep) -> bool:
     return step.tool in ("read_page", "browser_open") and step.status == "done" and not (step.output or "").startswith("Error:")
+
+
+def _searches(task: Task) -> tuple[int, int]:
+    """(that got an answer, that failed)"""
+    outputs = [s.output or "" for s in task.steps if s.tool == "web_search" and s.status == "done"]
+    failed = sum(o.startswith("Error:") for o in outputs)
+    return len(outputs) - failed, failed
+
+
+def _hunted(task: Task, query: str) -> str:
+    """A name in quotes that enough searches have looked for already, or ""."""
+    past = [set(_WORDS.findall(str((s.arguments or {}).get("query") or "").lower())) for s in task.steps if s.tool == "web_search" and s.status == "done"]
+    asked = set(_WORDS.findall(query.lower()))
+    for phrase in _QUOTED.findall(f"{task.request}\n{query}"):
+        words = set(_WORDS.findall(phrase.lower()))
+        if len(words) >= 3 and words <= asked and sum(words <= p for p in past) >= SAME_PHRASE:
+            return phrase
+    return ""
 
 
 def _split(text: str) -> tuple[str, list[dict[str, str]]]:
@@ -283,7 +313,8 @@ class GoalRun:
 
     # ---------- one action ----------
 
-    async def _act(self, task: Task, call: ToolCall, ctx: ToolContext, tally: UsageTally) -> str:
+    async def _act(self, task: Task, call: ToolCall, ctx: ToolContext, tally: UsageTally, spare: int = 0) -> str:
+        """spare = searches allowed on top of the usual number."""
         r = self._r
         args = dict(call.arguments or {})
         name, tool = call.name, r._registry.get(call.name)
@@ -299,8 +330,13 @@ class GoalRun:
             return await self._refuse(task, label, f"Error: you can’t use {name} here. Find another way.", tally)
         if not tool.interactive and _done_already(task, name, args) >= 2:
             return await self._refuse(task, label, "Error: you have done exactly this twice already. Try something else, or finish.", tally)
-        if name == "web_search" and sum(s.tool == name and s.status == "done" for s in task.steps) >= MAX_SEARCHES:
-            return await self._refuse(task, label, "Error: no searches left. Read pages you already know, or finish.", tally)
+        if name == "web_search" and (out := self._no_searches(task, spare)):
+            return await self._refuse(task, label, f"Error: {out} Read pages you already know, or finish.", tally)
+
+        if name == "web_search" and not spare and (phrase := _hunted(task, str(args.get("query") or ""))):
+            return await self._refuse(
+                task, label, f"Error: you have searched for “{phrase}” {SAME_PHRASE} times. Say you couldn’t find it, and work on the rest.", tally
+            )
 
         if decision == PolicyDecision.NEEDS_CONFIRM:
             if tool.prepare is not None:
@@ -319,6 +355,9 @@ class GoalRun:
         with self._scope(task, None), usage_tally() as used:
             try:
                 output = await r._registry.run(name, args, ctx)
+                if name == "web_search" and output.startswith("Error:") and output.endswith(TRY_LATER):
+                    await asyncio.sleep(SEARCH_PAUSE)
+                    output = await r._registry.run(name, args, ctx)
                 if widened and output.startswith("No results"):
                     output = await r._registry.run(name, {**args, "recent": "any"}, ctx)
             except Exception as exc:
@@ -375,6 +414,13 @@ class GoalRun:
         return "skipped"
 
     @staticmethod
+    def _no_searches(task: Task, spare: int = 0) -> str:
+        worked, failed = _searches(task)
+        if worked >= MAX_SEARCHES + spare:
+            return "no searches left."
+        return "web search keeps failing, so it is off for this task." if failed >= MAX_FAILED_SEARCHES else ""
+
+    @staticmethod
     def _recent(task: Task) -> str:
         """Search newer pages first when the task is about news."""
         since = parse_day(task.goal.get("since", ""))
@@ -405,10 +451,12 @@ class GoalRun:
     def _today(ctx: ToolContext) -> date:
         return _now().astimezone(resolve_zone(ctx.timezone)).date()
 
-    def _report(self, task: Task, answer: str, findings: list[dict[str, str]], ctx: ToolContext) -> str:
+    def _report(self, task: Task, answer: str, findings: list[dict[str, Any]], ctx: ToolContext) -> tuple[str, str]:
+        """(the report, how it falls short of the number asked for)"""
         goal = task.goal
         opened = {_same(str((s.arguments or {}).get("url") or "")) for s in task.steps if _opened(s)}
         opened |= {_same(u) for line in goal["known"] for u in links(line)}  # in an earlier task
+        findings = [{**f, "url": goal["instead"].get(_same(f["url"]), f["url"])} for f in findings]
         items = judge(
             findings,
             opened=opened,
@@ -422,7 +470,12 @@ class GoalRun:
         )
         since = parse_day(goal["since"])
         answer = with_days(answer, since, lambda url: goal["published"].get(_same(url), ""))
-        return render(self._with_doubts(answer, task), items, since)
+        short = shortfall(items, since, goal["at_least"])
+        worked, failed = _searches(task)
+        note = f"{failed} of my {worked + failed} web searches got no answer, so I may have missed things." if failed else ""
+        warning = " ".join(filter(None, [short, note]))
+        body = render(self._with_doubts(answer, task), items, since)
+        return "\n\n".join(filter(None, [f"**{warning}**" if warning else "", body])), short
 
     @staticmethod
     def _sources(task: Task) -> str:
@@ -432,16 +485,21 @@ class GoalRun:
         self, task: Task, bot: Bot, answer: str, findings: list[dict[str, str]], tally: UsageTally, ctx: ToolContext
     ) -> None:
         r, goal = self._r, task.goal
-        answer = without_repeats(answer, findings)
+        answer, findings = without_repeats(answer, findings)
         cited = f"{answer} {' '.join(f['url'] for f in findings)}"
         if await self._open_cited(task, bot, cited, findings, tally, ctx):
             return
-        draft = self._report(task, answer, findings, ctx)
+        draft, short = self._report(task, answer, findings, ctx)
         step = await self._add(task, CHECK_NAME, tally)
         invented = unknown_links(cited, goal, task.request)
         missing: list[str] = [f"This address never came up in your work, so remove it or find the real one: {u}" for u in invented[:5]]
-        if strange := strange_numbers(f"{answer} {' '.join(f['text'] for f in findings)}", self._sources(task)):
+        if strange := strange_numbers(f"{answer} {' '.join(' '.join([f['text'], *f.get('more', [])]) for f in findings)}", self._sources(task)):
             missing.append(f"These numbers are not in your notes, so correct or remove them: {', '.join(strange[:8])}")
+        # After an earlier report, fewer new findings are fine.
+        if short and not goal["known"] and not self._no_searches(task):
+            missing.append(
+                f"{short} Search for others, open their pages and add them. Each needs its own entry, its day and a page you opened."
+            )
         if links(answer) and not findings:
             missing.append("Give each thing you found as its own entry in 'findings', with its day and address.")
         used = UsageTally()
@@ -485,17 +543,33 @@ class GoalRun:
             "The pages you cited are open now. Correct the result and the days to match what your notes say about them. When a "
             "page could not be read, use another page from your notes that tells the same story."
         ]
-        blocked: list[str] = []
+        blocked: list[dict[str, str]] = []
         for url in unopened:
             await self._act(task, ToolCall(id="cited", name=tool.name, arguments={"url": url}), ctx, tally)
             tally = UsageTally()
             if not _opened(task.steps[-1]):
-                blocked += [f["text"] for f in findings if _same(f["url"]) == _same(url)][:1]
-        if goal["rounds"] < OPENING_ROUNDS:  # what this finds is opened in the next round
-            for text in blocked[:2]:
-                query = " ".join(text.split()[:14])
-                await self._act(task, ToolCall(id="cited", name="web_search", arguments={"query": query}), ctx, tally)
+                blocked += [f for f in findings if _same(f["url"]) == _same(url)][:1]
+        for finding in blocked[:SPARE_SEARCHES]:
+            await self._look_elsewhere(task, finding, ctx)
+        await self._r._store.update(task.id, goal=goal)
         return True
+
+    async def _look_elsewhere(self, task: Task, finding: dict[str, str], ctx: ToolContext) -> None:
+        """Find a page that can be read and tells the same story, and cite that one instead."""
+        query = " ".join(finding["text"].split()[:14])
+        await self._act(task, ToolCall(id="cited", name="web_search", arguments={"query": query}), ctx, UsageTally(), SPARE_SEARCHES)
+        search = task.steps[-1]
+        if search.tool != "web_search" or search.status != "done" or (search.output or "").startswith("Error:"):
+            return
+        site = urlsplit(finding["url"]).netloc
+        tried = {_same(str((s.arguments or {}).get("url") or "")) for s in task.steps if s.tool == "read_page"}
+        others = [u for u in links(search.output or "") if urlsplit(u).netloc != site and _same(u) not in tried]
+        for url in others[:2]:
+            await self._act(task, ToolCall(id="cited", name="read_page", arguments={"url": url}), ctx, UsageTally())
+            page = task.steps[-1]
+            if _opened(page) and tells(finding["text"], (page.output or "").split(PAGE_LINKS)[0]):
+                task.goal["instead"][_same(finding["url"])] = url
+                return
 
     @staticmethod
     def _with_doubts(result: str, task: Task) -> str:
@@ -536,7 +610,8 @@ class GoalRun:
                 logger.exception("could not write up task %s", task.id)
         if not text and not findings:
             text = "Here is what I noted:\n\n" + "\n\n".join(goal["notes"]) if goal["notes"] else "I didn’t find anything useful."
-        text = self._report(task, without_repeats(text, findings), findings, ctx)
+        text, findings = without_repeats(text, findings)
+        text, _ = self._report(task, text, findings, ctx)
         goal["stopped"], goal["result"] = reason, f"{text}\n\n{STOPPED[reason]}"
         await self._remember(task, bot, step)
         await r._store.update(task.id, goal=goal)
@@ -645,7 +720,7 @@ class GoalRun:
         )
         fresh = "\n\n".join(f"### {s.name}\n{self._shown(s)}" for s in actions if s.id in goal["fresh"] and s.output)
         spent = (task.cost_usd or Decimal(0)) * self._rate
-        searches = sum(s.tool == "web_search" and s.status == "done" for s in actions)
+        searches, failed = _searches(task)
         parts = [
             f"The task:\n{task.request}",
             "Finished means:\n" + "\n".join(f"- {d}" for d in goal["done_when"]),
@@ -657,7 +732,7 @@ class GoalRun:
         if goal["missing"]:
             parts.append("Your last result was sent back. Still missing:\n" + "\n".join(f"- {m}" for m in goal["missing"]))
         parts.append(
-            f"Used: {len(actions)} of {MAX_ACTIONS} actions, {searches} of {MAX_SEARCHES} searches, "
+            f"Used: {len(actions)} of {MAX_ACTIONS} actions, {searches} of {MAX_SEARCHES} searches{f' ({failed} more failed)' if failed else ''}, "
             f"₹{spent:.2f} of ₹{goal['limit_inr']}."
         )
         parts.append(f"Newest results:\n{fresh or 'None.'}")

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
@@ -25,6 +25,9 @@ _DATE_WORDS = re.compile(
 _WORD = re.compile(r"[^\W_]{3,}|\d[\d,.]*\d")
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _BULLET = re.compile(r"\s*(?:[-*•]|\d+[.)])\s+")
+_SOURCE_POINT = re.compile(r"[*_]*(?:sources?|links?|date)\b[*_]*:", re.IGNORECASE)
+_CHILD = re.compile(r"\s+\S")
+_BOLD_TITLE = re.compile(r"\s*\*\*[^*]+\*\*:?\s*$")
 _NUMBERED = re.compile(r"^(\d+)([.)]\s)")
 _URL = re.compile(r"\]\((https?://[^)\s]+)\)")
 _HEADING = re.compile(r"\s*(#{1,6})\s")
@@ -39,9 +42,10 @@ class Item:
     day: date | None  # when it happened, or when the page about it was published
     timeless: bool  # a price or a feature: no day to give
     doubts: list[str]
+    more: list[str] = field(default_factory=list)  # the points the answer made about it
 
 
-def read_findings(raw: Any) -> list[dict[str, str]]:
+def read_findings(raw: Any) -> list[dict[str, Any]]:
     rows = []
     for item in raw if isinstance(raw, list) else []:
         if isinstance(item, dict) and (text := " ".join(str(item.get("text") or "").split())[:600]):
@@ -99,41 +103,77 @@ def judge(
             doubts.append("only seen in a search preview")
         if strange := strange_numbers(row["text"], sources):
             doubts.append(f"I couldn’t find {', '.join(strange[:3])} in what I read")
-        items.append(Item(row["text"], url, day, timeless, doubts))
+        items.append(Item(row["text"], url, day, timeless, doubts, row.get("more", [])))
     return items
 
 
-def without_repeats(answer: str, rows: list[dict[str, str]]) -> str:
-    """The answer without its own copy of the findings and sources, which are listed below it with their labels."""
+def without_repeats(answer: str, rows: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+    """The answer without its own copy of the findings and sources, which are listed below it with their labels.
+
+    Points written under a removed line move to its finding, so nothing is left without its subject."""
     if not rows:
-        return answer
-    found = [(set(_WORD.findall(r["text"].lower())), r["url"]) for r in rows]
+        return answer, rows
+    rows = [{**row, "more": []} for row in rows]
+    found = [set(_WORD.findall(row["text"].lower())) for row in rows]
     kept: list[str] = []
-    number = 0
+    number, under = 0, None  # under = the finding whose line was just removed
     for line in answer.splitlines():
         if _SOURCES.match(line):
             break
-        words = set(_WORD.findall(_LINK.sub(r"\1", line).lower()))
-        # The same page as well makes it the same story sooner.
-        if _BULLET.match(line) and words and any(
-            len(words & f) >= (0.3 if url and url in line else 0.5) * len(words) for f, url in found
-        ):
+        if _CHILD.match(line):
+            if under is None:
+                kept.append(line)
+            elif (point := _BULLET.sub("", line, count=1).strip()) and not _SOURCE_POINT.match(point) and len(under["more"]) < 4:
+                under["more"].append(point[:400])
+            continue
+        if set(line.strip()) == {"-"}:  # a rule across the page
+            continue
+        if not line.strip():
+            kept.append(line)
+            continue
+        under = _same_story(line, rows, found) if _BULLET.match(line) else None
+        if under is not None:
             continue
         if _NUMBERED.match(line):
             number += 1
             line = _NUMBERED.sub(rf"{number}\2", line)
-        elif line.strip() and not line[0].isspace():
+        else:
             number = 0
         kept.append(line)
     # A heading with nothing left under it goes too.
     lines: list[str] = []
     for line in reversed(kept):
         below = next((x for x in reversed(lines) if x.strip()), "")
-        level = _HEADING.match(line)
-        if level and (not below or (_HEADING.match(below) and len(_HEADING.match(below)[1]) <= len(level[1]))):
+        level = _level(line)
+        if level and (not below or 0 < _level(below) <= level):
             continue
         lines.append(line)
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(reversed(lines))).strip()
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(reversed(lines))).strip(), rows
+
+
+def tells(text: str, page: str) -> bool:
+    """Whether the page has the story: most of the words its first sentence starts with, and every number there."""
+    start = " ".join(text.split()[:18])
+    words = {w for w in _WORD.findall(start.lower()) if len(w) > 3}
+    there = set(_WORD.findall(page.lower()))
+    return len(words) >= 4 and len(words & there) >= 0.7 * len(words) and not strange_numbers(start, page)
+
+
+def _same_story(line: str, rows: list[dict[str, Any]], found: list[set[str]]) -> dict[str, Any] | None:
+    words = set(_WORD.findall(_LINK.sub(r"\1", line).lower()))
+    best, best_share = None, 0.0
+    for row, there in zip(rows, found):
+        share = len(words & there) / len(words) if words else 0
+        # The same page as well makes it the same story sooner.
+        if share >= (0.3 if row["url"] and row["url"] in line else 0.5) and share > best_share:
+            best, best_share = row, share
+    return best
+
+
+def _level(line: str) -> int:
+    """1 to 6 for a heading, 7 for a line that is only a bold title, else 0."""
+    heading = _HEADING.match(line)
+    return len(heading[1]) if heading else 7 if _BOLD_TITLE.match(line) else 0
 
 
 def with_days(answer: str, since: date | None, published: Callable[[str], str]) -> str:
@@ -153,29 +193,45 @@ def with_days(answer: str, since: date | None, published: Callable[[str], str]) 
 def _line(item: Item) -> str:
     when = f"**{item.day.day} {item.day:%b %Y}**: " if item.day else "" if item.timeless else "**Date unknown**: "
     text = _OPENING_DAY.sub("", item.text) if item.day else item.text
-    text = text[:1].upper() + text[1:]
+    if text != item.text:
+        text = text[:1].upper() + text[1:]
     site = urlsplit(item.url).netloc.removeprefix("www.")
     link = f" [{site}]({item.url})" if item.url and item.url not in item.text else ""
     doubt = f" ({'; '.join(item.doubts)})" if item.doubts else ""
-    return f"- {when}{text}{link}{doubt}"
+    return "\n".join([f"- {when}{text}{link}{doubt}", *(f"  - {point}" for point in item.more)])
 
 
 def render(answer: str, items: list[Item], since: date | None) -> str:
     """since = the first day that counts as new. Newest first within each part."""
     items = sorted(items, key=lambda i: i.day or date.min, reverse=True)
-    # Without a day, nobody can say it is new.
-    undated = [i for i in items if since and not i.day and not i.timeless and not i.doubts]
-    doubtful = [i for i in items if i.doubts]
+    good = confirmed(items, since)
     older = [i for i in items if not i.doubts and since and i.day and i.day < since]
-    good = [i for i in items if i not in undated and i not in doubtful and i not in older]
+    rest = [i for i in items if i not in good and i not in older]
     parts = [answer.strip()] if answer.strip() else []
     if since and items and not good:
-        parts.append(f"### What’s new\nNothing I could confirm since {since.day} {since:%b %Y}.")
+        parts.append(f"### What’s new\nNothing I could confirm since {_day(since)}.")
     for title, rows in (
         ("What’s new" if since else "What I found", good),
         ("Older, for background", older),
-        ("Not confirmed", undated + doubtful),
+        ("Not confirmed", sorted(rest, key=lambda i: bool(i.doubts))),
     ):
         if rows:
             parts.append(f"### {title}\n" + "\n".join(map(_line, rows)))
     return "\n\n".join(parts)
+
+
+def confirmed(items: list[Item], since: date | None) -> list[Item]:
+    """Read on its own page, and new enough. Without a day, nobody can say it is new."""
+    return [i for i in items if not i.doubts and (since is None or i.timeless and not i.day or i.day and i.day >= since)]
+
+
+def _day(day: date) -> str:
+    return f"{day.day} {day:%b %Y}"
+
+
+def shortfall(items: list[Item], since: date | None, at_least: int) -> str:
+    """One line when there are fewer findings than the user asked for, else ""."""
+    count = len(confirmed(items, since))
+    if count >= at_least:
+        return ""
+    return f"You asked for at least {at_least}. I could confirm {count or 'none'}{f' from {_day(since)} or later' if since else ''}."

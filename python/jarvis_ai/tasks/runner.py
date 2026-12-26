@@ -34,12 +34,17 @@ from jarvis_ai.tasks.goal import GoalRun, new_goal
 from jarvis_ai.tasks.models import FINAL_STATUSES, StepSpec, Task, TaskStep
 from jarvis_ai.tasks.planner import (
     PLAN_SYSTEM,
+    Plan,
+    RESEARCH_AGAIN,
     deterministic_plan,
+    is_research,
     parse_plan,
     plan_prompt,
 )
 from jarvis_ai.tasks.watch import FIRST_CHECK, REPLY_ASK, WAIT_TOOL, wait_ask
 from jarvis_ai.tools.context import ToolContext
+from jarvis_ai.user_settings.tz import resolve_zone
+from jarvis_ai.web.dates import period_start
 from jarvis_ai.tools.registry import ToolRegistry
 from jarvis_ai.user_settings.formatting import now_local_iso
 from jarvis_ai.web import WEB_PROMPT
@@ -412,13 +417,22 @@ class TaskRunner:
         llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
         prompt = plan_prompt(task.request, self._registry, now, never(ctx.rules) | ctx.hidden)
-        text = await patiently(lambda: llm.complete(prompt, system="\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot)]))))
-        plan = parse_plan(text, self._registry, ctx.browser is not None and "://" in task.request)
+        system = "\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot)]))
+        website = ctx.browser is not None and "://" in task.request
+        plan = parse_plan(await patiently(lambda: llm.complete(prompt, system=system)), self._registry, website)
+        if is_research(plan):
+            again = f"{prompt}\n\n{RESEARCH_AGAIN}"
+            title, plan = plan.title, parse_plan(await patiently(lambda: llm.complete(again, system=system)), self._registry, website)
+            if not plan.done_when:
+                plan = Plan(done_when=["Everything the task asks for, each fact with its date and a link"])
+            plan.title = plan.title or title
         if plan.title and task.skill_id is None:
             await self._store.update(task.id, title=plan.title)
         if plan.done_when:
             known, last = await self._goals.known(task, ctx.timezone)
-            goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or plan.since)
+            today = datetime.now(resolve_zone(ctx.timezone)).date()
+            named = start.isoformat() if (start := period_start(task.request, today)) else ""
+            goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or named or plan.since, plan.at_least)
             await self._store.update(task.id, goal=goal)
             return StepOutcome("done", "Set the goal.")
         await self._store.add_steps(task.id, plan.steps)

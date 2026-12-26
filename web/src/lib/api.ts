@@ -132,7 +132,12 @@ function errorMessage(data: unknown, fallback: string): string {
 
 async function callApi(path: string, init?: RequestInit): Promise<Response> {
   if (SHOW_HARDCODED_UI) return (await import("./hardcoded")).hardcodedFetch(path, init);
-  return fetch(API_URL + path, init);
+  try {
+    return await fetch(API_URL + path, init);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new Error("Couldn’t reach Jarvis. Check your connection and try again.");
+  }
 }
 
 async function parse(res: Response): Promise<unknown> {

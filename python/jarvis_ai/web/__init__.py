@@ -9,7 +9,7 @@ import httpx
 
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.web.page import read_page, read_page_with_links
-from jarvis_ai.web.search import SearchResult, SearxngSearch, SerperSearch, WebError
+from jarvis_ai.web.search import TRY_LATER, SearchResult, SearxngSearch, SerperSearch, WebError
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +42,9 @@ class WebService:
     otherwise be made to open an address with the user's private details written into it.
     """
 
-    def __init__(self, provider, client: httpx.AsyncClient) -> None:
-        self._provider = provider
+    def __init__(self, provider, client: httpx.AsyncClient, backup=None) -> None:
+        """backup = a second provider, asked only when the first one fails."""
+        self._providers = [p for p in (provider, backup) if p is not None]
         self._client = client
         self._known: OrderedDict[str, OrderedDict[str, None]] = OrderedDict()
 
@@ -69,14 +70,20 @@ class WebService:
             self._known.popitem(last=False)
 
     async def search(self, user_id: str | None, query: str, recent: str | None = None) -> list[SearchResult]:
-        try:
-            results = await self._provider.search(query, MAX_RESULTS, recent)
-        except (httpx.HTTPError, ValueError, AttributeError) as exc:
-            status = getattr(getattr(exc, "response", None), "status_code", "-")
-            logger.error("web search failed error=%s status=%s", type(exc).__name__, status)
-            raise WebError("Web search isn’t working right now. Try again in a few minutes.") from None
-        self._remember(user_id, [r.url for r in results])
-        return results
+        problem = WebError(f"Web search isn’t working right now. {TRY_LATER}")
+        for provider in self._providers:
+            try:
+                results = await provider.search(query, MAX_RESULTS, recent)
+            except WebError as exc:
+                logger.warning("web search got no answer provider=%s", type(provider).__name__)
+                problem = exc
+            except (httpx.HTTPError, ValueError, AttributeError) as exc:
+                status = getattr(getattr(exc, "response", None), "status_code", "-")
+                logger.error("web search failed provider=%s error=%s status=%s", type(provider).__name__, type(exc).__name__, status)
+            else:
+                self._remember(user_id, [r.url for r in results])
+                return results
+        raise problem
 
     async def read_with_links(self, user_id: str | None, url: str) -> tuple[str, str, list[tuple[str, str]]]:
         """Also allows the page's links. They came whole from the page, so they can't carry the user's details."""
@@ -106,7 +113,8 @@ def build_web(settings: Settings) -> WebService | None:
     # No proxies from the environment: page reading relies on connecting to the address it checked.
     client = httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False)
     if name == "searxng" and settings.searxng_url:
-        return WebService(SearxngSearch(settings.searxng_url, client), client)
+        backup = SerperSearch(settings.serper_api_key, client) if settings.serper_api_key else None
+        return WebService(SearxngSearch(settings.searxng_url, client), client, backup)
     if name == "serper" and settings.serper_api_key:
         return WebService(SerperSearch(settings.serper_api_key, client), client)
     if name:
