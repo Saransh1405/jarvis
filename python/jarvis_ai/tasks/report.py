@@ -44,6 +44,14 @@ _COMMON = frozenset(
     "them they this to up was were which while will with within would".split()
 )
 _MEANING = re.compile(r"[,;:.]?\s+(?:meaning|(?:this|which|that) means|signal\w+|showing|highlighting)\b|\.\s+(?=[A-Z])", re.IGNORECASE)
+_LAST = re.compile(
+    r"\b(?:should|do first|to do|advice|recommend\w*|suggest\w*|tips?|ideas?|next steps?|strateg\w+|actions?|takeaways?)\b", re.IGNORECASE
+)
+_LIMIT = re.compile(r"\b(?:in|at|across|for|among) (?:some|several|select|selected|certain|a few|parts of) [^\W\d_]+", re.IGNORECASE)
+_LIMITED = re.compile(r"\b(?:some|several|select|selected|certain|few|parts)\b", re.IGNORECASE)
+_SIZES = {"cr": "crore", "crores": "crore", "lakhs": "lakh", "mn": "million", "bn": "billion"}
+_SIZED = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)\s?(crores?|cr|lakhs?|million|mn|billion|bn)\b", re.IGNORECASE)
+_COUNT_WORDS = {"ten": "10", "eleven": "11", "twelve": "12", "fifteen": "15", "twenty": "20", "thirty": "30", "fifty": "50", "hundred": "100"}
 ABSENT = re.compile(
     r"\b(?:could(?:n[’']t| not)(?: be)? (?:find|found|located?)|(?:was|were|is|are)(?:n[’']t| not) found|not found"
     r"|no (?:information|records?|mention|results?)\b)",
@@ -76,9 +84,92 @@ def read_findings(raw: Any) -> list[dict[str, Any]]:
     return rows[:MAX_FINDINGS]
 
 
+def page_numbers(text: str) -> list[str]:
+    """Every number on a page, also the ones in words that a report would write as a number."""
+    said = [n for word, n in _COUNT_WORDS.items() if re.search(rf"\b{word}\b", text, re.IGNORECASE)]
+    return list(dict.fromkeys([*map(_plain, _numbers_all(text)), *said, *(_sized(m) for m in _SIZED.finditer(text))]))
+
+
+def _sized(found: re.Match) -> str:
+    return f"{_plain(found[1].replace(',', ''))} {_SIZES.get(found[2].lower(), found[2].lower())}"
+
+
+def _figures(text: str) -> dict[str, str]:
+    """Each number as written -> as page_numbers has it. "100 crore" is another figure than the 100 in "100 cities"."""
+    sized = {m[1].replace(",", ""): _sized(m) for m in _SIZED.finditer(text)}
+    return {n: sized.get(n, _plain(n)) for n in _numbers(text)}
+
+
+def _plain(number: str) -> str:
+    return number.rstrip("0").rstrip(".") if "." in number else number
+
+
+def lost_limit(text: str, note: str) -> str:
+    """Words like "in some locations" that the note has and a report of the same story left out, or ""."""
+    found = _LIMIT.search(note)
+    numbers = set(_numbers(text))
+    if not found or _LIMITED.search(text) or numbers and not numbers & set(_numbers(note)) or not same_story(text, note):
+        return ""
+    return found[0]
+
+
+def elsewhere(item: Item, cited: list[str], others: list[tuple[str, str, list[str]]]) -> list[tuple[str, str]]:
+    """(figure, page) for numbers that aren't on the cited page but on another one that was read.
+
+    others = (a line of the notes, its page, that page's numbers). The line must be about the same thing: some page has any number."""
+    found = []
+    for number, figure in _figures(item.text).items():
+        if figure in cited:
+            continue
+        page = next((url for line, url, there in others if figure in there and figure in _figures(line).values()
+                     and len(stems(line) & stems(item.text)) >= 3), "")
+        if page:
+            digits = r",?".join(number)
+            whole = re.search(rf"(?:[₹$€]|Rs\.?|INR)?\s?(?<![\w.]){digits}(?![\d.]\d)(?:%|\s(?:crore|lakh|million|billion|percent|per cent)\b)?", item.text)
+            found.append((whole[0].strip() if whole else number, page))
+    return found
+
+
+def split_advice(answer: str) -> tuple[str, str]:
+    """(the rest, the parts that say what to do). Those rest on the news, so they come after it."""
+    lines = answer.splitlines()
+    rest, last, i = [], [], 0
+    while i < len(lines):
+        level = _level(lines[i])
+        end = i + 1
+        if level and _LAST.search(lines[i]):
+            while end < len(lines) and not 0 < _level(lines[end]) <= level:
+                end += 1
+            # The title of the whole answer is no part of it.
+            title = not any(x.strip() for x in rest) and end == len(lines) and any(_level(x) for x in lines[i + 1 : end])
+            if not title:
+                last += [*lines[i:end], ""]
+                i = end
+                continue
+            end = i + 1
+        rest += lines[i:end]
+        i = end
+    return "\n".join(rest).strip(), "\n".join(last).strip()
+
+
+def _without_absent(answer: str, name: str) -> str:
+    """The model's own sentences saying the name wasn't found. The report says it once, in the same words every time."""
+    words = set(re.findall(r"\w+", name.lower()))
+    out = []
+    for line in answer.splitlines():
+        parts = re.split(r"(?<=[.!?])\s+", line)
+        kept = [p for p in parts if not (ABSENT.search(p) and words <= set(re.findall(r"\w+", p.lower())))]
+        if len(kept) == len(parts):
+            out.append(line)
+        elif kept:
+            out.append(" ".join(kept))
+    return "\n".join(out)
+
+
 def admit_unseen(answer: str, names: list[str]) -> str:
     """For names that no page or search result had: whatever the answer says about them is about something else."""
     for name in names:
+        answer = _without_absent(answer, name)
         lines, out, inside, admitted = answer.splitlines(), [], 0, False
         words = set(re.findall(r"\w+", name.lower()))
         sorry = f"I couldn’t find “{name}” on any page I read, so I can’t say anything about it."
@@ -340,8 +431,8 @@ def _line(item: Item, since: date | None) -> str:
     return "\n".join([f"- {when}{text}{link}{doubt}", *(f"  - {point}" for point in item.more)])
 
 
-def render(answer: str, items: list[Item], since: date | None) -> str:
-    """since = the first day that counts as new. Newest first within each part."""
+def render(answer: str, items: list[Item], since: date | None, last: str = "") -> str:
+    """since = the first day that counts as new. Newest first within each part. last = what comes after the lists."""
     items = sorted(items, key=lambda i: i.day or date.min, reverse=True)
     good = confirmed(items, since)
     older = [i for i in items if not i.doubts and since and i.day and i.day < since]
@@ -356,7 +447,7 @@ def render(answer: str, items: list[Item], since: date | None) -> str:
     ):
         if rows:
             parts.append(f"### {title}\n" + "\n".join(_line(row, since) for row in rows))
-    return "\n\n".join(parts)
+    return "\n\n".join([*parts, *([last] if last else [])])
 
 
 def confirmed(items: list[Item], since: date | None) -> list[Item]:

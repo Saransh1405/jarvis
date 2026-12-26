@@ -35,13 +35,17 @@ from jarvis_ai.tasks.report import (
     admit_unseen,
     article_link,
     confirmed,
+    elsewhere,
     judge,
+    lost_limit,
     merge,
+    page_numbers,
     read_findings,
     render,
     same_story,
     shortfall,
     split_absent,
+    split_advice,
     stems,
     strange_numbers,
     tells,
@@ -85,6 +89,7 @@ NOTES_LIMIT = 24_000
 WORTH_NOTING = 600  # characters; shorter results are kept as they are
 URLS_LIMIT = 300
 DAYS_LIMIT = 1_000
+NUMBERS_LIMIT = 500  # of one page
 OLD_OUTPUT = 300
 
 FINISH = "finish"
@@ -105,6 +110,8 @@ SYSTEM = (
     "What people think is found in news, forums and comments, so search for that separately.\n"
     "If you told the user things before, they are listed. Look for what happened since then. The result starts with what is "
     "new; mention something old only when it changed or explains the new. When nothing is new, say that in one line.\n"
+    "Keep the limits a fact comes with, such as 'in some locations', 'up to' or 'plans to'. Give each number the link of the page "
+    "that number is on.\n"
     "Never promise or estimate what an investment will earn, and never tell the user how much money to put in.\n"
     "Call finish when the goal is met, or when more work won't help. Give each thing you found as its own entry in "
     "'findings', with its day and the page it came from: they are shown to the user as a list, under your 'result'. Only "
@@ -126,7 +133,8 @@ ALIASES = {"search": "web_search", "google_search": "web_search", "search_the_we
            "open_url": "read_page", "read_url": "read_page", "fetch_page": "read_page", "read_web_page": "read_page"}
 NOTE_SYSTEM = (
     "You take notes for a research task. You get the task and one result (a page, a search, an email). Write down every fact "
-    "in it that could help the task, as short lines starting with '- '. Include names, numbers and reactions.\n"
+    "in it that could help the task, as short lines starting with '- '. Include names, numbers and reactions, and the limits a "
+    "fact comes with, such as 'in some locations' or 'up to'.\n"
     "Start each line with the day of that very fact as YYYY-MM-DD, or 'no date'. A page's 'Published' line is the day of its "
     "news when the text gives no other. Dates in menus, footers or links to other pages don't belong to this page's facts. "
     "Work out ages such as '4 days ago' from the user's time. An age in front of several headlines is the age of the list, "
@@ -188,6 +196,7 @@ STOPPED = {
 _URL = re.compile(r"https?://[^\s<>\"'\])]+", re.IGNORECASE)
 _QUOTED = re.compile(r"[\"“]([^\"“”\n]{3,80})[\"”]")
 _WORDS = re.compile(r"\w+")
+_OPEN_WITH = re.compile(r"\b(?:start|begin|open|lead) with\b", re.IGNORECASE)
 _NAME = r"[^\W_]*[A-Z]\w*(?: [^\W_]*[A-Z]\w*)*"
 _NAME_LIST = re.compile(rf"\b{_NAME}(?:, {_NAME})*,? (?:and|or|vs\.?|versus|with) {_NAME}")
 _FINISH_SCHEMA = {
@@ -269,7 +278,7 @@ def new_goal(
     at_least = how many findings were asked for. subjects = the names to look into, each of which must be covered."""
     known = known or []
     seen = [url for line in known for url in links(line)]
-    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "fresh": [], "missing": [],
+    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "page_numbers": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "fresh": [], "missing": [],
             "checks": 0, "refused": 0, "result": None, "stopped": None}
 
 
@@ -615,6 +624,8 @@ class GoalRun:
                 if f" {' '.join(plain)} " in text and name not in goal["named"]:
                     goal["named"].append(name)
                 goal["name_words"] = sorted(set(goal["name_words"]) | (there & set(plain)))
+        if _opened(step):
+            goal["page_numbers"][_same(step.arguments["url"])] = page_numbers(output)[:NUMBERS_LIMIT]
         if step.tool == "read_page" and (day := re.search(rf"^{PUBLISHED}(\S+)$", output, re.MULTILINE)):
             goal["published"][_same(step.arguments["url"])] = day.group(1)
         elif _opened(step) and step.tool == "read_page":
@@ -661,6 +672,70 @@ class GoalRun:
         ))
 
     @staticmethod
+    def _note_lines(goal: dict[str, Any]) -> list[tuple[str, str]]:
+        """(a line of the notes, the opened page it is from). Lines about a page nobody opened are left out."""
+        rows = []
+        for note in goal["notes"]:
+            head, _, body = note.partition("\n")
+            page = (links(head) or [""])[-1]
+            for line in body.splitlines():
+                url = next((u for u in links(line) if _same(u) in goal["page_numbers"]), page)
+                if url and _same(url) in goal["page_numbers"]:
+                    rows.append((_URL.sub("", line).strip(" -*"), url))
+        return rows
+
+    def _left_out(self, task: Task, items: list[Item]) -> list[dict[str, Any]]:
+        """News in the notes that was read, is new enough and isn't in the report, when the report has too little."""
+        goal, since = task.goal, parse_day(task.goal["since"])
+        if since is None or len(confirmed(items, since)) >= goal["at_least"]:
+            return []
+        marks = set().union(*_marks(goal["subjects"]).values())
+        used, told = {_same(i.url) for i in items}, [*(i.text for i in items), *goal["known"]]
+        rows: list[dict[str, Any]] = []
+        for line, url in self._note_lines(goal):
+            found = re.match(r"(\d{4}-\d\d-\d\d)\b[\s:,–-]*(.+)", line)
+            key = _same(url)
+            # An article is one story. A list has many, and its stories have pages of their own.
+            if not found or key in used or key in goal["lists"] or (parse_day(found[1]) or date.min) < since:
+                continue
+            text = found[2]
+            if (len(text.split()) < 5 or ABSENT.search(text) or marks and not marks & set(_WORDS.findall(text.lower()))
+                    or any(same_story(text, t) for t in told)):
+                continue
+            used.add(key)
+            told.append(text)
+            rows.append({"text": text[:1].upper() + text[1:], "date": found[1], "url": url})
+        return rows
+
+    def _filled_up(self, task: Task, findings: list[dict[str, Any]], ctx: ToolContext) -> list[Item]:
+        """The findings, and as many from the notes as it takes to reach the number asked for."""
+        since = parse_day(task.goal["since"])
+        items = self._items(task, findings, ctx)
+        for row in self._left_out(task, items):
+            more = self._items(task, [*findings, row], ctx)
+            if len(confirmed(more, since)) > len(confirmed(items, since)):
+                findings, items = [*findings, row], more
+            if len(confirmed(items, since)) >= task.goal["at_least"]:
+                break
+        return items
+
+    def _limits(self, goal: dict[str, Any], items: list[Item]) -> list[tuple[Item, str]]:
+        """Findings that say more than their page does: "up 15%" when the page says "up 15% in some cities"."""
+        lines = self._note_lines(goal)
+        found = ((i, next((lost for line, url in lines if _same(url) == _same(i.url) and (lost := lost_limit(i.text, line))), "")) for i in items)
+        return [(i, lost) for i, lost in found if lost]
+
+    def _annotate(self, goal: dict[str, Any], items: list[Item]) -> None:
+        """Say under a finding what its linked page adds or doesn't have."""
+        for item, lost in self._limits(goal, items):
+            item.more = [*item.more, f"The page says this was only “{lost}”."]
+        others = [(line, url, goal["page_numbers"][_same(url)]) for line, url in self._note_lines(goal)]
+        for item in items:
+            cited = goal["page_numbers"].get(_same(item.url))
+            for figure, url in elsewhere(item, cited, others) if cited is not None else []:
+                item.more = [*item.more, f"{figure} is from another page: [{urlsplit(url).netloc.removeprefix('www.')}]({url})"]
+
+    @staticmethod
     def _only_official(goal: dict[str, Any], answer: str) -> str:
         """A page is called official only when it is on the subject's own site."""
         marks = _marks(goal["subjects"]).values()
@@ -699,7 +774,10 @@ class GoalRun:
         worked, failed = _searches(task)
         note = f"{failed} of my {worked + failed} web searches got no answer, so I may have missed things." if failed else ""
         warning = " ".join(filter(None, [short, note]))
-        body = render(self._with_doubts(answer, task), items, since)
+        self._annotate(goal, items)
+        doubts = self._with_doubts(answer, task)[len(answer):]
+        rest, last = split_advice(answer) if since and not _OPEN_WITH.search(task.request) else (answer, "")
+        body = render(f"{rest}{doubts}", items, since, last)
         return "\n\n".join(filter(None, [f"**{warning}**" if warning else "", body])), short
 
     @staticmethod
@@ -729,12 +807,16 @@ class GoalRun:
         items = self._items(task, findings, ctx)
         if await self._open_more(task, bot, answer, items, tally, ctx):
             return
+        left_out, limits = self._left_out(task, items), self._limits(goal, items)
         draft, short = self._report(task, answer, items)
         step = await self._add(task, CHECK_NAME, tally)
         invented = unknown_links(cited, goal, task.request)
         missing: list[str] = [f"This address never came up in your work, so remove it or find the real one: {u}" for u in invented[:5]]
         if strange := strange_numbers(f"{answer} {' '.join(' '.join([f['text'], *f.get('more', [])]) for f in findings)}", self._sources(task)):
             missing.append(f"These numbers are not in your notes, so correct or remove them: {', '.join(strange[:8])}")
+        if left_out:
+            missing.append("Your notes have more news than your result. Add these, each as its own entry, if they fit the task: "
+                           + " | ".join(f"{row['text'][:200]} ({row['date']}, {row['url']})" for row in left_out[:3]))
         # After an earlier report, fewer new findings are fine.
         if short and not goal["known"] and not self._no_searches(task):
             missing.append(
@@ -767,11 +849,13 @@ class GoalRun:
             ]
             if missing:
                 goal["checks"] += 1
-                goal["missing"] = missing[:8]
+                goal["missing"] = missing[:8] + [f"“{i.text[:120]}”: your notes say only “{lost}”. Say so." for i, lost in limits[:2]]
                 output = "Went back to work. Still missing:\n" + "\n".join(f"- {m}" for m in goal["missing"])
                 await r.save_action(task, step, output, None, used)
                 await r._store.update(task.id, goal=goal)
                 return
+        if left_out:  # it had its chances to add them itself
+            draft, _ = self._report(task, answer, self._filled_up(task, findings, ctx))
         goal["result"] = draft + self._still_wrong(wrong)
         await self._remember(task, bot, step)
         await r._store.update(task.id, goal=goal)
@@ -977,7 +1061,7 @@ class GoalRun:
         text, findings = split_absent(text, self._with_better_pages(goal, findings))
         if goal["since"]:
             text, findings = without_repeats(text, findings)
-        text, _ = self._report(task, text, self._items(task, findings, ctx))
+        text, _ = self._report(task, text, self._filled_up(task, findings, ctx))
         wrong: list[dict[str, str]] = []
         if await self._left(task, bot) > (used.cost_usd or Decimal(0)) * self._rate * 3:
             try:
@@ -1014,7 +1098,9 @@ class GoalRun:
         if r._findings is None or await self._left(task, bot) <= 0:
             return
         report = goal["result"]
-        ask = f"{self._known(goal) or 'It remembers nothing yet.'}\n\nThe report:\n{report}"
+        # A question isn't told what the user heard before, but the same thing need not be kept twice.
+        known = goal if goal["known"] else {"known": (await self.known(task, "UTC"))[0]}
+        ask = f"{self._known(known) or 'It remembers nothing yet.'}\n\nThe report:\n{report}"
         with self._scope(task, bot), usage_tally() as used:
             try:
                 llm = await llm_for(r._model_keys, task.user_id, r._step_llm)

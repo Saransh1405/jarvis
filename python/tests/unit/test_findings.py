@@ -40,12 +40,17 @@ async def test_the_next_run_knows_what_was_already_told() -> None:
     assert "told in earlier tasks" not in w.llm.seen[0] and first.goal["known"] == []
 
     w.llm.turns, w.llm.seen = [finish("Nothing new since last time.")], []
-    second = await w.start()  # the same request, so it is about the same thing
+    await w.start()  # asked again: the whole answer, not only what changed
+    assert "told in earlier tasks" not in w.llm.seen[0] and VOICE["text"] in w.llm.remembered[-1]
+
+    spent = sum(e.cost_usd for e in w.llm.meter.events)
+    w.llm.seen = []
+    second = await w.start("find what my rival announced since last time")
     assert "told in earlier tasks" in w.llm.seen[0] and VOICE["text"] in w.llm.seen[0]
     assert "Don't put those facts in the result again" in w.llm.seen[-1]
     assert VOICE["text"] in w.llm.remembered[-1]  # so it isn't kept twice
     assert second.result == "Nothing new since last time." and PAGE in second.goal["urls"]
-    assert second.cost_usd == sum(e.cost_usd for e in w.llm.meter.events) - first.cost_usd  # remembering is paid for too
+    assert second.cost_usd == sum(e.cost_usd for e in w.llm.meter.events) - spent  # remembering is paid for too
 
 
 @pytest.mark.asyncio

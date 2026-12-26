@@ -65,6 +65,14 @@ def is_news(request: str) -> bool:
     return bool(_NEWS.search(request)) or not _SHOPPING.search(request)
 
 
+_ONLY_NEW = re.compile(r"\bsince (?:the |your |my |our |you |we |i )?last\b|(?:\b(?:not|already|never)|n[’']t) (?:yet )?(?:told|tell) me\b", re.IGNORECASE)
+
+
+def only_new(request: str) -> bool:
+    """Whether the user wants what they were told before left out. Asking a question again is not that."""
+    return bool(_ONLY_NEW.search(request))
+
+
 def asked_for(request: str, count: int) -> int:
     """The count if the request really names it, else 0. "Compare" three things is not "find three"."""
     word = _COUNTS[count - 1] if 0 < count <= len(_COUNTS) else ""

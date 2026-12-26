@@ -37,6 +37,7 @@ from jarvis_ai.tasks.planner import (
     Plan,
     RESEARCH_AGAIN,
     asked_for,
+    only_new,
     deterministic_plan,
     drifted,
     is_news,
@@ -435,7 +436,9 @@ class TaskRunner:
         if plan.title and task.skill_id is None:
             await self._store.update(task.id, title=plan.title)
         if plan.done_when:
-            known, last = await self._goals.known(task, ctx.timezone)
+            # A scheduled report tells what changed. A question gets the whole answer, whatever was told before.
+            repeated = task.source == "routine" or only_new(task.request)
+            known, last = await self._goals.known(task, ctx.timezone) if repeated else ([], "")
             today = datetime.now(resolve_zone(ctx.timezone)).date()
             named = start.isoformat() if (start := period_start(task.request, today)) else ""
             goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or named or (plan.since if is_news(task.request) else ""),
