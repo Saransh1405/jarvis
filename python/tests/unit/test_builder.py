@@ -300,3 +300,17 @@ def test_the_feedback_api() -> None:
         made = client.post(path, json=ask, headers=me)
         assert made.json() == {"instructions": "Report 3 things.", "steps": [], "note": ""} and used() == 1
         assert client.get("/api/v1/skills", headers=me).json()[0]["instructions"] == "Report 5 things."  # nothing saved
+
+
+@pytest.mark.asyncio
+async def test_a_number_the_model_dropped_gets_a_second_try() -> None:
+    old, new = {"instructions": "Report 5 things in Hindi."}, {"instructions": "Report 3 things in Hindi."}
+
+    async def run(*replies):
+        llm = Replies(*replies)
+        made = await improve(llm, instructions="Report 5 things.", steps=[], feedback="3 points, in hindi", result="", rules={})
+        return made.instructions, len(llm.prompts)
+
+    assert await run(old, new) == (new["instructions"], 2)
+    assert await run(new) == (new["instructions"], 1)
+    assert await run(old, "?") == (old["instructions"], 2)  # better than nothing, and the user checks it

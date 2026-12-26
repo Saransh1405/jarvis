@@ -103,6 +103,10 @@ class ToolContext:
     bot_scope: str | None = None  # whose skills; None = the main bot
     rules: dict[str, str] = field(default_factory=dict)  # what this bot may do without asking
     hidden: frozenset[str] = frozenset()  # tools the user's plan doesn't have
+    bot_chat: Any | None = None  # BotChat, to make and change bots; chats only
+    llm: Callable[[], Awaitable[Any]] | None = None  # the user's model, for tools that need one
+    said: str = ""  # the user's own message in this turn, since a model may leave part of it out
+    bot_id: str | None = None  # set by create_bot and change_bot: the bot to link to
     browser: Any | None = None  # Browsers, when set up; background tasks only
     follow_links: bool = False  # read_page also lists the page's links, and they may be opened
     task_id: str | None = None

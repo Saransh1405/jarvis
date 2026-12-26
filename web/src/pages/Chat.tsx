@@ -19,11 +19,13 @@ import {
 } from "../lib/api";
 import { Linked } from "../components/ui";
 import { useAuth } from "../lib/auth";
-import { describeArgs, when } from "../lib/format";
+import { argRows, describeArgs, when } from "../lib/format";
 
-type Line = ChatMessage & { pending?: PendingAction | null };
+type Line = ChatMessage & { pending?: PendingAction | null; madeBot?: string | null };
 
-const STARTERS = ["What’s on my plate today?", "What’s in the news today?", "Remind me to drink water at 3 pm", "Remember that I prefer trains to flights", "What is 18% of 2,450?"];
+const BOT_YES: Record<string, string> = { create_bot: "Create bot", change_bot: "Save changes" };
+
+const STARTERS = ["What’s on my plate today?", "Make me a bot that sums up AI news every morning", "What’s in the news today?", "Remind me to drink water at 3 pm", "Remember that I prefer trains to flights", "What is 18% of 2,450?"];
 
 export default function Chat({ botId }: { botId: string }) {
   const { id } = useParams();
@@ -125,9 +127,10 @@ export default function Chat({ botId }: { botId: string }) {
     if (!a?.action_id) return;
     setLines((l) => l.map((x) => (x.id === line.id ? { ...x, content: `${actionLabel(a)}: you said ${yes ? "yes" : "no"}.`, pending: null } : x)));
     try {
-      const res: { message?: string; pending_action?: PendingAction | null } = yes ? await approveAction(a.action_id, always) : await rejectAction(a.action_id);
+      const res: { message?: string; bot_id?: string | null; pending_action?: PendingAction | null } = yes ? await approveAction(a.action_id, always) : await rejectAction(a.action_id);
       const reply = res.message ?? (yes ? "Done." : "Okay, I won’t do that.");
-      setLines((l) => [...l, { id: `r${Date.now()}`, role: "assistant", content: reply, pending: res.pending_action ?? null }]);
+      setLines((l) => [...l, { id: `r${Date.now()}`, role: "assistant", content: reply, pending: res.pending_action ?? null, madeBot: res.bot_id }]);
+      if (res.bot_id) fetchBots().then(setBots).catch(() => {}); // it may be new, or have a new name
     } catch (e) {
       setLines((l) => l.map((x) => (x.id === line.id ? { ...x, pending: a } : x)));
       fail(e);
@@ -203,15 +206,27 @@ export default function Chat({ botId }: { botId: string }) {
                     </span>
                   )}
                 </div>
+                {m.madeBot && <Link to={`/bots/${encodeURIComponent(m.madeBot)}`} className="btn quiet" style={{ alignSelf: "flex-start" }}>Open the bot’s page</Link>}
                 {m.pending && (
                   <div className="card alert page" style={{ alignSelf: "flex-start", maxWidth: 520, padding: 22 }}>
                     <h3>{actionLabel(m.pending)}?</h3>
-                    <p className="small muted" style={{ margin: "6px 0 14px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                      {describeArgs(m.pending.arguments ?? {})}
-                    </p>
+                    {BOT_YES[m.pending.tool_name] ? (
+                      <dl style={{ margin: "10px 0 16px", display: "grid", gap: 12 }}>
+                        {argRows(m.pending.arguments ?? {}).map(([label, text]) => (
+                          <div key={label}>
+                            <dt className="small" style={{ fontWeight: 600 }}>{label}</dt>
+                            <dd className="small" style={{ margin: "2px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{text}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : (
+                      <p className="small muted" style={{ margin: "6px 0 14px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                        {describeArgs(m.pending.arguments ?? {})}
+                      </p>
+                    )}
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                       <button className="btn go" onClick={() => void decide(m, true)} disabled={!m.pending.action_id}>
-                        Yes, do it
+                        {BOT_YES[m.pending.tool_name] ?? "Yes, do it"}
                       </button>
                       {canAlwaysAllow(m.pending.tool_name) && (
                         <button className="btn quiet" onClick={() => void decide(m, true, true)} disabled={!m.pending.action_id}>

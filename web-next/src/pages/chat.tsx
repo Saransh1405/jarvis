@@ -18,7 +18,7 @@ import { ago, daysFromToday, text } from "@/lib/format";
 import { useScreen, useTitle } from "@/lib/screen";
 import { ListSkeleton, LoadError } from "@/components/app/page";
 
-const STARTERS = ["What’s on my plate today?", "Send an email to Nisha", "Compare three running shoes under ₹8,000", "Remind me to renew my passport"];
+const STARTERS = ["What’s on my plate today?", "Send an email to Nisha", "Make me a bot that sums up AI news every morning", "Remind me to renew my passport"];
 
 function ChatList({ onPick }: { onPick?: () => void }) {
   const chats = useStore((s) => s.chats);
@@ -69,7 +69,7 @@ function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot
     setBusy(false);
     if (ok && always) toast.success(`${bot.name} won’t ask about this again`);
   };
-  const about = text(m.pending?.arguments.subject ?? m.pending?.arguments.title ?? m.pending?.arguments.name ?? m.pending?.arguments.message);
+  const about = text(m.pending?.arguments.subject ?? m.pending?.arguments.title ?? m.pending?.arguments.bot ?? m.pending?.arguments.name ?? m.pending?.arguments.message);
   return (
     <li className="group flex gap-3.5">
       <BotAvatar bot={bot} size="sm" />
@@ -81,6 +81,7 @@ function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot
             {m.limit ? <Button asChild size="sm" variant="outline"><Link to="/settings/plan">See plans</Link></Button> : <Button size="sm" variant="outline" onClick={() => retryMessage(chat.id, m.id)}><RotateCcw />Try again</Button>}
           </div>
         ) : <RichText text={m.content} className="text-base" />}
+        {m.made_bot && <Button asChild size="sm" variant="outline" className="mt-3"><Link to={`/bots/${encodeURIComponent(m.made_bot)}`}>Open the bot’s page</Link></Button>}
         {m.pending && !live && (m.answer ? (
           <p className="mt-3 flex items-center gap-2 text-muted-foreground">{m.answer === "approved" ? <Check className="size-4 text-success" aria-hidden="true" /> : <X className="size-4" aria-hidden="true" />}{m.answer === "approved" ? "You said yes" : "You said no"}{about && `: ${about}`}</p>
         ) : (

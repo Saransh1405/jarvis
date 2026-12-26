@@ -33,6 +33,7 @@ ACTIONS = (
     Action("forget", "Forget one memory", ("forget_memory",), ASK),
     Action("forget_all", "Forget everything", ("forget_all_memories",), ASK, locked=True),
     Action("save_skills", "Save skills and routines", ("save_skill",), ASK, locked=True),
+    Action("change_bots", "Set up and change bots", ("create_bot", "change_bot"), ASK, locked=True),
 )
 BY_ID = {a.id: a for a in ACTIONS}
 _BY_TOOL = {tool: a for a in ACTIONS for tool in a.tools}

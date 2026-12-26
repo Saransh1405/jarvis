@@ -33,5 +33,6 @@ export const RULES: BotRule[] = (
     ["forget", "Forget one memory", "ask"],
     ["forget_all", "Forget everything", "ask", true],
     ["save_skills", "Save skills and routines", "ask", true],
+    ["change_bots", "Set up and change bots", "ask", true],
   ] as const
 ).map(([id, label, choice, locked = false, warning = ""]) => ({ id, label, choice, locked, warning }));

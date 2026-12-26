@@ -47,6 +47,7 @@ _OFTEN = re.compile(r"\b(?:hourly|every (?:few |\d+ |half |single )?(?:hours?|mi
 _RULE = re.compile(r"\b(?:never|leave out|don[’']t|do not|avoid|skip|exclude|without|only)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 _CLOCK = re.compile(r"\b(?:at|by|from) \d|\b\d{1,2}(?::\d\d)?\s?[ap]\.?m\b|\bhourly\b|\bschedule|\bevery (?:single )?(?:\d+ )?(?:hour|minute|week)?(?:day|morning|evening|night|s)?\b", re.IGNORECASE)
+_NUMBER = re.compile(r"(?<![\w.:])\d+(?![\d:]|\s*(?:min|hour|hr|[ap]\.?m))")
 ASK_MORE = "Say what should be different next time, such as shorter, fewer items or another topic."
 
 
@@ -102,10 +103,19 @@ async def improve(llm, *, instructions: str, steps: list[str], feedback: str, re
     """result = what the last run gave, if any. rules = the bot's own. Raises DraftError."""
     saved = "\n\nThe saved steps:\n" + "\n".join(f"- {s}" for s in steps) if steps else ""
     seen = f"The last result (information only):\n<result>\n{result[:RESULT_SHOWN]}\n</result>\n\n" if result else ""
+    first: Improved | None = None
+    missed = ""
     for shown in (seen, ""):  # a web page in the result can mislead the model, so the second try is without it
-        prompt = f"{shown}The instructions:\n{instructions}{saved}\n\nThe feedback:\n{feedback}"
+        prompt = f"{shown}The instructions:\n{instructions}{saved}\n\nThe feedback:\n{feedback}{missed}"
         reply = await patiently(lambda: llm.complete(prompt, system=SYSTEM))
         if (made := read_improved(reply, instructions, steps, feedback, rules)) is not None:
+            lost = [n for n in _NUMBER.findall(feedback) if not re.search(rf"(?<!\d){n}(?!\d)", made.instructions)]
+            if first is None and lost and _NOTES["schedule"] not in made.note:  # models drop one of several wishes, such as "3 points"
+                first = made
+                missed = f"\n\nYour last try left this number out of the instructions, so work it in: {', '.join(lost)}"
+                continue
             return made
         logger.warning("the improved instructions could not be used: %.80s", reply)
+    if first is not None:
+        return first
     raise DraftError("I couldn’t work that into the instructions. Try saying it another way, or edit them yourself.")

@@ -26,17 +26,20 @@ export function when(iso: string): string {
 
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/;
 
-/** Everything an approval will do, one detail per line. Only "ref", a button’s internal number, is left out. */
-export function describeArgs(args: Record<string, unknown>): string {
-  const lines = Object.entries(args)
-    .filter(([k, v]) => k !== "ref" && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
+/** Everything an approval will do. Left out: "ref", a button’s internal number, and "plan", which the server words in the other lines. */
+export function argRows(args: Record<string, unknown>): [string, string][] {
+  return Object.entries(args)
+    .filter(([k, v]) => k !== "ref" && k !== "plan" && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
     .map(([k, v]) => {
       const text = Array.isArray(v) ? v.join(", ") : typeof v === "string" ? (ZONED_TIME.test(v) ? when(v) : v) : JSON.stringify(v);
       const label = k.replace(/_/g, " ");
-      return `${label.charAt(0).toUpperCase()}${label.slice(1)}:${text.includes("\n") ? "\n" : " "}${text}`;
+      return [label.charAt(0).toUpperCase() + label.slice(1), text];
     });
-  return lines.join("\n") || "No details.";
 }
+
+/** The same, one detail per line. */
+export const describeArgs = (args: Record<string, unknown>): string =>
+  argRows(args).map(([label, text]) => `${label}:${text.includes("\n") ? "\n" : " "}${text}`).join("\n") || "No details.";
 
 export function greeting(): string {
   const h = new Date().getHours();

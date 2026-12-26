@@ -12,6 +12,10 @@ AsyncToolHandler = Callable[[dict[str, Any], ToolContext], Awaitable[str]]
 Prepare = Callable[[dict[str, Any], ToolContext], Awaitable[dict[str, Any]]]
 
 
+class NotPossible(Exception):
+    """A tool's prepare found there is nothing to approve. Says what the model should tell or ask the user."""
+
+
 @dataclass(frozen=True)
 class Tool:
     """A callable capability the agent can invoke."""
@@ -24,6 +28,7 @@ class Tool:
     async_run: AsyncToolHandler | None = None
     interactive: bool = False  # needs a model watching: never a planned step on its own, and slow after approval
     prepare: Prepare | None = None  # turns the model's arguments into what the user is asked to approve
+    final: bool = False  # once approved, its result is the answer to the user, word for word
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> str:
         if self.async_run is not None:

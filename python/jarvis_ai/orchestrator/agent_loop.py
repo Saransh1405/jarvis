@@ -23,6 +23,7 @@ from jarvis_ai.orchestrator.routing import (
     try_extract_set_reminder_args,
 )
 from jarvis_ai.browser.providers import BrowserError
+from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.browser_tools import drop_old_views
 from jarvis_ai.tools.context import PendingActionsStore, ToolCallLogStore, ToolContext
 from jarvis_ai.tools.registry import ToolRegistry
@@ -239,6 +240,9 @@ async def _agent_loop(
                     except BrowserError as exc:
                         results.append(f"Error: {exc}")
                         continue
+                    except NotPossible as exc:
+                        results.append(str(exc))
+                        continue
 
                 if decision == PolicyDecision.NEEDS_CONFIRM:
                     # Keep results of calls that already ran and drop calls after this one, so
@@ -384,6 +388,10 @@ async def resume_agent_after_approval(
     result = await registry.run(approved_call.name, approved_call.arguments, ctx)
     await _log_tool_call(tool_logger, ctx, approved_call.name, approved_call.arguments, result)
     append_tool_results(messages, [approved_call], [result])
+    tool = registry.get(approved_call.name)
+    if tool is not None and tool.final:
+        messages.append({"role": "assistant", "content": result})
+        return AgentResult(message=result, tools_used=tools_used)
     try:
         return await _agent_loop(
             llm,

@@ -16,6 +16,8 @@ const KNOWN: Record<string, Words> = {
   create_calendar_event: { title: "Add this to your calendar?", yes: "Add to calendar", no: "Don’t add", done: "Event approved", not: "Nothing was added to your calendar" },
   [HAND_OVER]: { title: "Your turn on this website", yes: "Open the browser", no: "Stop this task", done: "", not: "The task is stopped" },
   [REPLY]: { title: "The reply is here", yes: "Mark as done", no: "", done: "Marked as done", not: "" },
+  create_bot: { title: "Create this bot?", yes: "Create bot", no: "Don’t create", done: "Bot created", not: "No bot was created" },
+  change_bot: { title: "Save these changes?", yes: "Save changes", no: "Don’t save", done: "Changes saved", not: "Nothing was changed" },
   browser_submit: { title: "Press this button on the website?", yes: "Press it", no: "Don’t press it", done: "Approved. Carrying on", not: "Nothing was pressed" },
 };
 /** The words for a request. The button always says what will happen. */
@@ -71,6 +73,12 @@ export function AskPreview({ action: { tool_name: tool, arguments: a } }: { acti
       </div>
     );
   const rows = argRows(a);
+  if (tool === "create_bot" || tool === "change_bot")
+    return (
+      <dl className="space-y-4">
+        {rows.map(([k, v]) => <div key={k}><dt className="font-medium">{k}</dt><dd className="mt-0.5 max-w-[62ch] whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{v}</dd></div>)}
+      </dl>
+    );
   return rows.length ? <Details className="text-base" rows={rows} /> : <p className="text-base text-muted-foreground">There are no other details.</p>;
 }
 

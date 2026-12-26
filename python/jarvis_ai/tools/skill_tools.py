@@ -51,6 +51,12 @@ async def _save(args: dict[str, Any], ctx: ToolContext) -> str:
     return f"Saved the skill “{skill.name}”" + (f". It runs {skill.when()}." if skill.is_routine else ".")
 
 
+async def _propose_save(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    if ctx.bot_chat is not None and ctx.user_id and not ctx.bot_scope:
+        await ctx.bot_chat.not_about_a_bot(ctx.user_id, ctx.said)
+    return args
+
+
 async def _pause(args: dict[str, Any], ctx: ToolContext) -> str:
     if ctx.skills is None or not ctx.user_id:
         return _NO_SKILLS
@@ -94,11 +100,12 @@ def skill_tools() -> list[Tool]:
                 },
                 "required": ["name", "instructions"],
             },
+            prepare=_propose_save,
             async_run=_save,
         ),
         Tool(
             name="pause_routine",
-            description="Stop one of your routines from running until the user turns it back on.",
+            description="Stop one of your own routines from running until the user turns it back on. Never for another bot.",
             tier=Tier.SAFE,
             parameters={"type": "object", "properties": {"name": name}, "required": ["name"]},
             async_run=_pause,

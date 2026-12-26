@@ -3,6 +3,7 @@ import re
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, Protocol
 
 from jarvis_ai.billing.plans import PlanLimitError
@@ -39,7 +40,7 @@ from jarvis_ai.orchestrator.agent_loop import (
     _try_confirm_tool_shortcut,
 )
 from jarvis_ai.policy.engine import PolicyEngine
-from jarvis_ai.policy.rules import always_problem
+from jarvis_ai.policy.rules import NEVER, always_problem, choice
 from jarvis_ai.tools.context import (
     MemoryStore,
     NotesStore,
@@ -149,11 +150,12 @@ class Orchestrator:
         findings=None,
         skills=None,
         browsers=None,
+        bot_chat=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry(
-            google=google is not None, web=web is not None
+            google=google is not None, web=web is not None, bots=bot_chat is not None
         )
         self._policy = policy or PolicyEngine()
         self._notes = notes
@@ -172,6 +174,7 @@ class Orchestrator:
         self._skills = skills
         self._findings = findings
         self._browsers = browsers
+        self._bot_chat = bot_chat
 
     @property
     def llm(self) -> LLMProvider:
@@ -221,6 +224,13 @@ class Orchestrator:
             return UserSettings()
         return await self._user_settings.get(user_id)
 
+    def _hidden(self, bot: Bot) -> frozenset[str]:
+        if self._bot_chat is None:
+            return frozenset()
+        # change_bot also stops routines, and shows the user first.
+        instead = {"pause_routine"} if choice(bot.rules, "change_bot") != NEVER else set()
+        return frozenset(instead | ({"create_bot"} if bot.scope else set()))
+
     def _tool_context(self, user_id: str | None, timezone: str = "UTC", bot: Bot = MAIN) -> ToolContext:
         return ToolContext(
             user_id=user_id,
@@ -236,6 +246,9 @@ class Orchestrator:
             findings=self._findings,
             bot_scope=bot.scope,
             rules=bot.rules,
+            hidden=self._hidden(bot),
+            bot_chat=self._bot_chat,
+            llm=partial(self._llm_for, user_id),
         )
 
     async def _build_system_prompt(
@@ -271,6 +284,8 @@ class Orchestrator:
             skills = await self._skills.prompt(user_id, bot.scope)
             if skills:
                 sections.append(skills)
+        if self._bot_chat is not None and user_id:
+            sections.append(await self._bot_chat.prompt(user_id, bot))
         if active_channel == "telegram":
             sections.append(
                 "You are replying on Telegram. Keep answers short. Do not use wide tables."
@@ -310,7 +325,7 @@ class Orchestrator:
                 if accessed is not None:
                     accessed.extend(fact.id for fact in facts)
 
-        return "\n\n".join(sections)
+        return "\n\n".join(filter(None, sections))
 
     def _source_label(self, tools_used: list[str], pending: PendingAction | None) -> str:
         if pending is not None:
@@ -443,6 +458,7 @@ class Orchestrator:
     ):
         user_cfg = await self._user_settings_for(user_id)
         tool_ctx = self._tool_context(user_id, user_cfg.timezone, bot)
+        tool_ctx.said = message
         if self._web is not None:
             self._web.allow(user_id, message)
         if not self._uses_persistence():
@@ -729,6 +745,7 @@ class Orchestrator:
             if always and self._bots is not None:
                 await self._bots.always_allow(user_id, bot.scope, record.tool_name)
                 bot = await self._bots.resolve(user_id, bot.scope)
+            tool_ctx = self._tool_context(user_id, user_cfg.timezone, bot)
             with usage_scope(
                 "approval", user_id=user_id, conversation_id=record.conversation_id, bot_id=bot.scope
             ):
@@ -737,7 +754,7 @@ class Orchestrator:
                     self._tools,
                     messages,
                     approved_call,
-                    self._tool_context(user_id, user_cfg.timezone, bot),
+                    tool_ctx,
                     policy=self._policy,
                     pending_store=self._pending_actions,
                     conversation_id=record.conversation_id,
@@ -769,6 +786,7 @@ class Orchestrator:
             "tools_used": result.tools_used or None,
             "pending_action": self._pending_action_payload(result.pending_action),
             "action_id": action_id,
+            "bot_id": tool_ctx.bot_id,
             "status": "executed",
         }
 

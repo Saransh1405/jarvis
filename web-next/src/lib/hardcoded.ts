@@ -63,6 +63,7 @@ const RULES: BotRule[] = [
   ["forget", "Forget one memory", "ask"],
   ["forget_all", "Forget everything", "ask", true],
   ["save_skills", "Save skills and routines", "ask", true],
+  ["change_bots", "Set up and change bots", "ask", true],
 ].map(([id, label, choice, locked, warning]) => ({ id, label, choice, locked: !!locked, warning: warning ?? "" }) as BotRule);
 const RULE_FOR: Record<string, string> = { send_email: "send_email", create_calendar_event: "add_events" };
 const withRules = (rules: BotRule[], changed: Record<string, BotRule["choice"]>) => rules.map((r) => ({ ...r, choice: changed[r.id] ?? r.choice }));
@@ -283,10 +284,37 @@ setInterval(() => tasks.filter(working).forEach((t) => change(t.id, advance)), 4
 // ---------- chat ----------
 
 type Reply = { text: string; pending?: PendingAction };
-const ask = (tool_name: string, args: Record<string, unknown>): PendingAction => ({ action_id: newId("act"), tool_call_id: newId("call"), tool_name, arguments: args });
+const asked = new Map<string, PendingAction>();
+const ask = (tool_name: string, args: Record<string, unknown>): PendingAction => {
+  const action = { action_id: newId("act"), tool_call_id: newId("call"), tool_name, arguments: args };
+  asked.set(action.action_id, action);
+  return action;
+};
+
+type NewBot = Partial<Omit<Bot, "rules">> & { rules: Record<string, BotRule["choice"]>; routines: Pick<Skill, "name" | "instructions" | "schedule">[] };
+function makeBot({ rules, routines, ...fields }: NewBot): Bot {
+  const made = { is_main: false, paused: false, spent_today_inr: 0, unpriced_calls: 0, ...fields, rules: withRules(RULES, rules), id: newId("bot") } as Bot;
+  bots = [...bots, made];
+  skills = [...skills, ...routines.map((r) => ({ ...skill(newId("skill"), r.name, r.instructions, { schedule: r.schedule, bot_id: made.id }), paused: !!r.schedule, next_run_at: null }))];
+  return made;
+}
+function newsBot(): PendingAction {
+  const job = "You follow AI news for the user. Always say where a story comes from.";
+  const instructions = "Find the 5 AI stories from the last 24 hours that matter most. For each, say what happened in at most 30 words and link the source.";
+  const plan: NewBot = {
+    name: "AI News", job, color: "#6a4ce2", daily_limit_inr: 50, run_limit_inr: 10,
+    rules: { send_email: "never", read_email: "never", add_events: "never", read_calendar: "never", browser: "never", browser_submit: "never" },
+    routines: [{ name: "Morning news", instructions, schedule: { days: [0, 1, 2, 3, 4, 5, 6], time: "08:00", skip: [] } }],
+  };
+  return ask("create_bot", {
+    name: plan.name, job, "Routine “Morning news”": `Every day at 8:00 am\n${instructions}`, by_itself: "search the web and read pages", after_asking_you: "set reminders, save notes",
+    never: "send emails, read your email, add calendar events, see your calendar, use its browser, send, buy or book on websites", spending_limit: "₹50 a day, ₹10 a task", plan,
+  });
+}
 
 function replyTo(message: string): Reply {
   const m = message.toLowerCase();
+  if (/\b(bot|agent)\b/.test(m)) return { text: "", pending: newsBot() };
   if (/\b(e-?mail|send)\b/.test(m)) return { text: "", pending: ask("send_email", { to: ["nisha@example.com"], subject: "Quick update", body: "Hi Nisha,\n\nThe contract is signed. I’ll send it over today.\n\nThanks" }) };
   if (/\b(calendar|meeting|book)\b/.test(m)) return { text: "", pending: ask("create_calendar_event", { title: "Catch-up with Nisha", start: at(1, 16), end: at(1, 16, 30) }) };
   if (/\bremind\b/.test(m)) return { text: "Done. I’ll remind you." };
@@ -409,6 +437,11 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       return streamReply(String(body.message), body.conversation_id as string | null, scopeOf(body.bot_id));
     case "actions": {
       const yes = action === "approve";
+      const wanted = asked.get(id ?? "");
+      if (yes && wanted?.tool_name === "create_bot") {
+        const made = makeBot(wanted.arguments.plan as NewBot);
+        return json({ message: `“${made.name}” is ready. Its schedule is off. Open it in Bots to try it, then turn it on.`, conversation_id: "", bot_id: made.id, pending_action: null });
+      }
       const owner = tasks.find((t) => t.pending_action?.action_id === id);
       if (owner) {
         const rule = RULE_FOR[owner.pending_action?.tool_name ?? ""];
@@ -508,11 +541,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         });
       }
       if (id === "build") {
-        const { rules, routines, ...fields } = body as unknown as Partial<Bot> & { rules: Record<string, BotRule["choice"]>; routines: Pick<Skill, "name" | "instructions" | "schedule">[] };
-        const made = { is_main: false, paused: false, spent_today_inr: 0, unpriced_calls: 0, ...fields, rules: withRules(RULES, rules), id: newId("bot") } as Bot;
-        bots = [...bots, made];
-        skills = [...skills, ...routines.map((r) => ({ ...skill(newId("skill"), r.name, r.instructions, { schedule: r.schedule, bot_id: made.id }), paused: !!r.schedule, next_run_at: null }))];
-        return json(made, 201);
+        return json(makeBot(body as unknown as NewBot), 201);
       }
       if (method === "DELETE") {
         bots = bots.filter((b) => b.id !== id);

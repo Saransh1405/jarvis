@@ -16,6 +16,7 @@ from jarvis_ai.browser import build_browsers
 from jarvis_ai.browser.routes import router as browser_router
 from jarvis_ai.billing.routes import router as billing_router
 from jarvis_ai.bots import build_bots
+from jarvis_ai.builder import BotChat
 from jarvis_ai.builder.routes import router as builder_router
 from jarvis_ai.findings import findings_store
 from jarvis_ai.findings.routes import router as findings_router
@@ -158,6 +159,9 @@ async def lifespan(app: FastAPI):
         skills=skills,
         findings=findings,
         browsers=browsers,
+        bot_chat=BotChat(
+            bots, skills, user_settings=user_settings, google=google, browsers=browsers, web=web, billing=billing
+        ),
     )
     task_runner = build_task_runner(
         settings,
@@ -261,6 +265,7 @@ class ChatResponse(BaseModel):
     tools_used: list[str] | None = None
     pending_action: PendingActionResponse | None = None
     task_id: str | None = None
+    bot_id: str | None = None  # the bot that was just made or changed, to link to
 
 
 class NotificationItem(BaseModel):
@@ -470,6 +475,7 @@ async def approve_action(
         source=result.get("source"),
         tools_used=result.get("tools_used"),
         pending_action=result.get("pending_action"),
+        bot_id=result.get("bot_id"),
     )
 
 

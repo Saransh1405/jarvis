@@ -508,15 +508,15 @@ async function answer(chatId: string, text: string, botId: string) {
 export async function answerInChat(chatId: string, m: Message, yes: boolean, always = false): Promise<boolean> {
   const mark = (a: Message["answer"]) => editChat(chatId, (c) => ({ ...c, messages: c.messages?.map((x) => (x.id === m.id ? { ...x, answer: a } : x)) ?? null }));
   mark(yes ? "approved" : "declined");
-  const r = await change<{ message?: string; pending_action?: api.PendingAction | null }>(yes ? "That didn’t go through" : "That wasn’t cancelled", () => (yes ? api.approveAction(m.pending!.action_id, always) : api.rejectAction(m.pending!.action_id)));
+  const r = await change<{ message?: string; bot_id?: string | null; pending_action?: api.PendingAction | null }>(yes ? "That didn’t go through" : "That wasn’t cancelled", () => (yes ? api.approveAction(m.pending!.action_id, always) : api.rejectAction(m.pending!.action_id)));
   if (!r.ok) {
     mark(undefined);
     return false;
   }
   const reply = r.value.message || (yes ? "Done." : "Okay, I won’t do that.");
   const next = api.withActionId(r.value.pending_action ?? null, reply) as PendingAction | null;
-  addMessage(chatId, { id: newId("m"), role: "assistant", content: next ? NEEDS_OK : reply, at: now(), ...(next ? { pending: next } : {}) });
-  void refresh("bots", "tasks", "reminders");
+  addMessage(chatId, { id: newId("m"), role: "assistant", content: next ? NEEDS_OK : reply, at: now(), ...(next ? { pending: next } : {}), ...(r.value.bot_id ? { made_bot: r.value.bot_id } : {}) });
+  void refresh("bots", "tasks", "reminders", "routines");
   return true;
 }
 

@@ -6,7 +6,7 @@ from typing import Any
 def describe_action(tool_name: str, arguments: dict[str, Any]) -> str:
     lines = [f"{_words(tool_name)}?"]
     for key, value in arguments.items():
-        if value in (None, "", []):
+        if key == "plan" or value in (None, "", []):  # the lines beside a plan say what is in it
             continue
         text = ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
         lines.append(f"{_words(key)}:\n{text}" if "\n" in text else f"{_words(key)}: {text}")
@@ -14,4 +14,5 @@ def describe_action(tool_name: str, arguments: dict[str, Any]) -> str:
 
 
 def _words(name: str) -> str:
-    return name.replace("_", " ").capitalize()
+    text = name.replace("_", " ")
+    return text[:1].upper() + text[1:]

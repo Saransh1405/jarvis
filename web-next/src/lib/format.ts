@@ -45,10 +45,10 @@ export function scheduleText({ days, time }: { days: number[]; time: string }): 
 }
 
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/;
-/** Every detail of a request, ready to read. Only "ref", a button's internal number, is left out. */
+/** Every detail of a request, ready to read. Left out: "ref", a button's internal number, and "plan", which the server words in the other rows. */
 export function argRows(args: Record<string, unknown>, shown: string[] = []): [string, string][] {
   return Object.entries(args)
-    .filter(([k, v]) => k !== "ref" && !shown.includes(k) && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
+    .filter(([k, v]) => k !== "ref" && k !== "plan" && !shown.includes(k) && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
     .map(([k, v]) => {
       const label = k.replace(/_/g, " ");
       const item = (x: unknown) => (typeof x === "string" ? (ZONED_TIME.test(x) ? when(x) : x) : JSON.stringify(x));

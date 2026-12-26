@@ -22,6 +22,8 @@ export type Message = {
   pending?: PendingAction; answer?: "approved" | "declined"; error?: boolean;
   /** The plan has run out, so trying again won't help. */
   limit?: boolean;
+  /** The bot this just made or changed. */
+  made_bot?: string;
 };
 /** messages is null until the chat is opened. */
 export type Chat = { id: string; title: string; bot_id: string; updated_at: string; messages: Message[] | null; /** Stays the same when a new chat gets its real id. */ key?: string };

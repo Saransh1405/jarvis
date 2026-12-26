@@ -293,7 +293,7 @@ export async function streamChat(
 
 /** always = also stop asking about this kind of action, for the bot that asked. */
 export const approveAction = (id: string, always = false) =>
-  request<{ message: string; conversation_id: string; task_id?: string | null; pending_action?: PendingAction | null }>(
+  request<{ message: string; conversation_id: string; task_id?: string | null; bot_id?: string | null; pending_action?: PendingAction | null }>(
     "POST",
     `/api/v1/actions/${encodeURIComponent(id)}/approve`,
     "Couldn’t approve that.",
@@ -313,6 +313,8 @@ export function toolLabel(toolName: string): string {
     send_email: "Send this email",
     create_calendar_event: "Add this to your calendar",
     save_skill: "Save this skill",
+    create_bot: "Create this bot",
+    change_bot: "Save these changes",
     browser_open: "Open this website",
     browser_look: "Look at the page",
     browser_click: "Press this on the website",
@@ -336,7 +338,7 @@ export const HAND_OVER = "browser_hand_over";
 export const REPLY = "email_reply";
 
 /** These ask every time; the server refuses to change that. */
-export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "browser_submit", HAND_OVER, REPLY].includes(toolName);
+export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", HAND_OVER, REPLY].includes(toolName);
 
 export const actionLabel = (a: PendingAction): string => toolLabel(a.tool_name);
 
