@@ -3,6 +3,7 @@
 from typing import Any
 
 from jarvis_ai.billing.plans import PlanLimitError
+from jarvis_ai.memory.recall import NEAR_ME
 from jarvis_ai.policy.policy import Tier
 from jarvis_ai.tools.base import Tool
 from jarvis_ai.tools.context import ToolContext
@@ -10,6 +11,11 @@ from jarvis_ai.tools.outside import outside_text
 from jarvis_ai.web.search import RECENT, WebError
 
 PAGE_LINKS = "Links on this page you can open:"
+# Search engines take "me" to be this server, which is in another country.
+_WHERE = (
+    "Error: search can't tell where the user is. Search again with their area and city instead of 'near me'. "
+    "If you don't know them, look with search_memory, and if they aren't there, say you need the user's area."
+)
 _OFF = "Error: web search is not set up on this server."
 
 
@@ -17,6 +23,8 @@ async def _web_search(args: dict[str, Any], ctx: ToolContext) -> str:
     query = " ".join(str(args.get("query") or "").split())[:400]
     if not query:
         return "Error: query is required."
+    if NEAR_ME.search(query):
+        return _WHERE
     recent = args.get("recent") if args.get("recent") in RECENT else None
     if ctx.web is None:
         return _OFF
@@ -65,7 +73,7 @@ def web_tools() -> list[Tool]:
             name="web_search",
             description=(
                 "Search the web for current information. Returns titles, addresses and short previews. "
-                "Add the place or date to the query when it matters."
+                "Add the place or date to the query when it matters; 'near me' does not work."
             ),
             tier=Tier.SAFE,
             parameters={

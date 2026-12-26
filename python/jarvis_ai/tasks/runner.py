@@ -21,6 +21,7 @@ from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
 from jarvis_ai.llm.errors import explain_model_error
 from jarvis_ai.llm.patience import patiently
 from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
+from jarvis_ai.memory.recall import memory_block
 from jarvis_ai.model_keys import llm_for
 from jarvis_ai.orchestrator.agent_loop import (
     DEFAULT_MAX_TURNS,
@@ -45,6 +46,7 @@ from jarvis_ai.tasks.planner import (
     is_research,
     parse_plan,
     plan_prompt,
+    with_answer,
 )
 from jarvis_ai.tasks.watch import FIRST_CHECK, REPLY_ASK, WAIT_TOOL, wait_ask
 from jarvis_ai.tools.context import ToolContext
@@ -421,7 +423,8 @@ class TaskRunner:
     async def _plan(self, task: Task, ctx: ToolContext, bot: Bot) -> StepOutcome:
         llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
-        prompt = plan_prompt(task.request, self._registry, now, never(ctx.rules) | ctx.hidden)
+        about = await self._about(task, ctx)
+        prompt = plan_prompt(task.request, self._registry, now, never(ctx.rules) | ctx.hidden, about)
         system = "\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot, on_task=True)]))
         website = ctx.browser is not None and "://" in task.request
         plan = parse_plan(await patiently(lambda: llm.complete(prompt, system=system)), self._registry, website)
@@ -444,11 +447,13 @@ class TaskRunner:
             named = start.isoformat() if (start := period_start(task.request, today)) else ""
             goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or named or (plan.since if is_news(task.request) else ""),
                             asked_for(task.request, plan.at_least), named_in(task.request, plan.subjects))
+            goal["about"] = about
             goal["money"] = list(home(task.request, ctx.timezone))
             await self._store.update(task.id, goal=goal)
             return StepOutcome("done", "Set the goal.")
-        await self._store.add_steps(task.id, plan.steps)
-        count = len(plan.steps)
+        steps = with_answer(plan.steps)
+        await self._store.add_steps(task.id, steps)
+        count = len(steps)
         return StepOutcome("done", f"Planned {count} step{'s' if count != 1 else ''}.")
 
     async def _tool_step(self, task: Task, step: TaskStep, ctx: ToolContext) -> StepOutcome | None:
@@ -558,6 +563,14 @@ class TaskRunner:
             return "The AI model is too busy right now. Try again in a few minutes."
         return explain_model_error(exc, llm) or f"This step failed: {exc}"[:500]
 
+    @staticmethod
+    async def _about(task: Task, ctx: ToolContext) -> str:
+        try:
+            return await memory_block(ctx.memory, task.user_id, task.request)
+        except Exception:  # the task can still be done without it
+            logger.exception("could not load memories for task %s", task.id)
+            return ""
+
     async def _step_system(self, task: Task, ctx: ToolContext, bot: Bot) -> str:
         work = [s for s in task.steps if s.model_tier != "big"]
         plan = "\n".join(f"{i + 1}. {s.name}" for i, s in enumerate(work))
@@ -574,6 +587,7 @@ class TaskRunner:
             f"The task:\n{task.request}",
             f"The plan:\n{plan}",
         ]
+        sections.extend(filter(None, [await self._about(task, ctx)]))
         if self._google is not None:
             sections.append(GOOGLE_PROMPT)
         if self._web is not None:

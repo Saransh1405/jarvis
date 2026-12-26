@@ -18,6 +18,7 @@ from jarvis_ai.google import GOOGLE_PROMPT, NO_WAITING
 from jarvis_ai.memory.extraction import extract_chat_facts
 from jarvis_ai.memory.helpers import store_extracted_facts
 from jarvis_ai.memory.rank import render_memory_block
+from jarvis_ai.memory.recall import recall
 from jarvis_ai.memory.schedule import enqueue_memory_extract, learns_from_conversations
 from jarvis_ai.memory.summary import maybe_roll_summary
 from jarvis_ai.observability.tool_log import log_agent_tools_summary
@@ -289,13 +290,8 @@ class Orchestrator:
                 sections.append("Due reminders for this user:\n" + "\n".join(lines))
 
         if user_id and memory is not None:
-            retrieve = getattr(memory, "retrieve_for_prompt", None)
-            if retrieve is not None:
-                facts = await retrieve(
-                    user_id,
-                    user_message,
-                    previous=previous_user_message,
-                )
+            if hasattr(memory, "retrieve_for_prompt"):
+                facts = await recall(memory, user_id, user_message, previous_user_message)
             else:
                 facts = []
                 seen: set[str] = set()

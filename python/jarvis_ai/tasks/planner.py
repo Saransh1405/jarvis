@@ -109,6 +109,14 @@ def is_research(plan: Plan) -> bool:
     return (lookups > 1 or lookups == 1 and len(tools) > 2) and set(tools) <= {"web_search", "read_page", None}
 
 
+_RAW = frozenset({"web_search", "read_page", "search_email", "read_email", "list_calendar_events", "past_findings"})
+
+
+def with_answer(steps: list[StepSpec]) -> list[StepSpec]:
+    """The last step's output is what the user gets, and a list of search results is not an answer."""
+    return [*steps, StepSpec(name="Write the answer", model_tier="small")] if steps and steps[-1].tool in _RAW else steps
+
+
 def short_title(request: str) -> str:
     text = " ".join(request.split())
     if len(text) <= MAX_TITLE:
@@ -189,12 +197,14 @@ def _usable(tool: Tool, arguments: dict[str, Any]) -> bool:
     return not missing and not filler and all(name in known for name in arguments)
 
 
-def plan_prompt(request: str, registry: ToolRegistry, now: str = "", hidden: frozenset[str] = frozenset()) -> str:
+def plan_prompt(request: str, registry: ToolRegistry, now: str = "", hidden: frozenset[str] = frozenset(), about: str = "") -> str:
+    """about = what the user told us before that may matter here."""
     tools = "\n".join(f"- {t.name}: {t.description}{_argument_help(t)}" for t in registry.list_tools() if t.name not in hidden)
     clock = f"The user's time now: {now}\n\n" if now else ""
     website = _WEBSITE if registry.get("browser_open") is not None and "browser_open" not in hidden else ""
     replies = _REPLIES if registry.get("wait_for_reply") is not None and "wait_for_reply" not in hidden else ""
-    return f"Tools you can name:\n{tools}\n\n{website}{replies}{clock}Request:\n{request}"
+    about = f"{about}\nPut what matters from it, such as the user's city, into the arguments and lines you write.\n\n" if about else ""
+    return f"Tools you can name:\n{tools}\n\n{website}{replies}{clock}{about}Request:\n{request}"
 
 
 # Small models close a step that has no arguments twice: {"name": "Sum it up"}}

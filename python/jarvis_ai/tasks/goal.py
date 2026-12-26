@@ -288,7 +288,7 @@ def new_goal(
     at_least = how many findings were asked for. subjects = the names to look into, each of which must be covered."""
     known = known or []
     seen = [url for line in known for url in links(line)]
-    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "page_numbers": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "found": list(seen), "other_story": [], "money": ["", ""], "fresh": [], "missing": [],
+    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "page_numbers": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "found": list(seen), "other_story": [], "money": ["", ""], "about": "", "fresh": [], "missing": [],
             "checks": 0, "refused": 0, "result": None, "stopped": None}
 
 
@@ -1298,6 +1298,8 @@ class GoalRun:
         ]
         if known := self._known(goal):
             parts.insert(2, known)
+        if about := goal.get("about"):  # tasks started before this existed don't have it
+            parts.insert(1, about)
         if len(goal["subjects"]) > 1:
             parts.append(f"The result must cover each of these: {', '.join(goal['subjects'])}. Share your searches between them.")
         if not goal["since"]:
