@@ -1,0 +1,79 @@
+const LOCALE = "en-IN";
+/** Rupees per US dollar. The server counts costs in dollars; its own limits use the same setting. */
+export const RATE = Number(import.meta.env.VITE_USD_INR) || 88;
+const DAY = 86_400_000;
+
+export const inr = (n: number) => `₹${n.toLocaleString(LOCALE, { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+export const num = (n: number) => n.toLocaleString(LOCALE);
+export const clock = (d: Date | string) => new Date(d).toLocaleTimeString(LOCALE, { hour: "numeric", minute: "2-digit" });
+/** "08:30" as the user reads it. */
+export const clockOf = (hhmm: string) => clock(`2000-01-01T${hhmm}`);
+export const shortDate = (d: Date | string) => new Date(d).toLocaleDateString(LOCALE, { day: "numeric", month: "short" });
+
+const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+export const daysFromToday = (d: Date | string) => Math.round((midnight(new Date(d)) - midnight(new Date())) / DAY);
+
+export function dayName(d: Date | string): string {
+  const off = daysFromToday(d);
+  if (off === 0) return "Today";
+  if (off === 1) return "Tomorrow";
+  if (off === -1) return "Yesterday";
+  if (off > 1 && off < 7) return new Date(d).toLocaleDateString(LOCALE, { weekday: "long" });
+  return shortDate(d);
+}
+/** "Tomorrow, 4:00 pm" */
+export const when = (d: Date | string) => `${dayName(d)}, ${clock(d)}`;
+/** "20 minutes ago" for recent things, a date for older ones. */
+export function ago(d: Date | string): string {
+  const mins = Math.round((Date.now() - new Date(d).getTime()) / 60_000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return `${mins} min ago`;
+  if (mins < 60 * 12 && daysFromToday(d) === 0) return `${Math.round(mins / 60)} h ago`;
+  return daysFromToday(d) >= -1 ? when(d) : dayName(d);
+}
+/** The same, for the middle of a sentence. Months and weekdays keep their capital. */
+export const agoInline = (d: Date | string) => ago(d).replace(/^(Just now|Today|Yesterday)/, (w) => w.toLowerCase());
+export const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+export function scheduleText({ days, time }: { days: number[]; time: string }): string {
+  const key = [...days].sort().join("");
+  const which =
+    key === "0123456" ? "Every day" : key === "01234" ? "Weekdays" : key === "56" ? "Weekends" : days.length === 1 ? `Every ${DAY_NAMES[days[0]!]}` : [...days].sort().map((d) => DAYS[d]).join(", ");
+  return `${which} at ${clockOf(time)}`;
+}
+
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/;
+/** Every detail of a request, ready to read. Only "ref", a button's internal number, is left out. */
+export function argRows(args: Record<string, unknown>, shown: string[] = []): [string, string][] {
+  return Object.entries(args)
+    .filter(([k, v]) => k !== "ref" && !shown.includes(k) && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
+    .map(([k, v]) => {
+      const label = k.replace(/_/g, " ");
+      const item = (x: unknown) => (typeof x === "string" ? (ZONED_TIME.test(x) ? when(x) : x) : JSON.stringify(x));
+      return [label.charAt(0).toUpperCase() + label.slice(1), Array.isArray(v) ? v.map(item).join(", ") : item(v)];
+    });
+}
+export const text = (v: unknown): string => (Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : v == null ? "" : String(v));
+
+const STEP_NAMES: Record<string, string> = {
+  chat: "Chat replies", memory_capture: "Saving to memory", summary: "Summing up long chats", daily_brief: "Morning brief", memory_edit: "Editing memory",
+  memory_forget: "Forgetting", approval: "After you approve", embedding: "Search index", key_check: "Checking your API key",
+};
+export function stepName(s: string): string {
+  const plain = s.replace(/_/g, " ");
+  return STEP_NAMES[s] ?? plain.charAt(0).toUpperCase() + plain.slice(1);
+}
+
+/** The next time a schedule runs, on this device's clock. For the form; saved routines bring the server's answer. */
+export function nextRun({ days, time, skip }: { days: number[]; time: string; skip: string[] }): string | null {
+  const [h = 0, m = 0] = time.split(":").map(Number);
+  for (let i = 0; i < 60; i++) {
+    const d = new Date();
+    d.setDate(d.getDate() + i);
+    d.setHours(h, m, 0, 0);
+    if (d.getTime() > Date.now() && days.includes((d.getDay() + 6) % 7) && !skip.some((s) => s.startsWith(d.toLocaleDateString("en-CA")))) return d.toISOString();
+  }
+  return null;
+}

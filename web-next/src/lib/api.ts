@@ -1,0 +1,638 @@
+// Client for the Go gateway, the same one the live app has in web/src/lib/api.ts. Keep the two in step.
+// Every call goes to /api/v1/*, which Vite proxies in dev.
+
+/** VITE_SHOW_HARDCODED_UI=true in .env: every screen runs on sample data and nothing calls the backend. */
+export const SHOW_HARDCODED_UI = import.meta.env.VITE_SHOW_HARDCODED_UI === "true";
+
+/** Where the gateway is, such as https://api.example.com. Empty means the same address as the web app. */
+const API_URL = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+
+// Kept apart so trying the sample UI never touches a real sign-in.
+export const TOKEN_KEY = SHOW_HARDCODED_UI ? "jarvis_sample_token" : "jarvis_token";
+
+let onSignedOut = () => {};
+/** Called whenever the server no longer accepts the sign-in. */
+export const whenSignedOut = (f: () => void) => void (onSignedOut = f);
+
+export class UnauthorizedError extends Error {
+  constructor() {
+    super("Your sign-in has ended. Sign in again to carry on.");
+    onSignedOut();
+  }
+}
+/** The server said no. status is the HTTP code. */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export type AuthMode = "signup" | "login";
+
+export type Conversation = { id: string; title: string; updatedAt: string };
+export type ChatMessage = {
+  id: string; role: "user" | "assistant" | string; content: string; created_at?: string;
+  metadata?: { tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] };
+};
+
+export type PendingAction = {
+  action_id: string | null;
+  tool_call_id: string;
+  tool_name: string;
+  arguments: Record<string, unknown>;
+};
+
+export type StreamResult = { conversationId: string | null; message: string; pendingAction: PendingAction | null };
+
+export type BriefSections = { reminders: boolean; calendar: boolean; email: boolean; weather: boolean };
+
+export type UserSettings = {
+  user_id: string;
+  timezone: string;
+  locale: string;
+  preferred_channel: "web" | "telegram";
+  quiet_hours_start: string | null;
+  quiet_hours_end: string | null;
+  brief_enabled: boolean;
+  brief_time_local: string;
+  brief_sections: BriefSections;
+  feature_flags: Record<string, unknown>;
+};
+export type UserSettingsPatch = Partial<Omit<UserSettings, "user_id">>;
+
+export type MemoryItem = {
+  id: string;
+  kind: string;
+  content: string;
+  source: string;
+  importance: number;
+  confidence: number;
+  created_at: string;
+  updated_at: string | null;
+  bot_id: string | null;
+};
+
+export type TelegramStatus = { linked: boolean; status: string | null; username: string | null };
+
+export type GoogleService = "calendar" | "gmail";
+export type GoogleStatus = {
+  configured: boolean;
+  status: "active" | "expired" | null;
+  email: string | null;
+  calendar: boolean;
+  gmail: boolean;
+  gmail_send: boolean;
+};
+
+export type NotificationItem = {
+  id: string;
+  kind: string;
+  channel: string;
+  status: string;
+  ref_id: string | null;
+  error: string | null;
+  body: string | null;
+  created_at: string;
+  sent_at: string | null;
+};
+
+export type ReminderItem = {
+  id: string;
+  message: string;
+  due_at: string;
+  timezone: string;
+  status: string;
+  recurring: boolean;
+  done: boolean;
+};
+
+export type UsageDay = {
+  date: string;
+  calls: number;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+};
+export type UsageSummary = {
+  days: UsageDay[];
+  by_step: { step_type: string; calls: number; tokens: number; cost_usd: number }[];
+  today: UsageDay;
+  total: UsageDay;
+  unpriced_calls: number;
+};
+
+// ---------- token + low-level request ----------
+
+export const getToken = (): string | null => localStorage.getItem(TOKEN_KEY);
+export const setToken = (t: string): void => localStorage.setItem(TOKEN_KEY, t);
+export const clearToken = (): void => localStorage.removeItem(TOKEN_KEY);
+
+export function browserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+function errorMessage(data: unknown, fallback: string): string {
+  if (!data || typeof data !== "object") return fallback;
+  const d = data as { error?: { message?: string } | string; detail?: unknown };
+  if (d.error && typeof d.error === "object" && d.error.message) return d.error.message;
+  if (typeof d.error === "string") return d.error;
+  if (typeof d.detail === "string") return d.detail;
+  return fallback;
+}
+
+async function callApi(path: string, init?: RequestInit): Promise<Response> {
+  if (SHOW_HARDCODED_UI) return (await import("./preview")).previewFetch(path, init);
+  try {
+    let res = await fetch(API_URL + path, init);
+    // The gateway allows short bursts. A call it turned away was never carried out, so sending it again is safe.
+    for (let i = 0; res.status === 429 && i < 3; i++) {
+      await new Promise((r) => setTimeout(r, 700 * (i + 1)));
+      res = await fetch(API_URL + path, init);
+    }
+    return res;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new Error("Couldn’t reach Jarvis. Check your connection and try again.");
+  }
+}
+
+async function parse(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function headers(json = false): Record<string, string> {
+  const h: Record<string, string> = {};
+  const t = getToken();
+  if (t) h.Authorization = `Bearer ${t}`;
+  if (json) h["Content-Type"] = "application/json";
+  return h;
+}
+
+/** The user's plan has none left today. */
+export class PlanLimitError extends Error {}
+
+async function request<T>(method: string, path: string, fallback: string, body?: unknown): Promise<T> {
+  const res = await callApi(path, {
+    method,
+    keepalive: method === "DELETE", // so a delete still goes through while the page is closing
+    headers: headers(body !== undefined),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await parse(res);
+  if (res.status === 401) throw new UnauthorizedError();
+  if (res.status === 402) throw new PlanLimitError(errorMessage(data, fallback));
+  if (!res.ok) throw new ApiError(errorMessage(data, fallback), res.status);
+  return data as T;
+}
+
+// ---------- auth + settings ----------
+
+export async function authRequest(mode: AuthMode, email: string, password: string): Promise<string> {
+  const body: Record<string, string> = { email, password };
+  if (mode === "signup") body.timezone = browserTimezone();
+  const res = await callApi(mode === "signup" ? "/api/v1/auth/signup" : "/api/v1/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await parse(res)) as { access_token?: string } | null;
+  if (mode === "login" && res.status === 401) throw new Error("That email and password don’t match.");
+  if (!res.ok) {
+    throw new Error(
+      errorMessage(data, mode === "login" ? "That email and password don’t match." : "Couldn’t create your account. Try again."),
+    );
+  }
+  if (!data?.access_token) throw new Error("The server didn’t send a sign-in token.");
+  return data.access_token;
+}
+
+export const fetchSettings = () => request<UserSettings>("GET", "/api/v1/me/settings", "Couldn’t load your settings.");
+export const updateSettings = (patch: UserSettingsPatch) =>
+  request<UserSettings>("PATCH", "/api/v1/me/settings", "Couldn’t save your settings.", patch);
+
+// ---------- conversations + chat ----------
+
+const withBot = (path: string, botId = "") => (botId ? `${path}?bot_id=${encodeURIComponent(botId)}` : path);
+
+/** One bot's chats. No bot = the main one. */
+export async function fetchConversations(botId = ""): Promise<Conversation[]> {
+  const rows = await request<{ id: string; title?: string | null; created_at: string; updated_at: string }[]>(
+    "GET",
+    withBot("/api/v1/conversations", botId),
+    "Couldn’t load your chats.",
+  );
+  return (rows ?? []).map((c) => ({ id: c.id, title: c.title || "New chat", updatedAt: c.updated_at || c.created_at }));
+}
+
+export async function fetchMessages(conversationId: string): Promise<ChatMessage[]> {
+  const rows = await request<ChatMessage[]>(
+    "GET",
+    `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages`,
+    "Couldn’t load this chat.",
+  );
+  return (rows ?? []).filter((r) => r.role !== "tool" && r.content);
+}
+
+function asPending(raw: unknown): PendingAction | null {
+  if (!raw || typeof raw !== "object") return null;
+  const p = raw as PendingAction;
+  return p.tool_name ? p : null;
+}
+
+/** The backend puts the action id in the reply text when the SSE payload leaves it out. */
+export function withActionId(pending: PendingAction | null, reply: string): PendingAction | null {
+  if (!pending) return null;
+  if (pending.action_id) return pending;
+  const m =
+    reply.match(/Approve action `([^`]+)`/) ?? reply.match(/\(action `([^`]+)`\)/) ?? reply.match(/Approve action ([0-9a-f-]{36})/i);
+  return m?.[1] ? { ...pending, action_id: m[1] } : null;
+}
+
+export async function streamChat(
+  message: string,
+  conversationId: string | null,
+  onText: (text: string) => void,
+  botId = "",
+  signal?: AbortSignal,
+): Promise<StreamResult> {
+  const res = await callApi("/api/v1/chat/stream", {
+    method: "POST",
+    headers: headers(true),
+    body: JSON.stringify({ message, conversation_id: conversationId, bot_id: botId || null }),
+    signal,
+  });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) throw new Error(errorMessage(await parse(res), "Jarvis couldn’t answer. Try again."));
+  if (!res.body) throw new Error("No reply came back.");
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let full = "";
+  let convId = conversationId;
+  let pendingAction: PendingAction | null = null;
+  let finished = false;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const blocks = buf.split("\n\n");
+    buf = blocks.pop() ?? "";
+    for (const block of blocks) {
+      const line = block.split("\n").find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      let ev: { type: string; content?: string; conversation_id?: string; error?: string; status_code?: number; pending_action?: unknown };
+      try {
+        ev = JSON.parse(line.slice(6));
+      } catch {
+        continue;
+      }
+      if (ev.type === "token" && ev.content) {
+        full += ev.content;
+        onText(full);
+      } else if (ev.type === "done" || ev.type === "confirm_required") {
+        finished = true;
+        if (ev.conversation_id) convId = ev.conversation_id;
+        pendingAction = asPending(ev.pending_action) ?? pendingAction;
+      } else if (ev.type === "error") {
+        const text = ev.error ?? "Jarvis hit an error.";
+        throw ev.status_code === 402 ? new PlanLimitError(text) : new Error(text);
+      }
+    }
+  }
+  if (!finished) throw new Error("The reply was cut off. Try again.");
+  return { conversationId: convId, message: full, pendingAction };
+}
+
+/** always = also stop asking about this kind of action, for the bot that asked. */
+export const approveAction = (id: string, always = false) =>
+  request<{ message: string; conversation_id: string; task_id?: string | null; pending_action?: PendingAction | null }>(
+    "POST",
+    `/api/v1/actions/${encodeURIComponent(id)}/approve`,
+    "Couldn’t approve that.",
+    { always },
+  );
+export const rejectAction = (id: string) =>
+  request<{ message?: string }>("POST", `/api/v1/actions/${encodeURIComponent(id)}/reject`, "Couldn’t cancel that.", {});
+
+export function toolLabel(toolName: string): string {
+  const names: Record<string, string> = {
+    save_note: "Save a note",
+    set_reminder: "Set a reminder",
+    cancel_reminder: "Cancel a reminder",
+    snooze_reminder: "Snooze a reminder",
+    forget_memory: "Forget something",
+    forget_all_memories: "Forget everything",
+    send_email: "Send this email",
+    create_calendar_event: "Add this to your calendar",
+    save_skill: "Save this skill",
+    browser_open: "Open this website",
+    browser_look: "Look at the page",
+    browser_click: "Press this on the website",
+    browser_fill: "Fill this in on the website",
+    browser_hand_over: "Your turn on the website",
+    browser_submit: "Press this button on the website",
+    web_search: "Search the web",
+    read_page: "Read this page",
+    search_email: "Search your email",
+    read_email: "Read this email",
+    wait_for_reply: "Wait for a reply",
+    list_calendar_events: "Look at your calendar",
+  };
+  return names[toolName] ?? toolName.replace(/_/g, " ");
+}
+
+/** The bot waits while the user does a part themselves, such as logging in. */
+export const HAND_OVER = "browser_hand_over";
+
+/** The email a task was waiting for. There is nothing to approve, only to read. */
+export const REPLY = "email_reply";
+
+/** These ask every time; the server refuses to change that. */
+export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "browser_submit", HAND_OVER, REPLY].includes(toolName);
+
+export const actionLabel = (a: PendingAction): string => toolLabel(a.tool_name);
+
+// ---------- memory ----------
+
+const PAGE = 200; // the most the server sends at once
+export async function fetchMemories(kind = "", q = "", botId = "", offset = 0): Promise<MemoryItem[]> {
+  const p = new URLSearchParams({ limit: String(PAGE), offset: String(offset) });
+  if (kind) p.set("kind", kind);
+  if (q) p.set("q", q);
+  if (botId) p.set("bot_id", botId);
+  const page = await request<MemoryItem[]>("GET", `/api/v1/memories?${p}`, "Couldn’t load your memory.");
+  return page.length < PAGE ? page : [...page, ...(await fetchMemories(kind, q, botId, offset + PAGE))];
+}
+export const updateMemory = (id: string, content: string) =>
+  request<MemoryItem>("PATCH", `/api/v1/memories/${id}`, "Couldn’t save that change.", { content });
+export const deleteMemory = (id: string) => request<null>("DELETE", `/api/v1/memories/${id}`, "Couldn’t forget that.");
+/** One bot's memories, or everything saved about you by any bot. */
+export const forgetAllMemories = (botId = "") =>
+  request<{ deleted?: number }>("DELETE", withBot("/api/v1/memories", botId), "Couldn’t forget everything.").then((d) => Number(d?.deleted ?? 0));
+export const exportMemories = () =>
+  request<{ memories: MemoryItem[] }>("GET", "/api/v1/memories/export", "Couldn’t export your memory.");
+
+// ---------- telegram, notifications, reminders, usage ----------
+
+export const fetchTelegram = () => request<TelegramStatus>("GET", "/api/v1/channels/telegram", "Couldn’t check Telegram.");
+export const linkTelegram = () =>
+  request<{ url: string; expires_at: string }>("POST", "/api/v1/channels/telegram/link", "Couldn’t start linking Telegram.", {});
+export const unlinkTelegram = () => request<null>("DELETE", "/api/v1/channels/telegram", "Couldn’t disconnect Telegram.");
+
+export const fetchGoogle = () => request<GoogleStatus>("GET", "/api/v1/connections/google", "Couldn’t check Google.");
+export const startGoogle = (service: GoogleService) =>
+  request<{ url: string }>("POST", "/api/v1/connections/google/start", "Couldn’t start connecting Google.", { service });
+export const finishGoogle = (code: string, state: string) =>
+  request<GoogleStatus>("POST", "/api/v1/connections/google/finish", "Couldn’t finish connecting Google.", { code, state });
+export const disconnectGoogle = () =>
+  request<{ revoked: boolean }>("DELETE", "/api/v1/connections/google", "Couldn’t disconnect Google.");
+
+export type ModelProvider = "openai" | "anthropic" | "gemini" | "openrouter";
+export type SavedModelKey = { provider: ModelProvider; model: string; hint: string; active: boolean };
+export type ModelKeys = { configured: boolean; default: { provider: string; model: string }; keys: SavedModelKey[] };
+
+const keyBody = (key: string) => (key.trim() ? { key: key.trim() } : {}); // left out = use the saved one
+export const fetchModelKeys = () => request<ModelKeys>("GET", "/api/v1/model-keys", "Couldn’t load your AI models.");
+export const listModels = (provider: ModelProvider, key: string) =>
+  request<{ models: string[] }>("POST", "/api/v1/model-keys/models", "Couldn’t check that key.", { provider, ...keyBody(key) });
+export const saveModelKey = (provider: ModelProvider, model: string, key: string) =>
+  request<ModelKeys>("PUT", `/api/v1/model-keys/${provider}`, "Couldn’t save that key.", { model: model.trim(), ...keyBody(key) });
+export const switchModel = (provider: ModelProvider | null) =>
+  request<ModelKeys>("POST", "/api/v1/model-keys/active", "Couldn’t switch models.", { provider });
+export const deleteModelKey = (provider: ModelProvider) =>
+  request<ModelKeys>("DELETE", `/api/v1/model-keys/${provider}`, "Couldn’t remove that key.");
+
+export type PaidPlan = "own_key" | "pro";
+export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number };
+export type Used = { used: number; limit: number };
+export type Billing = {
+  payments: boolean;
+  limits_on: boolean;
+  plan: Plan["id"];
+  own_key_needed: boolean;
+  renews_at: string | null;
+  cancelled: boolean;
+  payment_failed: boolean;
+  today: { messages: Used; searches: Used; tasks: Used };
+  /** Minutes this month. Null when the browser isn’t set up on the server. */
+  browser: Used | null;
+  plans: Plan[];
+};
+export type Checkout = { key_id: string; subscription_id: string; name: string };
+
+export const fetchBilling = () => request<Billing>("GET", "/api/v1/billing", "Couldn’t load your plan.");
+export const startCheckout = (plan: PaidPlan) => request<Checkout>("POST", "/api/v1/billing/checkout", "Couldn’t start the payment.", { plan });
+export const confirmPayment = (subscription_id: string, payment_id: string, signature: string) =>
+  request<Billing>("POST", "/api/v1/billing/confirm", "Couldn’t confirm the payment.", { subscription_id, payment_id, signature });
+export const cancelPlan = () => request<Billing>("POST", "/api/v1/billing/cancel", "Couldn’t cancel your plan.", {});
+
+export const fetchNotifications = (limit = 30) =>
+  request<NotificationItem[]>("GET", `/api/v1/notifications?limit=${limit}`, "Couldn’t load notifications.");
+
+export const fetchReminders = (includeDone = false) =>
+  request<ReminderItem[]>("GET", `/api/v1/reminders${includeDone ? "?include_done=true" : ""}`, "Couldn’t load reminders.");
+
+export const fetchUsage = (days = 14) =>
+  request<UsageSummary>(
+    "GET",
+    `/api/v1/usage?days=${days}&tz=${encodeURIComponent(browserTimezone())}`,
+    "Couldn’t load usage.",
+  );
+
+// ---------- bots ----------
+
+export type Bot = {
+  id: string;
+  name: string;
+  job: string;
+  color: string;
+  is_main: boolean;
+  paused: boolean;
+  daily_limit_inr: number | null;
+  /** The most one open-ended task may cost. */
+  run_limit_inr: number;
+  spent_today_inr: number;
+  unpriced_calls: number;
+  rules: BotRule[];
+};
+export type RuleChoice = "allow" | "ask" | "never";
+export type BotRule = { id: string; label: string; choice: RuleChoice; locked: boolean; warning: string };
+export type BotFields = Pick<Bot, "name" | "job" | "color" | "daily_limit_inr" | "run_limit_inr">;
+
+/** The main bot comes first. */
+export const fetchBots = () => request<Bot[]>("GET", "/api/v1/bots", "Couldn’t load your bots.");
+export const createBot = (bot: BotFields) => request<Bot>("POST", "/api/v1/bots", "Couldn’t create that bot.", bot);
+export const updateBot = (id: string, patch: Partial<BotFields & { paused: boolean; rules: Record<string, RuleChoice> }>) =>
+  request<Bot>("PATCH", `/api/v1/bots/${encodeURIComponent(id)}`, "Couldn’t save that bot.", patch);
+export const deleteBot = (id: string) => request<null>("DELETE", `/api/v1/bots/${encodeURIComponent(id)}`, "Couldn’t delete that bot.");
+
+// ---------- skills and routines ----------
+
+/** days: 0 = Monday. time: HH:MM in the user's time zone. skip: days off, "2027-01-26 Republic Day". */
+export type Schedule = { days: number[]; time: string; skip: string[] };
+export type Skill = {
+  id: string;
+  bot_id: string | null;
+  name: string;
+  instructions: string;
+  steps: string[];
+  schedule: Schedule | null;
+  paused: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  last_task_id: string | null;
+  last_error: string | null;
+  runs: number;
+};
+export type SkillFields = Pick<Skill, "name" | "instructions" | "steps" | "schedule">;
+
+export const fetchSkills = () => request<Skill[]>("GET", "/api/v1/skills", "Couldn’t load your skills.");
+export const createSkill = (skill: SkillFields & { bot_id: string | null }) => request<Skill>("POST", "/api/v1/skills", "Couldn’t save that skill.", skill);
+export const updateSkill = (id: string, patch: Partial<SkillFields & { paused: boolean }>) =>
+  request<Skill>("PATCH", `/api/v1/skills/${encodeURIComponent(id)}`, "Couldn’t save that skill.", patch);
+export const deleteSkill = (id: string) => request<null>("DELETE", `/api/v1/skills/${encodeURIComponent(id)}`, "Couldn’t delete that skill.");
+/** A list of holidays to approve; nothing is saved by this. */
+export const findDaysOff = (about: string) => request<{ days: string[]; url: string }>("POST", "/api/v1/skills/days-off", "Couldn’t look up those days.", { about });
+export const runSkill = (id: string) => request<TaskItem>("POST", `/api/v1/skills/${encodeURIComponent(id)}/run`, "Couldn’t start that skill.", {});
+
+// ---------- findings ----------
+
+export type Finding = { id: string; task_id: string; text: string; url: string; created_at: string };
+export type ReportItem = { task_id: string; title: string; finished_at: string | null; routine: boolean };
+export const fetchFindings = (botId = "") =>
+  request<{ reports: ReportItem[]; findings: Finding[] }>("GET", withBot("/api/v1/findings", botId), "Couldn’t load what this bot found.");
+export const deleteFinding = (id: string) => request<null>("DELETE", `/api/v1/findings/${encodeURIComponent(id)}`, "Couldn’t remove that.");
+
+// ---------- tasks ----------
+
+export type TaskStatus = "queued" | "running" | "waiting" | "watching" | "done" | "failed" | "cancelled";
+export type ModelTier = "big" | "small" | "none";
+
+export type TaskStepItem = {
+  id: string;
+  idx: number;
+  name: string;
+  model_tier: ModelTier;
+  tool: string | null;
+  status: "pending" | "running" | "waiting" | "done" | "failed" | "skipped";
+  output: string | null;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  tokens: number;
+  cost_usd: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+export type TaskItem = {
+  id: string;
+  title: string;
+  request: string;
+  status: TaskStatus;
+  bot_id: string | null;
+  source: string;
+  skill_id: string | null;
+  result: string | null;
+  error: string | null;
+  sources: string[];
+  tokens: number;
+  cost_usd: number | null;
+  steps: TaskStepItem[];
+  pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown> } | null;
+  /** Open-ended tasks only: what finished means, and why it stopped early. */
+  goal: { done_when: string[]; limit_inr: number; stopped: "budget" | "actions" | "stuck" | null } | null;
+  /** Set while the task sleeps until one of these people emails back. */
+  watching: { senders: string[]; until: string } | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+/** The looks a task can have. "wait" needs the user; "sleep" waits for someone else. */
+export type TaskTone = "wait" | "run" | "sleep" | "done" | "fail";
+export function taskTone(s: TaskStatus): TaskTone {
+  if (s === "waiting") return "wait";
+  if (s === "watching") return "sleep";
+  if (s === "queued" || s === "running") return "run";
+  if (s === "done") return "done";
+  return "fail";
+}
+export const isTaskWorking = (s: TaskStatus): boolean => s === "queued" || s === "running";
+
+export const fetchTasks = (status?: TaskStatus) =>
+  request<TaskItem[]>("GET", `/api/v1/tasks?limit=200${status ? `&status=${status}` : ""}`, "Couldn’t load your tasks.");
+export const fetchTask = (id: string) =>
+  request<TaskItem>("GET", `/api/v1/tasks/${encodeURIComponent(id)}`, "Couldn’t load this task.");
+export const createTask = (text: string, botId = "") =>
+  request<TaskItem>("POST", "/api/v1/tasks", "Couldn’t start that task.", { request: text, bot_id: botId || null });
+export const cancelTask = (id: string) =>
+  request<TaskItem>("POST", `/api/v1/tasks/${encodeURIComponent(id)}/cancel`, "Couldn’t stop the task.", {});
+export const retryTask = (id: string) =>
+  request<TaskItem>("POST", `/api/v1/tasks/${encodeURIComponent(id)}/retry`, "Couldn’t restart the task.", {});
+
+/** Follow a task over SSE until it finishes or waits for you. Resolves when the stream ends. */
+export async function watchTask(id: string, onTask: (t: TaskItem) => void, signal: AbortSignal): Promise<void> {
+  const res = await callApi(`/api/v1/tasks/${encodeURIComponent(id)}/stream`, { headers: headers(), signal });
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok || !res.body) throw new Error(errorMessage(await parse(res), "Lost touch with this task."));
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buf += decoder.decode(value, { stream: true });
+    const blocks = buf.split("\n\n");
+    buf = blocks.pop() ?? "";
+    for (const block of blocks) {
+      const line = block.split("\n").find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      try {
+        const ev = JSON.parse(line.slice(6)) as { type: string; task?: TaskItem };
+        if (ev.type === "task" && ev.task) onTask(ev.task);
+      } catch {
+        // ignore a malformed event; the next one carries the whole task again
+      }
+    }
+  }
+}
+
+// ---------- the computer ----------
+
+export type BrowserStatus = {
+  set_up: boolean;
+  allowed: boolean;
+  used_minutes: number;
+  limit_minutes: number | null;
+  saved_logins: boolean;
+  log: { at: string; text: string }[];
+  session: {
+    id: string;
+    task_id: string | null;
+    held: boolean;
+    ends_by: string;
+    view_url: string | null; // anyone with it can control the browser: never show, log or store it
+    screen: string | null;
+  } | null;
+  task: { id: string; title: string; status: TaskStatus; bot_id: string | null; pending_action: TaskItem["pending_action"] } | null;
+};
+
+export const fetchBrowser = () => request<BrowserStatus>("GET", "/api/v1/browser", "Couldn’t load the computer.");
+export const controlBrowser = (held: boolean) => request<BrowserStatus>("POST", "/api/v1/browser/control", "Couldn’t switch control.", { held });
+export const openBrowser = (url: string) => request<BrowserStatus>("POST", "/api/v1/browser/open", "Couldn’t open that site.", { url });
+export const clearLogins = () => request<null>("DELETE", "/api/v1/browser/logins", "Couldn’t clear the logins.");

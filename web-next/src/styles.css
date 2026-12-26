@@ -1,0 +1,186 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/hanken-grotesk";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+  Jarvis design tokens.
+
+  One rule matters more than the rest: "attention" (coral) means Jarvis needs you.
+  Never use it for decoration, charts, bot colours or errors.
+*/
+:root {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #131a30;
+  --sidebar: #f4f6fa;
+  --card: #ffffff;
+  --card-foreground: #131a30;
+  --popover: #ffffff;
+  --popover-foreground: #131a30;
+  --primary: #2038d6;
+  --primary-hover: #1a2eb4;
+  --primary-foreground: #ffffff;
+  --link: #2038d6;
+  --data: #2038d6;
+  --secondary: #eceff6;
+  --secondary-foreground: #131a30;
+  --muted: #f4f6fa;
+  --muted-foreground: #596179;
+  --accent: #eceff6;
+  --accent-foreground: #131a30;
+  --selected: #e6eaff;
+  --selected-foreground: #1a2c9f;
+  --bubble: #e6eaff;
+  --bubble-foreground: #131a30;
+  --border: #e2e6ef;
+  --input: #8a92aa;
+  --ring: #5468ee;
+  --attention: #ff7a59;
+  --attention-soft: #fff1ec;
+  --attention-line: #ffc9b8;
+  --attention-foreground: #9c3212;
+  --success: #127050;
+  --success-soft: #e4f5ed;
+  --destructive: #b8261e;
+  --destructive-soft: #fdeceb;
+  --scrim: rgb(19 26 48 / 0.38);
+  --shadow-color: 19 26 48;
+}
+/* Warm near-black, white main buttons, blue only for links and data. */
+.dark {
+  color-scheme: dark;
+  --background: #141211;
+  --foreground: #f1f1ee;
+  --sidebar: #1b1b19;
+  --card: #1b1b19;
+  --card-foreground: #f1f1ee;
+  --popover: #252623;
+  --popover-foreground: #f1f1ee;
+  --primary: #ffffff;
+  --primary-hover: #dfe0db;
+  --primary-foreground: #141211;
+  --link: #7ba3e3;
+  --data: #7ba3e3;
+  --secondary: #2c2d2a;
+  --secondary-foreground: #f1f1ee;
+  --muted: #1b1b19;
+  --muted-foreground: #a6a4a2;
+  --accent: #30312e;
+  --accent-foreground: #f1f1ee;
+  --selected: #323230;
+  --selected-foreground: #f1f1ee;
+  --bubble: #ebece7;
+  --bubble-foreground: #141211;
+  --border: #2f2d2b;
+  --input: #74726f;
+  --ring: #7ba3e3;
+  --attention: #ff8a6b;
+  --attention-soft: #33201b;
+  --attention-line: #6b3a2d;
+  --attention-foreground: #ffb39e;
+  --success: #5ac679;
+  --success-soft: #1c2f22;
+  --destructive: #ff8f86;
+  --destructive-soft: #3a2020;
+  --scrim: rgb(0 0 0 / 0.62);
+  --shadow-color: 0 0 0;
+}
+
+@theme inline {
+  --font-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-sidebar: var(--sidebar);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-link: var(--link);
+  --color-data: var(--data);
+  --color-bubble: var(--bubble);
+  --color-bubble-foreground: var(--bubble-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-selected: var(--selected);
+  --color-selected-foreground: var(--selected-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-attention: var(--attention);
+  --color-attention-soft: var(--attention-soft);
+  --color-attention-line: var(--attention-line);
+  --color-attention-foreground: var(--attention-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-scrim: var(--scrim);
+
+  /* Small things are tighter than big things. */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 22px;
+
+  --shadow-sm: 0 1px 2px rgb(var(--shadow-color) / 0.07);
+  --shadow-md: 0 1px 2px rgb(var(--shadow-color) / 0.05), 0 8px 24px -8px rgb(var(--shadow-color) / 0.14);
+  --shadow-lg: 0 2px 6px rgb(var(--shadow-color) / 0.06), 0 24px 56px -16px rgb(var(--shadow-color) / 0.26);
+
+  --ease-out: cubic-bezier(0.22, 0.9, 0.3, 1);
+
+  /* Magic UI, animated-shiny-text */
+  --animate-shiny-text: shiny-text 4s infinite;
+  @keyframes shiny-text {
+    0%, 90%, 100% { background-position: calc(-100% - var(--shiny-width)) 0; }
+    30%, 60% { background-position: calc(100% + var(--shiny-width)) 0; }
+  }
+}
+
+@theme {
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.90625rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.625rem;
+  --text-xl: 1.3125rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.625rem;
+  --text-2xl--line-height: 2rem;
+  --text-3xl: 2.125rem;
+  --text-3xl--line-height: 2.5rem;
+  --text-4xl: 2.875rem;
+  --text-4xl--line-height: 3.125rem;
+  --text-5xl: 3.875rem;
+  --text-5xl--line-height: 4rem;
+}
+
+@layer base {
+  * { @apply border-border; }
+  html { scrollbar-gutter: stable; }
+  body { @apply bg-background text-sm text-foreground antialiased; }
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]), label:has(> input) { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  ::selection { background: var(--selected); color: var(--selected-foreground); }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  }
+}
+
+@utility tnum { font-variant-numeric: tabular-nums; }

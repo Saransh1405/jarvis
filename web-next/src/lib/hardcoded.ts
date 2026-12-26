@@ -1,0 +1,609 @@
+// Sample answers for every backend call, used only when VITE_SHOW_HARDCODED_UI=true.
+// Changes last until the page is reloaded. Nothing here reaches the network.
+import type {
+  Billing, Bot, BotRule, Skill, ChatMessage, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
+  ReminderItem, TaskItem, TaskStatus, TaskStepItem, TelegramStatus, UsageDay, UsageSummary, UserSettings,
+} from "./api";
+
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const ahead = (ms: number) => new Date(Date.now() + ms).toISOString();
+/** A clock time some days from now, in the user's own time zone. */
+function at(days: number, hour: number, minute = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  d.setHours(hour, minute, 0, 0);
+  return d.toISOString();
+}
+let lastId = 0;
+const newId = (kind: string) => `${kind}-${++lastId}`;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- sample data ----------
+
+let settings: UserSettings = {
+  user_id: "sample", timezone: "Asia/Kolkata", locale: "en-IN", preferred_channel: "web",
+  quiet_hours_start: "23:00", quiet_hours_end: "07:00", brief_enabled: true, brief_time_local: "08:00",
+  brief_sections: { reminders: true, calendar: true, email: true, weather: false },
+  feature_flags: { daily_token_budget: 40000 },
+};
+
+const reminders: ReminderItem[] = [
+  ["Call the bank about the card", ahead(90 * MIN), false],
+  ["Water the plants", at(1, 19), true],
+  ["Pay the electricity bill", at(2, 10), false],
+  ["Send Nisha the signed contract", at(4, 9, 30), false],
+].map(([message, due_at, recurring], i) => ({
+  id: `rem-${i}`, message: message as string, due_at: due_at as string, recurring: recurring as boolean,
+  timezone: "Asia/Kolkata", status: "scheduled", done: false,
+}));
+
+const notifications: NotificationItem[] = [
+  ["task", "I need your OK to reply to Arjun about the rent.", 20 * MIN],
+  ["brief", "Good morning. Two reminders today, and one task needs you.", 5 * 60 * MIN],
+  ["reminder", "Bills due this week: electricity on Monday, broadband on Thursday.", DAY],
+].map(([kind, body, before], i) => ({
+  id: `note-${i}`, kind: kind as string, body: body as string, channel: "web", status: "sent", ref_id: null, error: null,
+  created_at: ago(before as number), sent_at: ago(before as number),
+}));
+
+// Same rules as python/jarvis_ai/policy/rules.py.
+const RULES: BotRule[] = [
+  ["send_email", "Send emails", "ask", false, "An email or web page it reads could trick it into sending something."],
+  ["read_email", "Read your email", "allow"],
+  ["add_events", "Add calendar events", "ask", false, "Guests you name get an invitation straight away."],
+  ["read_calendar", "See your calendar", "allow"],
+  ["web", "Search the web and read pages", "allow"],
+  ["browser", "Use its browser", "allow", false, "A website could trick it into typing something private. Before it sends or books, it asks."],
+  ["browser_submit", "Send, buy or book on websites", "ask", true],
+  ["set_reminders", "Set reminders", "ask"],
+  ["cancel_reminders", "Cancel reminders", "ask"],
+  ["save_notes", "Save notes", "ask"],
+  ["forget", "Forget one memory", "ask"],
+  ["forget_all", "Forget everything", "ask", true],
+  ["save_skills", "Save skills and routines", "ask", true],
+].map(([id, label, choice, locked, warning]) => ({ id, label, choice, locked: !!locked, warning: warning ?? "" }) as BotRule);
+const RULE_FOR: Record<string, string> = { send_email: "send_email", create_calendar_event: "add_events" };
+const withRules = (rules: BotRule[], changed: Record<string, BotRule["choice"]>) => rules.map((r) => ({ ...r, choice: changed[r.id] ?? r.choice }));
+
+// The main bot's chats, memories and tasks have no bot id, as on the real server.
+let bots: Bot[] = [
+  { id: "jarvis", name: "Jarvis", job: "", color: "#2038d6", is_main: true, paused: false, daily_limit_inr: null, run_limit_inr: 10, spent_today_inr: 4.6, unpriced_calls: 0, rules: RULES },
+  { id: "launch", name: "Launch Bot", job: "Keeps the product launch on schedule and drafts its emails", color: "#e0663f", is_main: false, paused: false, daily_limit_inr: 50, run_limit_inr: 10, spent_today_inr: 42.3, unpriced_calls: 0, rules: RULES },
+  { id: "inbox", name: "Inbox Bot", job: "Keeps my inbox tidy and sums up what matters", color: "#1a9a8a", is_main: false, paused: true, daily_limit_inr: 25, run_limit_inr: 5, spent_today_inr: 0, unpriced_calls: 0, rules: RULES },
+];
+const scopeOf = (id: unknown) => (id && !bots.some((b) => b.id === id && b.is_main) ? String(id) : null);
+/** Why this bot can't work right now, if it can't. */
+function botProblem(scope: string | null): string | null {
+  const b = bots.find((x) => (scope ? x.id === scope : x.is_main));
+  if (!b) return "bot not found";
+  if (b.paused) return `${b.name} is paused. Start it again in Bots.`;
+  if (b.daily_limit_inr != null && b.spent_today_inr >= b.daily_limit_inr) return `${b.name} has reached its limit of ₹${b.daily_limit_inr} for today. It can carry on after midnight, or you can raise the limit in Bots.`;
+  return null;
+}
+
+let memories: MemoryItem[] = [
+  ["fact", "Launches go out on Thursdays at 11:00 am.", "chat", 3, "launch"],
+  ["person", "Rahul reviews anything customers will read.", "chat", 6, "launch"],
+  ["preference", "You prefer trains to flights when the trip is under 12 hours.", "chat", 2],
+  ["person", "Nisha runs the vendor contracts.", "chat", 4],
+  ["person", "Arjun is your landlord. Rent goes out on the 1st.", "chat", 9],
+  ["goal", "You want to run a half marathon in March.", "chat", 12],
+  ["fact", "You’re vegetarian and allergic to peanuts.", "manual", 20],
+  ["episode", "You visited Goa with your sister last year and liked Assagao.", "chat", 31],
+].map(([kind, content, source, days, bot], i) => ({
+  id: `mem-${i}`, kind: kind as string, content: content as string, source: source as string,
+  importance: 0.7, confidence: 0.9, created_at: ago((days as number) * DAY), updated_at: null, bot_id: (bot as string | undefined) ?? null,
+}));
+
+type Chat = { id: string; title: string; updated_at: string; messages: ChatMessage[]; bot?: string | null };
+const chat = (id: string, title: string, updated_at: string, ...said: string[]): Chat => ({
+  id, title, updated_at, messages: said.map((content, i) => ({ id: `${id}-${i}`, role: i % 2 ? "assistant" : "user", content })),
+});
+let chats: Chat[] = [
+  { ...chat("launch-email", "Launch email draft", ago(2 * 60 * MIN), "Where are we with the launch email?", "The draft is ready. Rahul reviews it on Monday, and it goes out on Thursday at 11:00 am."), bot: "launch" },
+  chat("goa-trains", "Trains to Goa in March", ago(40 * MIN), "Which trains go from Bangalore to Goa on 13 March?",
+    "The evening sleeper fits your day best: it leaves at 8:10 pm and arrives by 10 am.\n\nSources: [Train timetable](https://example.com/trains)",
+    "Is it cheaper than flying?", "Yes, by about ₹2,900 each way for a sleeper berth."),
+  chat("tip", "18% of 2,450", ago(DAY), "What is 18% of 2,450?", "18% of 2,450 is 441."),
+  chat("diet", "Dinner ideas", ago(3 * DAY), "Give me three quick dinner ideas", "1. Paneer and pepper stir-fry\n2. Lemon rice with a cucumber salad\n3. Masala omelette on toast\n\nAll of them take under 25 minutes, and none have peanuts."),
+];
+
+const step = (name: string, model_tier: ModelTier, tokens: number, status: TaskStepItem["status"] = "done", tool: string | null = null): TaskStepItem => ({
+  id: newId("step"), idx: 0, name, model_tier, tool, status, output: null, calls: status === "done" && model_tier !== "none" ? 1 : 0,
+  input_tokens: Math.round(tokens * 0.8), output_tokens: Math.round(tokens * 0.2), tokens, cost_usd: tokens * 0.0000009,
+  started_at: null, finished_at: null,
+});
+function task(id: string, title: string, status: TaskStatus, created_at: string, steps: TaskStepItem[], more: Partial<TaskItem> = {}): TaskItem {
+  return withTotals({
+    id, title, request: title, status, bot_id: null, source: "web", skill_id: null, result: null, error: null, sources: [], tokens: 0, cost_usd: 0,
+    steps: steps.map((s, idx) => ({ ...s, idx })), pending_action: null, watching: null, goal: null, created_at, updated_at: created_at, started_at: created_at,
+    finished_at: status === "done" || status === "failed" ? created_at : null, ...more,
+  });
+}
+function withTotals(t: TaskItem): TaskItem {
+  const tokens = t.steps.reduce((sum, s) => sum + (s.status === "done" ? s.tokens : 0), 0);
+  return { ...t, tokens, cost_usd: tokens * 0.0000009 };
+}
+
+// The ids match the ones the Files screen links to (lib/preview.tsx).
+let tasks: TaskItem[] = [
+  task("arjun", "Reply to Arjun about the rent", "waiting", ago(20 * MIN),
+    [step("Plan the steps", "big", 980), step("Read the thread", "small", 620, "done", "search_email"), step("Draft a reply", "small", 540), step("Send it", "none", 0, "waiting", "send_email")],
+    {
+      sources: ["3 emails from Arjun", "Memory: Arjun is your landlord"],
+      pending_action: {
+        action_id: "act-arjun", tool_name: "send_email",
+        arguments: { to: ["arjun@example.com"], subject: "Re: Rent for January", body: "Hi Arjun,\n\nRent will go out on the 1st as usual. Could someone look at the kitchen tap this week? It’s still dripping.\n\nThanks" },
+      },
+    }),
+  task("nisha", "Sum up this week’s emails from Nisha", "waiting", ago(9 * 60 * MIN),
+    [step("Plan the work", "big", 2140), step("Read 23 emails, keep 6", "small", 1900, "done", "search_email"), step("Write the summary", "small", 1240), step("Book the follow-up", "none", 0, "waiting", "create_calendar_event")],
+    {
+      sources: ["23 emails from Nisha", "Your calendar for today", "Memory: Nisha runs the vendor contracts"],
+      pending_action: { action_id: "act-nisha", tool_name: "create_calendar_event", arguments: { title: "Follow-up with Nisha", start: at(1, 16), end: at(1, 16, 30), attendees: ["nisha@example.com"] } },
+    }),
+  task("quote", "Ask Meera for the venue quote", "watching", ago(50 * MIN),
+    [step("Plan the steps", "big", 1100), step("Send the email", "none", 0, "done", "send_email"), step("Wait for Meera’s reply", "none", 0, "waiting", "wait_for_reply")],
+    { sources: ["Your Gmail"], watching: { senders: ["meera@example.com"], until: at(7, 10) } }),
+  task("caterer", "Ask the caterer about Friday", "waiting", ago(3 * 60 * MIN),
+    [step("Plan the steps", "big", 1050), step("Send the email", "none", 0, "done", "send_email"), step("Wait for the reply", "none", 0, "waiting", "wait_for_reply")],
+    { sources: ["Your Gmail"], pending_action: { action_id: "act-caterer", tool_name: "email_reply", arguments: { from: "Dev <dev@example.com>", subject: "Re: Lunch on Friday", message: "Hi,\n\nYes, Friday works. We can serve 30 people from 12:30.\n\nDev" } } }),
+  task("rival", "What rivals launched this week", "running", ago(3 * MIN),
+    [step("Plan the work", "big", 1900), step("Search the web for “planner app launch this week”", "small", 3100, "done", "web_search"), step("Read news.example.com/planner-apps", "small", 4200, "done", "read_page"), step("Read blog.example.com/release-notes", "small", 4600, "running", "read_page")],
+    { bot_id: "launch", sources: ["The web"], goal: { done_when: ["At least 3 launches from the last 7 days", "A date and a link for each one", "Signs of what people liked"], limit_inr: 10, stopped: null } }),
+  task("rivalold", "What rivals launched last week", "done", ago(26 * 60 * MIN),
+    [step("Plan the work", "big", 1900), step("Search the web for “planner app launch”", "small", 3100, "done", "web_search"), step("Read news.example.com/daybook", "small", 4200, "done", "read_page")],
+    { bot_id: "launch", finished_at: ago(26 * 60 * MIN), sources: ["The web"], goal: { done_when: ["Launches with dates and links"], limit_inr: 10, stopped: null }, result: "### What’s new\n\n1. **Daybook added shared lists** on 21 December.\n   - People liked that a list can be shared without an account.\n   - Source: [Daybook news](https://news.example.com/daybook)\n\n### A post you could write\n\n- Shared lists or a group chat: which one gets the shopping done?" }),
+  task("goa", "Plan the Goa trip for March", "running", ago(2 * MIN),
+    [step("Plan the steps", "big", 1900), step("Compare train times", "small", 820, "running", "web_search"), step("Check your calendar", "none", 0, "pending"), step("Draft the itinerary", "small", 1450, "pending")],
+    { sources: ["Train timetables for Bangalore to Goa", "Memory: you’d rather take the train"] }),
+  task("electricity", "Pay the electricity bill", "waiting", ago(6 * MIN),
+    [step("Plan the work", "big", 1180), step("Open the bill and pay it", "small", 2350, "waiting")],
+    { sources: ["Its browser"], pending_action: { action_id: "act-electricity", tool_name: "browser_hand_over", arguments: { website: "https://power.example.in/pay", bot_says: "The bill is ₹1,840. Please pay it on this page, then hand it back." } } }),
+  task("launch-brief", "Draft the launch email", "done", ago(3 * 60 * MIN),
+    [step("Plan the steps", "big", 900), step("Read the brief", "small", 700), step("Write the draft", "small", 820)],
+    { bot_id: "launch", result: "The draft is ready for Rahul to review.", sources: ["The launch brief"] }),
+  task("dentist", "Find a dentist nearby", "failed", ago(DAY),
+    [step("Plan the steps", "big", 980), step("Read clinic websites", "small", 410, "failed", "read_page"), step("Compare opening hours", "small", 360, "pending")],
+    { error: "The clinic’s website didn’t load after three tries.", sources: ["Three clinic websites, one of which didn’t load"] }),
+  task("bills", "Bills due this week", "done", ago(DAY + 60 * MIN),
+    [step("Plan the steps", "big", 760), step("Search mail for bills", "none", 0, "done", "search_email"), step("List the due dates", "small", 380)],
+    { result: "Electricity ₹1,840 due Monday.\nBroadband ₹799 due Thursday.", sources: ["Bill emails from the last 30 days"] }),
+  task("laptops", "Compare three laptops under ₹80,000", "done", ago(4 * DAY),
+    [step("Plan the steps", "big", 1300), step("Read three product pages", "small", 1240, "done", "read_page"), step("Write the comparison", "small", 560)],
+    { result: "Best for travel: Nimbus 13, at 1.1 kg with a 13-hour battery.\nBest screen: Vector 15.\n\nSources: [Laptop reviews](https://example.com/laptops)", sources: ["Three product pages", "Two review sites"] }),
+];
+
+/** The next time it runs, on this device's clock. */
+function nextRun(schedule: Skill["schedule"], paused: boolean): string | null {
+  if (!schedule || paused) return null;
+  const [h = 0, m = 0] = schedule.time.split(":").map(Number);
+  for (let i = 0; i < 8; i++) {
+    const d = new Date();
+    d.setDate(d.getDate() + i);
+    d.setHours(h, m, 0, 0);
+    if (d.getTime() > Date.now() && schedule.days.includes((d.getDay() + 6) % 7)) return d.toISOString();
+  }
+  return null;
+}
+const skill = (id: string, name: string, instructions: string, more: Partial<Skill>): Skill => {
+  const s = { id, name, instructions, bot_id: null, steps: [], schedule: null, paused: false, next_run_at: null, last_run_at: null, last_task_id: null, last_error: null, runs: 0, ...more };
+  return { ...s, next_run_at: nextRun(s.schedule, s.paused) };
+};
+let skills: Skill[] = [
+  skill("sk-bills", "Bills due this week", "Find bills in my email that are due in the next 7 days. List each one with its amount and date.", { steps: ["Search mail for bills", "List the due dates"], schedule: { days: [0], time: "09:00", skip: [] }, runs: 6, last_run_at: ago(DAY + 60 * MIN), last_task_id: "bills" }),
+  skill("sk-inbox", "Sum up unread email", "Read my unread email and tell me what matters, in at most 8 lines.", { bot_id: "inbox", schedule: { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] }, runs: 14, last_run_at: ago(2 * DAY), last_error: "Skipped, because its bot is paused." }),
+  skill("sk-launch", "Launch checklist", "Go through the launch checklist and tell me what is still open and who owns it.", { bot_id: "launch", runs: 3, last_run_at: ago(3 * DAY) }),
+];
+
+let telegram: TelegramStatus = { linked: false, status: null, username: null };
+let telegramOpened = false;
+let google: GoogleStatus = { configured: true, status: "active", email: "you@example.com", calendar: true, gmail: false, gmail_send: false };
+let models: ModelKeys = {
+  configured: true, default: { provider: "openai", model: "Jarvis standard model" },
+  keys: [{ provider: "anthropic", model: "claude-sonnet-5-6", hint: "4f2a", active: false }],
+};
+const MODEL_LIST: Record<string, string[]> = {
+  openai: ["sample-openai-large", "sample-openai-small"], anthropic: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
+  gemini: ["sample-gemini-pro", "sample-gemini-flash"], openrouter: ["sample/open-model", "sample/fast-model"],
+};
+
+// Same prices and limits as python/jarvis_ai/billing/plans.py.
+const PLANS: Plan[] = [
+  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0 },
+  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0 },
+  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5 },
+];
+let plan: Plan["id"] = "free";
+let buying: Plan["id"] = "free";
+let renewsAt: string | null = null;
+let planCancelled = false;
+const used = { messages: 14, searches: 2, tasks: 0 };
+
+function billing(): Billing {
+  const ownKeyNeeded = plan === "own_key" && !models.keys.some((k) => k.active);
+  const limits = PLANS.find((p) => p.id === (ownKeyNeeded ? "free" : plan))!;
+  return {
+    payments: true, limits_on: true, plan, own_key_needed: ownKeyNeeded, renews_at: renewsAt, cancelled: planCancelled, payment_failed: false,
+    today: {
+      messages: { used: used.messages, limit: limits.messages },
+      searches: { used: used.searches, limit: limits.searches },
+      tasks: { used: used.tasks, limit: limits.tasks },
+    },
+    browser: { used: limits.browser_hours ? 48 : 0, limit: limits.browser_hours * 60 },
+    plans: PLANS,
+  };
+}
+function limitReached(what: "messages" | "tasks"): string | null {
+  const now = billing();
+  if (now.today[what].used < now.today[what].limit) return null;
+  const name = PLANS.find((p) => p.id === (now.own_key_needed ? "free" : plan))!.name;
+  return `You’ve used all ${now.today[what].limit} ${what === "tasks" ? "background tasks" : what} for today on the ${name} plan. You get more after midnight, or you can change plan in Settings, Plans.`;
+}
+
+function usage(days: number): UsageSummary {
+  const list: UsageDay[] = Array.from({ length: days }, (_, i) => {
+    const back = days - 1 - i;
+    const d = new Date();
+    d.setDate(d.getDate() - back);
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const input = 9000 + ((back * 3701) % 11000);
+    const output = 2100 + ((back * 977) % 2600);
+    return { date, calls: 12 + ((back * 7) % 19), input_tokens: input, cached_tokens: Math.round(input * 0.42), output_tokens: output, cost_usd: (input + output * 4) * 0.0000012 };
+  });
+  const total = list.reduce((a, d) => ({
+    date: "", calls: a.calls + d.calls, input_tokens: a.input_tokens + d.input_tokens, cached_tokens: a.cached_tokens + d.cached_tokens,
+    output_tokens: a.output_tokens + d.output_tokens, cost_usd: a.cost_usd + d.cost_usd,
+  }));
+  const all = total.input_tokens + total.output_tokens;
+  const by_step = ([["chat", 0.58], ["memory_capture", 0.16], ["daily_brief", 0.12], ["summary", 0.09], ["embedding", 0.05]] as const).map(
+    ([step_type, share]) => ({ step_type, calls: Math.round(total.calls * share), tokens: Math.round(all * share), cost_usd: total.cost_usd * share }),
+  );
+  return { days: list, by_step, today: list[list.length - 1]!, total, unpriced_calls: 0 };
+}
+
+// ---------- tasks that move on their own ----------
+
+const working = (t: TaskItem) => t.status === "queued" || t.status === "running";
+const change = (id: string, f: (t: TaskItem) => TaskItem) => {
+  tasks = tasks.map((t) => (t.id === id ? withTotals({ ...f(t), updated_at: ago(0) }) : t));
+};
+/** Finish the current step and start the next one. */
+function advance(t: TaskItem): TaskItem {
+  const now = t.steps.findIndex((s) => s.status === "running");
+  const next = t.steps.findIndex((s, i) => i > now && s.status === "pending");
+  const steps = t.steps.map((s, i) => (i === now ? { ...s, status: "done" as const, calls: s.model_tier === "none" ? 0 : 1 } : i === next ? { ...s, status: "running" as const } : s));
+  if (next >= 0) return { ...t, status: "running", steps };
+  return { ...t, status: "done", steps, finished_at: ago(0), result: t.result ?? "All done. This is a sample result, so nothing real was looked up or changed." };
+}
+setInterval(() => tasks.filter(working).forEach((t) => change(t.id, advance)), 4000);
+
+// ---------- chat ----------
+
+type Reply = { text: string; pending?: PendingAction };
+const ask = (tool_name: string, args: Record<string, unknown>): PendingAction => ({ action_id: newId("act"), tool_call_id: newId("call"), tool_name, arguments: args });
+
+function replyTo(message: string): Reply {
+  const m = message.toLowerCase();
+  if (/\b(e-?mail|send)\b/.test(m)) return { text: "", pending: ask("send_email", { to: ["nisha@example.com"], subject: "Quick update", body: "Hi Nisha,\n\nThe contract is signed. I’ll send it over today.\n\nThanks" }) };
+  if (/\b(calendar|meeting|book)\b/.test(m)) return { text: "", pending: ask("create_calendar_event", { title: "Catch-up with Nisha", start: at(1, 16), end: at(1, 16, 30) }) };
+  if (/\bremind\b/.test(m)) return { text: "Done. I’ll remind you." };
+  if (/\bremember\b/.test(m)) return { text: "Got it. I’ll remember that." };
+  if (/\bplate\b|\btoday\?/.test(m) && !m.includes("news")) return { text: "Three things today:\n\n1. Call the bank about the card\n2. Reply to Arjun about the rent, which needs your OK\n3. The Goa plan, which I’m still working on" };
+  if (/\bnews\b|\bsearch\b/.test(m)) {
+    used.searches = Math.min(used.searches + 1, billing().today.searches.limit);
+    return { text: "Here’s a sample of how web answers look:\n\n1. A city opens a new metro line [Sample News](https://example.com/metro)\n2. Rain expected over the weekend [Sample Weather](https://example.com/rain)\n\nMore at https://example.com/news." };
+  }
+  if (m.includes("18%")) return { text: "18% of 2,450 is 441." };
+  return { text: "This is a sample reply, so no AI model was used. Try “send an email to Nisha” to see an approval, “news” to see links, or “show an error” to see an error." };
+}
+
+const events = (run: (send: (event: unknown) => void) => Promise<void>, signal?: AbortSignal | null): Response => {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    async start(c) {
+      const stop = () => c.error(new DOMException("Aborted", "AbortError"));
+      signal?.addEventListener("abort", stop);
+      try {
+        await run((e) => {
+          if (!signal?.aborted) c.enqueue(encoder.encode(`data: ${JSON.stringify(e)}\n\n`));
+        });
+      } finally {
+        signal?.removeEventListener("abort", stop);
+        if (!signal?.aborted) c.close();
+      }
+    },
+  });
+  return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
+};
+
+function streamReply(message: string, conversationId: string | null, botId: string | null): Response {
+  return events(async (send) => {
+    await pause(500);
+    if (/show an error/i.test(message)) return send({ type: "error", error: "This is a sample error. Jarvis couldn’t answer.", status_code: 502 });
+    const problem = botProblem(botId);
+    if (problem) return send({ type: "error", error: problem, status_code: 409 });
+    const limit = limitReached("messages");
+    if (limit) return send({ type: "error", error: limit, status_code: 402 });
+    used.messages += 1;
+    const { text, pending } = replyTo(message);
+    for (const word of text.match(/\S+\s*/g) ?? []) {
+      send({ type: "token", content: word });
+      await pause(35);
+    }
+    let c = chats.find((x) => x.id === conversationId);
+    if (!c) {
+      c = { id: newId("chat"), title: message.slice(0, 60), updated_at: "", messages: [], bot: botId };
+      chats = [c, ...chats];
+    }
+    c.updated_at = ago(0);
+    c.messages.push({ id: newId("m"), role: "user", content: message }, { id: newId("m"), role: "assistant", content: text || "Before I do this, I need your OK." });
+    send({ type: pending ? "confirm_required" : "done", conversation_id: c.id, pending_action: pending ?? null });
+  });
+}
+
+// Stands in for Razorpay's window: the payment simply succeeds. Set up front so the Plans screen never loads the real one.
+window.Razorpay = class {
+  constructor(private options: Record<string, unknown>) {}
+  open() {
+    const paid = this.options.handler as (p: { razorpay_payment_id: string; razorpay_signature: string }) => void;
+    setTimeout(() => paid({ razorpay_payment_id: "sample", razorpay_signature: "sample" }), 600);
+  }
+};
+
+// ---------- the computer ----------
+
+const SCREEN = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 620" font-family="sans-serif"><rect width="1000" height="620" fill="#fff"/><rect width="1000" height="70" fill="#17324d"/><text x="40" y="45" fill="#fff" font-size="26">City Power</text><text x="40" y="140" font-size="32">Pay your bill</text><text x="40" y="190" font-size="20" fill="#556">Bill for December, due Monday</text><text x="40" y="250" font-size="40">₹1,840</text><rect x="40" y="290" width="440" height="54" rx="8" fill="#f2f4f8" stroke="#c6cede"/><text x="58" y="324" font-size="18" fill="#778">Card number</text><rect x="40" y="370" width="160" height="54" rx="8" fill="#17324d"/><text x="82" y="404" font-size="20" fill="#fff">Pay now</text></svg>`)}`;
+let logins = true;
+let own: { url: string; at: string } | null = null;
+let held = true;
+let browserLog = [
+  { at: ago(6 * MIN), text: "Asked you to take over" },
+  { at: ago(6 * MIN), text: "Pressed “Pay this bill”" },
+  { at: ago(7 * MIN), text: "Filled in Customer number" },
+  { at: ago(7 * MIN), text: "Opened https://power.example.in/" },
+];
+const note = (text: string) => void (browserLog = [{ at: ago(0), text }, ...browserLog]);
+const browserTask = () => tasks.find((t) => t.sources.includes("Its browser") && (t.status === "waiting" || working(t)));
+
+function browserStatus() {
+  const t = own ? undefined : browserTask();
+  return {
+    set_up: true, allowed: true, used_minutes: 74, limit_minutes: 300, saved_logins: logins, log: browserLog,
+    session: own || t ? { id: "s", task_id: t?.id ?? null, held: own ? true : held, ends_by: new Date(Date.now() + 14 * MIN).toISOString(), view_url: null, screen: SCREEN } : null,
+    task: t ? { id: t.id, title: t.title, status: t.status, bot_id: t.bot_id, pending_action: t.pending_action } : null,
+  };
+}
+
+// ---------- the pretend server ----------
+
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+const fail = (status: number, message: string) => json({ error: { message } }, status);
+const nothing = () => new Response(null, { status: 204 });
+
+let findings = [
+  { id: "f1", bot_id: "launch", task_id: "rivalold", text: "Daybook, a planner app, launched shared lists on 21 December.", url: "https://news.example.com/daybook", created_at: ago(26 * 60 * MIN) },
+  { id: "f2", bot_id: "launch", task_id: "rivalold", text: "Suggested a post comparing shared lists with group chats.", url: "", created_at: ago(26 * 60 * MIN) },
+];
+
+/** Stands in for fetch(): answers any /api/v1 call from the sample data above. */
+export async function hardcodedFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const url = new URL(input, window.location.origin);
+  const method = init.method ?? "GET";
+  const [area = "", id = "", action = ""] = url.pathname.replace("/api/v1/", "").split("/").map(decodeURIComponent);
+  const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+  await pause(250); // long enough to see the loading states
+
+  switch (area) {
+    case "auth":
+      return json({ access_token: "sample" });
+    case "me":
+      if (method === "PATCH") settings = { ...settings, ...body };
+      return json(settings);
+    case "conversations":
+      if (id) return json(chats.find((c) => c.id === id)?.messages ?? []);
+      return json(chats.filter((c) => (c.bot ?? null) === scopeOf(url.searchParams.get("bot_id"))).map((c) => ({ id: c.id, title: c.title, created_at: c.updated_at, updated_at: c.updated_at })));
+    case "chat":
+      return streamReply(String(body.message), body.conversation_id as string | null, scopeOf(body.bot_id));
+    case "actions": {
+      const yes = action === "approve";
+      const owner = tasks.find((t) => t.pending_action?.action_id === id);
+      if (owner) {
+        const rule = RULE_FOR[owner.pending_action?.tool_name ?? ""];
+        if (yes && body.always && rule) bots = bots.map((b) => ((owner.bot_id ? b.id === owner.bot_id : b.is_main) ? { ...b, rules: withRules(b.rules, { [rule]: "allow" }) } : b));
+        const steps = owner.steps.map((s) => (s.status === "waiting" ? { ...s, status: yes ? ("running" as const) : ("skipped" as const) } : s));
+        change(owner.id, (t) => ({ ...t, status: yes ? "running" : "cancelled", steps, pending_action: null }));
+      }
+      return json({ message: yes ? "Done. This is a sample, so nothing was really sent." : "Okay, I won’t do that.", conversation_id: "", pending_action: null });
+    }
+    case "memories": {
+      if (id === "export") return json({ memories });
+      if (method === "DELETE") {
+        const before = memories.length;
+        const only = scopeOf(url.searchParams.get("bot_id"));
+        memories = memories.filter((m) => (id ? m.id !== id : only !== null && m.bot_id !== only));
+        return id ? nothing() : json({ deleted: before - memories.length });
+      }
+      if (method === "PATCH") {
+        memories = memories.map((m) => (m.id === id ? { ...m, content: String(body.content), updated_at: ago(0) } : m));
+        return json(memories.find((m) => m.id === id));
+      }
+      const kind = url.searchParams.get("kind");
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const bot = scopeOf(url.searchParams.get("bot_id"));
+      return json(memories.filter((m) => m.bot_id === bot && (!kind || m.kind === kind) && m.content.toLowerCase().includes(q)));
+    }
+    case "findings": {
+      if (method === "DELETE") {
+        findings = findings.filter((f) => f.id !== id);
+        return nothing();
+      }
+      const bot = scopeOf(url.searchParams.get("bot_id"));
+      return json({
+        reports: tasks.filter((t) => t.goal && t.status === "done" && t.bot_id === bot).map((t) => ({ task_id: t.id, title: t.title, finished_at: t.finished_at, routine: t.source === "routine" })),
+        findings: findings.filter((f) => f.bot_id === bot),
+      });
+    }
+    case "channels":
+      if (action === "link") {
+        telegramOpened = true;
+        return json({ url: "https://t.me/", expires_at: ahead(10 * MIN) });
+      }
+      if (method === "DELETE") {
+        telegram = { linked: false, status: null, username: null };
+        telegramOpened = false;
+        return nothing();
+      }
+      if (telegramOpened) telegram = { linked: true, status: "active", username: "sample_user" };
+      return json(telegram);
+    case "connections":
+      // Straight back to our own callback screen, as if you had said yes on Google's page.
+      if (action === "start") return json({ url: `/apps/google?code=sample&state=${String(body.service)}` });
+      if (action === "finish") google = { ...google, status: "active", email: "you@example.com", calendar: true, gmail: google.gmail || body.state === "gmail", gmail_send: google.gmail_send || body.state === "gmail" };
+      if (method === "DELETE") {
+        google = { ...google, status: null, email: null, calendar: false, gmail: false, gmail_send: false };
+        return json({ revoked: true });
+      }
+      return json(google);
+    case "model-keys":
+      if (id === "models") return json({ models: MODEL_LIST[String(body.provider)] ?? [] });
+      if (id === "active") models = { ...models, keys: models.keys.map((k) => ({ ...k, active: k.provider === body.provider })) };
+      else if (method === "DELETE") models = { ...models, keys: models.keys.filter((k) => k.provider !== id) };
+      else if (method === "PUT") {
+        const provider = id as ModelKeys["keys"][number]["provider"];
+        const hint = body.key ? String(body.key).slice(-4) : (models.keys.find((k) => k.provider === id)?.hint ?? "");
+        models = { ...models, keys: [...models.keys.filter((k) => k.provider !== id).map((k) => ({ ...k, active: false })), { provider, model: String(body.model), hint, active: true }] };
+      }
+      return json(models);
+    case "billing":
+      if (id === "checkout") {
+        buying = body.plan as Plan["id"];
+        return json({ key_id: "sample", subscription_id: "sample", name: PLANS.find((p) => p.id === buying)!.name });
+      }
+      if (id === "confirm") {
+        plan = buying;
+        planCancelled = false;
+        renewsAt = ahead(30 * DAY);
+      }
+      if (id === "cancel") planCancelled = true;
+      return json(billing());
+    case "bots": {
+      if (method === "GET") return json(bots);
+      if (method === "POST") {
+        const made = { is_main: false, paused: false, spent_today_inr: 0, unpriced_calls: 0, rules: RULES, ...body, id: newId("bot") } as Bot;
+        bots = [...bots, made];
+        return json(made, 201);
+      }
+      if (method === "DELETE") {
+        bots = bots.filter((b) => b.id !== id);
+        chats = chats.filter((c) => c.bot !== id);
+        tasks = tasks.filter((t) => t.bot_id !== id);
+        memories = memories.filter((m) => m.bot_id !== id);
+        skills = skills.filter((s) => s.bot_id !== id);
+        return nothing();
+      }
+      bots = bots.map((b) => (b.id === id ? { ...b, ...body, rules: withRules(b.rules, (body.rules ?? {}) as Record<string, BotRule["choice"]>) } : b));
+      return json(bots.find((b) => b.id === id));
+    }
+    case "skills": {
+      if (!id && method === "GET") return json(skills);
+      if (id === "days-off") return json({ days: ["2027-01-26 Republic Day", "2027-03-26 Good Friday"], url: "https://exchange.example.com/holidays" });
+      const old = skills.find((s) => s.id === id);
+      if (id && !old) return fail(404, "That skill doesn’t exist any more.");
+      if (method === "DELETE") {
+        skills = skills.filter((s) => s.id !== id);
+        return nothing();
+      }
+      if (old && action === "run") {
+        const problem = botProblem(old.bot_id);
+        if (problem) return fail(409, problem);
+        const limit = limitReached("tasks");
+        if (limit) return fail(402, limit);
+        used.tasks += 1;
+        const names = old.steps.length ? old.steps : ["Plan the steps", "Do the work"];
+        const made = task(newId("task"), old.name, "running", ago(0), names.map((n, i) => step(n, i || old.steps.length ? "small" : "big", 600, i ? "pending" : "running")),
+          { request: old.instructions, sources: ["Your skill"], bot_id: old.bot_id, source: "skill", skill_id: old.id });
+        tasks = [made, ...tasks];
+        skills = skills.map((s) => (s.id === id ? { ...s, runs: s.runs + 1, last_run_at: ago(0), last_task_id: made.id, last_error: null } : s));
+        return json(made, 201);
+      }
+      const next = { ...(old ?? skill(newId("skill"), "", "", {})), ...body, ...(body.bot_id !== undefined && { bot_id: scopeOf(body.bot_id) }) } as Skill;
+      if (skills.some((s) => s.id !== next.id && s.bot_id === next.bot_id && s.name.toLowerCase() === next.name.toLowerCase())) return fail(409, `This bot already has a skill called “${next.name}”.`);
+      const isOn = (s: Skill) => !!s.schedule && !s.paused;
+      const room = billing();
+      const allowed = PLANS.find((p) => p.id === (room.own_key_needed ? "free" : plan))!;
+      if (isOn(next) && !(old && isOn(old)) && skills.filter((s) => s.id !== next.id && isOn(s)).length >= allowed.routines) {
+        return fail(402, `The ${allowed.name} plan runs up to ${allowed.routines} routines at a time. Pause one, or change plan in Settings, Plans.`);
+      }
+      if (!next.schedule) next.paused = false;
+      next.next_run_at = nextRun(next.schedule, next.paused);
+      skills = old ? skills.map((s) => (s.id === id ? next : s)) : [...skills, next];
+      return json(next, old ? 200 : 201);
+    }
+    case "notifications":
+      return json(notifications);
+    case "reminders":
+      return json(reminders);
+    case "usage":
+      return json(usage(Number(url.searchParams.get("days")) || 14));
+    case "browser": {
+      if (method === "GET") return json(browserStatus());
+      if (id === "logins") logins = false;
+      if (id === "logins") return nothing();
+      if (id === "open") {
+        own = { url: String(body.url), at: ago(0) };
+        browserLog = [{ at: ago(0), text: `Opened ${String(body.url)}` }];
+        logins = true;
+      } else if (own) own = null;
+      else {
+        held = Boolean(body.held);
+        note(held ? "You took control" : "You handed it back");
+        const t = browserTask();
+        if (!held && t?.pending_action?.tool_name === "browser_hand_over") {
+          change(t.id, (x) => ({ ...x, status: "running", pending_action: null, steps: x.steps.map((s) => (s.status === "waiting" ? { ...s, status: "running" as const } : s)) }));
+        }
+      }
+      return json(browserStatus());
+    }
+    case "tasks": {
+      if (!id && method === "POST") {
+        const problem = botProblem(scopeOf(body.bot_id));
+        if (problem) return fail(409, problem);
+        const limit = limitReached("tasks");
+        if (limit) return fail(402, limit);
+        used.tasks += 1;
+        const made = task(newId("task"), String(body.request), "running", ago(0),
+          [step("Plan the steps", "big", 1200, "running"), step("Do the work", "small", 900, "pending"), step("Write it up", "small", 600, "pending")], { sources: ["Your request"], bot_id: scopeOf(body.bot_id) });
+        tasks = [made, ...tasks];
+        return json(made, 201);
+      }
+      if (!id) {
+        const status = url.searchParams.get("status");
+        return json(tasks.filter((t) => !status || t.status === status));
+      }
+      const found = tasks.find((t) => t.id === id);
+      if (!found) return fail(404, "That task doesn’t exist any more.");
+      if (action === "stream") {
+        return events(async (send) => {
+          for (;;) {
+            const now = tasks.find((t) => t.id === id);
+            if (!now || init.signal?.aborted) return;
+            send({ type: "task", task: now });
+            if (!working(now)) return;
+            await pause(700);
+          }
+        }, init.signal);
+      }
+      if (action === "cancel") change(id, (t) => ({ ...t, status: "cancelled", pending_action: null, watching: null, steps: t.steps.map((s) => (s.status === "done" ? s : { ...s, status: "skipped" })) }));
+      if (action === "retry") {
+        const from = found.steps.findIndex((s) => s.status !== "done");
+        change(id, (t) => ({ ...t, status: "running", error: null, finished_at: null, steps: t.steps.map((s, i) => (i < from ? s : { ...s, status: i === from ? "running" : "pending" })) }));
+      }
+      return json(tasks.find((t) => t.id === id));
+    }
+    default:
+      return fail(404, `There’s no sample data for ${url.pathname} yet.`);
+  }
+}

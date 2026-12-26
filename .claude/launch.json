@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "web-next", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "web-next", "run", "dev"], "port": 5174 }
+  ]
+}

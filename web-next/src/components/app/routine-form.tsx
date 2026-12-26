@@ -1,0 +1,148 @@
+import { ChevronDown, Loader, X } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { MAIN, saveRoutine, useStore, type RoutineFields } from "@/data/store";
+import type { Routine } from "@/data/types";
+import { findDaysOff } from "@/lib/api";
+import { DAY_NAMES, nextRun, shortDate, when } from "@/lib/format";
+import { otherClock } from "@/lib/zone";
+import { cn } from "@/lib/utils";
+import { Field, Pick } from "./field";
+
+const PRESETS = [["Every day", [0, 1, 2, 3, 4, 5, 6]], ["Weekdays", [0, 1, 2, 3, 4]], ["Weekends", [5, 6]]] as const;
+
+export function DayPicker({ days, onChange }: { days: number[]; onChange: (d: number[]) => void }) {
+  return (
+    <div>
+      <div role="group" aria-label="Days" className="grid grid-cols-7 gap-1.5">
+        {DAY_NAMES.map((d, i) => <button key={d} type="button" aria-label={d} aria-pressed={days.includes(i)} onClick={() => onChange(days.includes(i) ? days.filter((x) => x !== i) : [...days, i].sort())} className={cn("h-10 rounded-md border border-input/45 bg-card font-medium hover:bg-accent", days.includes(i) && "border-primary bg-primary text-primary-foreground hover:bg-primary-hover")}>{d.slice(0, 2)}</button>)}
+      </div>
+      <div className="mt-2 flex gap-1">{PRESETS.map(([label, set]) => <Button key={label} type="button" size="xs" variant="ghost" className="h-7 text-muted-foreground" onClick={() => onChange([...set])}>{label}</Button>)}</div>
+    </div>
+  );
+}
+
+type Props = { open: boolean; onOpenChange: (o: boolean) => void; routine?: Routine | null; start?: Partial<RoutineFields> };
+/** Create or change a routine, in a side panel so the list stays in view. */
+export function RoutineSheet({ open, onOpenChange, routine, start }: Props) {
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="gap-0 sm:max-w-lg">
+        <SheetHeader className="border-b px-6 py-5"><SheetTitle className="text-lg">{routine ? "Edit routine" : "New routine"}</SheetTitle><SheetDescription>Say what to do and when. It still asks before it sends or buys anything.</SheetDescription></SheetHeader>
+        <Form key={routine?.id ?? "new"} routine={routine} start={start} close={() => onOpenChange(false)} />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function Form({ routine, start, close }: { routine?: Routine | null; start?: Partial<RoutineFields>; close: () => void }) {
+  const bots = useStore((s) => s.bots);
+  const [f, setF] = useState<RoutineFields>({ name: "", instructions: "", steps: [], bot_id: MAIN, schedule: { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] }, ...start, ...(routine ? { name: routine.name, instructions: routine.instructions, steps: routine.steps, bot_id: routine.bot_id, schedule: routine.schedule } : {}) });
+  const [tried, setTried] = useState(false);
+  const [off, setOff] = useState("");
+  const [steps, setSteps] = useState(f.steps.join("\n"));
+  const [busy, setBusy] = useState(false);
+  const zone = useStore((s) => s.settings.timezone);
+  const elsewhere = otherClock(zone);
+  const stepList = steps.split("\n").map((x) => x.trim()).filter(Boolean);
+  const s = f.schedule;
+  const errors = { name: f.name.trim() ? "" : "Give it a name.", instructions: f.instructions.trim() ? "" : "Say what it should do.", days: s && !s.days.length ? "Pick at least one day." : "", steps: stepList.length > 6 ? "Use at most 6 steps." : "" };
+  // Only this device's clock is known here, so say nothing about the next run when routines follow another one.
+  const next = s && s.days.length && !elsewhere ? nextRun(s) : null;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setTried(true);
+    if (Object.values(errors).some(Boolean)) return;
+    setBusy(true);
+    const ok = await saveRoutine({ ...f, name: f.name.trim(), instructions: f.instructions.trim(), steps: stepList }, routine?.id);
+    setBusy(false);
+    if (!ok) return;
+    toast.success(routine ? "Routine saved" : "Routine created", { description: next ? `Next run: ${when(next)}` : s ? undefined : "Start it yourself whenever you need it." });
+    close();
+  }
+  return (
+    <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-6">
+        <Field label="Name" error={tried ? errors.name : ""}>{(p) => <Input {...p} autoFocus maxLength={80} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Bills due this week" />}</Field>
+        <Field label="What to do" error={tried ? errors.instructions : ""} hint="Write it as you’d explain it to a person.">{(p) => <Textarea {...p} rows={4} className="min-h-28" maxLength={4000} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} placeholder="Find bills in my email that are due in the next 7 days. List each one with its amount and date." />}</Field>
+        {bots.length > 1 && !routine && <Field label="Who does it">{(p) => <Pick {...p} className="w-full" value={f.bot_id} onChange={(bot_id) => setF({ ...f, bot_id })} options={bots.map((b) => [b.id, b.name] as const)} />}</Field>}
+        <div className="flex items-center justify-between gap-4 border-t pt-6">
+          <label htmlFor="r-sched"><span className="block font-medium">Run on a schedule</span><span className="text-muted-foreground">Turn off to start it by hand.</span></label>
+          <Switch id="r-sched" checked={s !== null} onCheckedChange={(on) => setF({ ...f, schedule: on ? { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] } : null })} />
+        </div>
+        {s && (
+          <>
+            <div><DayPicker days={s.days} onChange={(days) => setF({ ...f, schedule: { ...s, days } })} />{tried && errors.days && <p role="alert" className="mt-1 text-destructive">{errors.days}</p>}</div>
+            <Field label="Time" hint={elsewhere ? `In ${zone.replace(/_/g, " ")} time, from Settings.` : undefined}>{(p) => <Input {...p} type="time" className="w-36" value={s.time} onChange={(e) => e.target.value && setF({ ...f, schedule: { ...s, time: e.target.value } })} />}</Field>
+            <div>
+              <Field label="Days off" hint="It won’t run on these dates.">{(p) => (
+                <div className="flex gap-2">
+                  <Input {...p} type="date" className="w-44" min={new Date().toLocaleDateString("en-CA")} value={off} onChange={(e) => setOff(e.target.value)} />
+                  <Button type="button" variant="outline" disabled={!off || s.skip.some((d) => d.startsWith(off))} onClick={() => { setF({ ...f, schedule: { ...s, skip: addDays(s.skip, [off]) } }); setOff(""); }}>Add</Button>
+                </div>
+              )}</Field>
+              {s.skip.length > 0 && <ul className="mt-2.5 flex flex-wrap gap-2">{s.skip.map((d) => <li key={d} className="flex h-8 items-center gap-1 rounded-md bg-secondary pr-1 pl-2.5">{dayOff(d)}<button type="button" aria-label={`Remove ${dayOff(d)}`} onClick={() => setF({ ...f, schedule: { ...s, skip: s.skip.filter((x) => x !== d) } })} className="grid size-6 place-items-center rounded-sm hover:bg-background"><X className="size-3.5" /></button></li>)}</ul>}
+              <Holidays onAdd={(days) => setF({ ...f, schedule: { ...s, skip: addDays(s.skip, days) } })} />
+            </div>
+          </>
+        )}
+        <details className="group border-t pt-5" open={f.steps.length > 0 || undefined}>
+          <summary className="flex cursor-pointer list-none items-center justify-between rounded-sm font-medium [&::-webkit-details-marker]:hidden">Steps, if you want to set them yourself<ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" /></summary>
+          <Field label="One step per line, up to 6" className="mt-4" error={errors.steps} hint="With steps, a run skips the planning and costs less.">{(p) => <Textarea {...p} rows={3} value={steps} placeholder={"Read unread email\nWrite the summary"} onChange={(e) => setSteps(e.target.value)} />}</Field>
+        </details>
+      </div>
+      <SheetFooter className="flex-row items-center border-t px-6 py-4"><p className="mr-auto text-muted-foreground" aria-live="polite">{next ? `Next run: ${when(next)}` : s ? "" : "Runs when you start it"}</p><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button type="submit" disabled={busy}>{busy && <Loader className="animate-spin" />}{routine ? "Save" : "Create"}</Button></SheetFooter>
+    </form>
+  );
+}
+
+/** Days off are kept as "2027-01-26 Republic Day"; the name is optional. */
+const dayOff = (d: string) => `${shortDate(`${d.slice(0, 10)}T12:00`)}${d.slice(10)}`;
+const addDays = (old: string[], more: string[]) => [...new Map([...old, ...more].map((d) => [d.slice(0, 10), d])).values()].sort();
+
+/** Looks up a list of holidays online. Nothing is added until you've seen the list and where it came from. */
+function Holidays({ onAdd }: { onAdd: (days: string[]) => void }) {
+  const [about, setAbout] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [found, setFound] = useState<{ days: string[]; url: string } | null>(null);
+  async function look() {
+    if (about.trim().length < 2) return setError("Say whose holidays, such as the NSE stock market.");
+    setBusy(true);
+    setError("");
+    setFound(null);
+    try {
+      const list = await findDaysOff(about.trim());
+      if (list.days.length) setFound(list);
+      else setError("No list looked reliable. Try other words, or add the days yourself.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Those days couldn’t be looked up.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="mt-4">
+      <Field label="Or find public holidays" error={error}>{(p) => (
+        <div className="flex gap-2">
+          <Input {...p} maxLength={100} value={about} placeholder="NSE stock market" onChange={(e) => setAbout(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void look(); } }} />
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void look()}>{busy && <Loader className="animate-spin" />}Find</Button>
+        </div>
+      )}</Field>
+      {found && (
+        <div role="status" className="mt-3 rounded-lg bg-muted p-4">
+          <p className="font-medium">Is this list right?</p>
+          <ul className="mt-2 list-disc space-y-1 pl-5">{found.days.map((d) => <li key={d}>{dayOff(d)}</li>)}</ul>
+          <p className="mt-2 text-muted-foreground [overflow-wrap:anywhere]">From <a href={found.url} target="_blank" rel="noopener noreferrer" className="font-medium text-link hover:underline">{found.url}</a></p>
+          <div className="mt-3 flex gap-2"><Button type="button" size="sm" onClick={() => { onAdd(found.days); setFound(null); }}>Add {found.days.length} days</Button><Button type="button" size="sm" variant="ghost" onClick={() => setFound(null)}>Don’t add</Button></div>
+        </div>
+      )}
+    </div>
+  );
+}
