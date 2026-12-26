@@ -32,8 +32,9 @@ PLAN_SYSTEM = (
     "numbers and dates where they fit. "
     "When such a request is about news or recent events, also give \"since\": the first day that still counts as new, as "
     "YYYY-MM-DD. The latest or today's news starts 2 days ago, this week 7 days ago, trends or no period given 30 days ago. "
-    "Leave since out when the request is not about recent events. "
+    "Leave since out when the request is not about recent events, such as comparing prices, plans or products. "
     "When it asks for a number of findings, such as at least 5 or 5 to 10, also give \"at_least\": the smallest number that is enough. "
+    "When the request names companies, products or people to look into, also give \"subjects\": their names, exactly as the request writes them. "
     "A request with a known, short list of actions is never open-ended: one lookup, one email, one reminder, one form. "
     "Reply with JSON only, no prose, in this shape: "
     '{"title": "short title, at most 8 words", "steps": [{"name": "what this step does"}, '
@@ -47,7 +48,41 @@ class Plan:
     title: str | None = None
     since: str = ""  # open-ended work about news: the first day that counts as new, YYYY-MM-DD
     at_least: int = 0  # how many findings the request asks for
+    subjects: list[str] = field(default_factory=list)  # the names the request wants looked into
     done_when: list[str] = field(default_factory=list)  # set = open-ended: no steps, see tasks/goal.py
+
+
+_NEWS = re.compile(
+    r"\b(?:news|headlines?|announce\w*|launched|latest|recent\w*|trend\w*|updates?|happen\w*|today|yesterday|this (?:week|month)|track\w*"
+    r"|(?:what|anything)[’']?s? new)\b", re.IGNORECASE)
+_SHOPPING = re.compile(r"\b(?:pric\w+|costs?|cheap\w*|buy|choose|budget|specs?|plans?|compare)\b", re.IGNORECASE)
+_COUNTS = "one two three four five six seven eight nine ten".split()
+_UNITS = r"(?:gb|tb|mb|ghz|v?cpus?|cores?|%|percent|rupees|rs|inr|usd|dollars?|minutes?|hours?|days?|weeks?|months?|years?)"
+
+
+def is_news(request: str) -> bool:
+    """Whether "new since" makes sense. Prices and features have no day, so their report must not be sorted by one."""
+    return bool(_NEWS.search(request)) or not _SHOPPING.search(request)
+
+
+def asked_for(request: str, count: int) -> int:
+    """The count if the request really names it, else 0. "Compare" three things is not "find three"."""
+    word = _COUNTS[count - 1] if 0 < count <= len(_COUNTS) else ""
+    names = "|".join(filter(None, [str(count), word]))
+    return count if count > 0 and re.search(rf"\b(?:{names})\b(?!\s*{_UNITS}\b)", request, re.IGNORECASE) else 0
+
+
+def _own_names(text: str) -> set[str]:
+    """Words written like a name: a capital letter that doesn't just open a sentence."""
+    middle = re.sub(r"(?:^|[.!?:]\s+|\n\s*)[\"“]?[A-Z][a-z]*\b", " ", text)
+    return {w.lower() for w in re.findall(r"\b\w*[A-Z]\w+", middle)}
+
+
+def drifted(plan: Plan, request: str, job: str) -> bool:
+    """The plan is about the bot's standing job and not about what was asked now."""
+    asked, standing = _own_names(request) - _own_names(job), _own_names(job) - _own_names(request)
+    planned = set(re.findall(r"\w+", " ".join([*plan.done_when, *(s.name for s in plan.steps)]).lower()))
+    return bool(asked and standing & planned) and len(asked & planned) < len(asked) / 2
 
 
 RESEARCH_AGAIN = (
@@ -194,6 +229,7 @@ def parse_plan(text: str, registry: ToolRegistry, website: bool = False) -> Plan
                 done_when=done_when,
                 since=str(data.get("since") or "")[:10],
                 at_least=min(count, 20) if type(count) is int and count > 0 else 0,
+                subjects=[str(n).strip()[:60] for n in subjects if str(n).strip()][:6] if isinstance(subjects := data.get("subjects"), list) else [],
             )
     raw_steps = data.get("steps")
     if not isinstance(raw_steps, list):

@@ -153,7 +153,7 @@ async def test_too_few_findings_are_sent_back(monkeypatch) -> None:
     monkeypatch.setitem(__import__("tests.unit.test_goal", fromlist=["PLAN"]).PLAN, "at_least", 2)
     one = finish("Here.", ("Voice mode launched", "2026-12-21", PAGE))
     w = World(LLM([act("read_page", url=PAGE), one, one, one]))
-    task = await w.start()
+    task = await w.start("find 2 things my rival announced")
     assert "Search for others, open their pages" in w.llm.seen[2]
     assert task.result.startswith("**You asked for at least 2. I could confirm 1.**\n\nHere.")
 

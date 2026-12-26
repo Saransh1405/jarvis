@@ -44,14 +44,14 @@ _COMMON = frozenset(
     "them they this to up was were which while will with within would".split()
 )
 _MEANING = re.compile(r"[,;:.]?\s+(?:meaning|(?:this|which|that) means|signal\w+|showing|highlighting)\b|\.\s+(?=[A-Z])", re.IGNORECASE)
-_ABSENT = re.compile(
+ABSENT = re.compile(
     r"\b(?:could(?:n[’']t| not)(?: be)? (?:find|found|located?)|(?:was|were|is|are)(?:n[’']t| not) found|not found"
     r"|no (?:information|records?|mention|results?)\b)",
     re.IGNORECASE,
 )
 
 
-def _stems(text: str) -> set[str]:
+def stems(text: str) -> set[str]:
     """The words that say what a text is about, without dates, numbers and endings."""
     plain = _DATE_WORDS.sub(" ", _LINK.sub(r"\1", text)).lower()
     words = (w for w in _WORD.findall(plain) if not w[0].isdigit() and w not in _COMMON)
@@ -100,8 +100,8 @@ def admit_unseen(answer: str, names: list[str]) -> str:
 
 def split_absent(answer: str, rows: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     """Something that wasn't found is no finding: it belongs in the answer."""
-    absent = [r for r in rows if parse_day(r["date"]) is None and _ABSENT.search(r["text"])]
-    if absent and not _ABSENT.search(answer):
+    absent = [r for r in rows if parse_day(r["date"]) is None and ABSENT.search(r["text"])]
+    if absent and not ABSENT.search(answer):
         answer = "\n\n".join([answer, *(r["text"] for r in absent)]).strip()
     return answer, [r for r in rows if r not in absent]
 
@@ -135,6 +135,7 @@ def judge(
     since: date | None = None,
     page_days: dict[str, list[str]] | None = None,
     lists: dict[str, dict[str, Any]] | None = None,
+    remembered: set[str] = frozenset(),
 ) -> list[Item]:
     """page_days = the days each opened page names. lists = opened pages that list many stories, each with its own day."""
     items = []
@@ -154,7 +155,8 @@ def judge(
             day = None  # no page or search result named this day
         if day and day > today:
             day = None
-        if page_day and (day is None or day > page_day):
+        # A page's own day says when news came out. For a price it would only look like news.
+        if page_day and (day > page_day if day else since or not timeless):
             day = page_day
         if not url:
             if not linkless_ok:
@@ -163,7 +165,7 @@ def judge(
             url = ""
             doubts.append("its link couldn’t be matched")
         elif key not in opened:
-            doubts.append("only seen in a search preview")
+            doubts.append("from an earlier report, not opened this time" if key in remembered else "only seen in a search preview")
         if strange := strange_numbers(row["text"], sources):
             doubts.append(f"I couldn’t find {', '.join(strange[:3])} in what I read")
         items.append(Item(row["text"], url, day, timeless, doubts, row.get("more", [])))
@@ -172,9 +174,9 @@ def judge(
 
 def beside(text: str, page: str, today: date) -> set[date]:
     """The days printed next to this story on a page that lists many. They stand under or over it, so there can be two."""
-    about, lines = _stems(_MEANING.split(text)[0]), page.splitlines()
+    about, lines = stems(_MEANING.split(text)[0]), page.splitlines()
     days = [find_dates(line, today) if len(line) <= 80 else find_dates(line[:30], today) for line in lines]
-    scores = [len(about & _stems(line)) for line in lines]
+    scores = [len(about & stems(line)) for line in lines]
     best = max(scores, default=0)
     if best < 3 or best < 0.3 * len(about):
         return set()
@@ -192,10 +194,10 @@ def beside(text: str, page: str, today: date) -> set[date]:
 
 def article_link(text: str, page_links: list[list[str]]) -> str:
     """The link on a list page whose headline tells this story, or ""."""
-    about = _stems(_MEANING.split(text)[0])
+    about = stems(_MEANING.split(text)[0])
     best, best_share = "", 0.0
     for label, url in page_links:
-        words = _stems(label)
+        words = stems(label)
         shared = len(words & about)
         if shared >= 3 and (share := shared / len(words)) >= 0.35 and share > best_share:
             best, best_share = url, share
@@ -203,7 +205,7 @@ def article_link(text: str, page_links: list[list[str]]) -> str:
 
 
 def same_story(a: str, b: str) -> bool:
-    one, two = _stems(_MEANING.split(a)[0]), _stems(_MEANING.split(b)[0])
+    one, two = stems(_MEANING.split(a)[0]), stems(_MEANING.split(b)[0])
     shared = len(one & two)
     return shared >= 4 and shared >= 0.55 * min(len(one), len(two))
 
@@ -229,7 +231,7 @@ def without_repeats(answer: str, rows: list[dict[str, Any]]) -> tuple[str, list[
     if not rows:
         return answer, rows
     rows = [{**row, "more": []} for row in rows]
-    found = [_stems(row["text"]) for row in rows]
+    found = [stems(row["text"]) for row in rows]
     all_lines = answer.splitlines()
     kept: list[str] = []
     advice = False  # advice shares words with the news behind it, and must stay
@@ -292,7 +294,7 @@ def _same_story(line: str, block: str, rows: list[dict[str, Any]], found: list[s
     first_point = next((_POINT_NAME.sub("", _BULLET.sub("", x, count=1)) for x in block.splitlines()[1:] if x.strip()), "")
     if told := next((row for row in rows if first_point and same_story(first_point, row["text"])), None):
         return told
-    words = _stems(line)
+    words = stems(line)
     best, best_share = None, 0.0
     for row, there in zip(rows, found):
         shared = len(words & there)
@@ -328,8 +330,8 @@ def _site_link(item: Item) -> str:
     return f" [{site}]({item.url})" if item.url and item.url not in item.text else ""
 
 
-def _line(item: Item) -> str:
-    when = f"**{item.day.day} {item.day:%b %Y}**: " if item.day else "" if item.timeless else "**Date unknown**: "
+def _line(item: Item, since: date | None) -> str:
+    when = f"**{item.day.day} {item.day:%b %Y}**: " if item.day else "" if item.timeless or since is None else "**Date unknown**: "
     text = _OPENING_DAY.sub("", item.text) if item.day else item.text
     if text != item.text:
         text = text[:1].upper() + text[1:]
@@ -353,7 +355,7 @@ def render(answer: str, items: list[Item], since: date | None) -> str:
         ("Not confirmed", sorted(rest, key=lambda i: bool(i.doubts))),
     ):
         if rows:
-            parts.append(f"### {title}\n" + "\n".join(map(_line, rows)))
+            parts.append(f"### {title}\n" + "\n".join(_line(row, since) for row in rows))
     return "\n\n".join(parts)
 
 

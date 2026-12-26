@@ -31,8 +31,8 @@ class Bot:
 MAIN = Bot(id="", user_id="", name="Jarvis", is_main=True)
 
 
-def bot_prompt(bot: Bot) -> str:
-    """Who the model is speaking as. Empty for Jarvis with nothing changed."""
+def bot_prompt(bot: Bot, *, on_task: bool = False, job: bool = True) -> str:
+    """Who the model is speaking as. Empty for Jarvis with nothing changed. on_task = it was given a task of its own to do."""
     if bot.is_main:
         lines = [f"The user calls you {bot.name}."] if bot.name != MAIN.name else []
     else:
@@ -40,6 +40,12 @@ def bot_prompt(bot: Bot) -> str:
             f"In this conversation you are {bot.name}, one of the user's bots, not JARVIS.",
             "You have your own memory. You cannot see their other bots' chats or memories.",
         ]
-    if bot.job:
+    if bot.job and job and on_task:
+        lines.append(
+            f"Your standing job, in the user's words, as background: {bot.job}\n"
+            "The task you are given now comes first. Keep to the job's rules about how to work, but when the job and the task ask "
+            "for different things, do only what the task asks and leave the job's own question alone."
+        )
+    elif bot.job and job:
         lines.append(f"Your job, in the user's words: {bot.job}")
     return "\n".join(lines)

@@ -118,7 +118,8 @@ async def test_looking_up_past_findings() -> None:
 def test_links_told_earlier_are_not_called_made_up() -> None:
     goal = new_goal(["x"], 10, [f"Told Fri: Voice mode {PAGE}"])
     task = SimpleNamespace(goal=goal, request="", steps=[])
-    assert unknown_links(f"See {PAGE}", goal, "") == [] and unopened_links(f"See {PAGE}", task) == []
+    assert unknown_links(f"See {PAGE}", goal, "") == []
+    assert unopened_links(f"See {PAGE}", task) == [PAGE]  # remembering a page is not reading it
 
 
 @pytest.mark.asyncio

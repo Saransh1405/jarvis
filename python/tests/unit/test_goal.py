@@ -46,6 +46,8 @@ class LLM(StubLLMProvider):
         self.turns, self.checks, self.tokens = list(turns), list(checks), tokens
         self.seen: list[str] = []
         self.writes = 0
+        self.wrong: list[list[dict]] = []
+        self.agreed = [1]
         self.findings: list[dict] = []
         self.remembered: list[str] = []
 
@@ -62,6 +64,10 @@ class LLM(StubLLMProvider):
             return json.dumps(PLAN)
         if "check a finished background task" in system:
             return json.dumps({"missing": self.checks.pop(0) if self.checks else []})
+        if "compare a report with the notes" in system:
+            return json.dumps({"wrong": self.wrong.pop(0) if self.wrong else []})
+        if "numbered pairs" in system:
+            return json.dumps({"yes": self.agreed})
         if "take notes" in system:
             return "- 21 December: voice mode launched"
         if "should remember" in system:
