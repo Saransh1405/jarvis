@@ -164,6 +164,9 @@ func RegisterRoutes(
 		api.DELETE("/skills/:id", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id")))
 		})
+		api.POST("/skills/:id/improve", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id"))+"/improve")
+		})
 		api.POST("/skills/:id/run", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id"))+"/run")
 		})

@@ -13,6 +13,7 @@ import Models from "./pages/Models";
 import Plans from "./pages/Plans";
 import Settings from "./pages/Settings";
 import SignIn from "./pages/SignIn";
+import BotPage from "./pages/Bot";
 import Bots from "./pages/Bots";
 import Computer from "./pages/Computer";
 import Files from "./pages/Files";
@@ -65,6 +66,7 @@ export default function App() {
         <Route path="/tasks/:id" element={<TaskDetail />} />
         <Route path="/bots" element={<Bots />} />
         <Route path="/bots/new" element={<NewBot />} />
+        <Route path="/bots/:id" element={<BotPage />} />
         <Route path="/computer" element={<Computer />} />
         <Route path="/skills" element={<Skills />} />
         <Route path="/skills/teach" element={<Teach />} />

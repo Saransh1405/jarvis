@@ -440,3 +440,15 @@ def test_looking_up_holidays_over_http() -> None:
         assert [ask().status_code for _ in range(4)] == [200, 200, 200, 402]  # three searches a day on Free
         state.web = None
         assert ask().status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_skill_cannot_save_another_skill() -> None:
+    w = SkillWorld(LLM(AgentTurn(text="Done"), AgentTurn(text="Done")))
+    skill = await w.skills.create("u", None, name="Facts", instructions="Write five facts")
+    for task, hidden in ((await w.skills.run("u", skill.id), True), (await w.tasks.create("u", "Write five facts"), False)):
+        ctx = await w.tasks._runner._tool_context(task, await w.bots.resolve("u", None))
+        assert ("save_skill" in ctx.hidden, "save_note" in ctx.hidden) == (hidden, hidden)
+    noted = await w.skills.create("u", None, name="Noted", instructions="Write a fact and save it as a note")
+    ctx = await w.tasks._runner._tool_context(await w.skills.run("u", noted.id), await w.bots.resolve("u", None))
+    assert "save_note" not in ctx.hidden

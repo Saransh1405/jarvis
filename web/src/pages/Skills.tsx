@@ -174,7 +174,7 @@ export default function Skills() {
 
 type FormProps = { start?: Skill; bots?: Bot[]; busy: boolean; onSave: (fields: SkillFields, botId: string | null) => Promise<void>; onCancel: () => void };
 
-function SkillForm({ start, bots, busy, onSave, onCancel }: FormProps) {
+export function SkillForm({ start, bots, busy, onSave, onCancel }: FormProps) {
   const [name, setName] = useState(start?.name ?? "");
   const [instructions, setInstructions] = useState(start?.instructions ?? "");
   const [steps, setSteps] = useState((start?.steps ?? []).join("\n"));

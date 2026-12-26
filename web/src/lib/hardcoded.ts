@@ -534,6 +534,11 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         skills = skills.filter((s) => s.id !== id);
         return nothing();
       }
+      if (old && action === "improve") {
+        await pause(900);
+        const wish = String(body.feedback).trim().replace(/[.!?]+$/, "");
+        return json({ instructions: `${old.instructions} Also: ${wish}.`, steps: old.steps, note: "" });
+      }
       if (old && action === "run") {
         const problem = botProblem(old.bot_id);
         if (problem) return fail(409, problem);
@@ -542,7 +547,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         used.tasks += 1;
         const names = old.steps.length ? old.steps : ["Plan the steps", "Do the work"];
         const made = task(newId("task"), old.name, "running", ago(0), names.map((n, i) => step(n, i || old.steps.length ? "small" : "big", 600, i ? "pending" : "running")),
-          { request: old.instructions, sources: ["Your skill"], bot_id: old.bot_id, source: "skill", skill_id: old.id });
+          { request: old.instructions, sources: ["Your skill"], bot_id: old.bot_id, source: old.schedule && old.paused ? "try" : "skill", skill_id: old.id });
         tasks = [made, ...tasks];
         skills = skills.map((s) => (s.id === id ? { ...s, runs: s.runs + 1, last_run_at: ago(0), last_task_id: made.id, last_error: null } : s));
         return json(made, 201);

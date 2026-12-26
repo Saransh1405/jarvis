@@ -23,6 +23,8 @@ PLAN_SYSTEM = (
     "If an argument needs something an earlier step finds out, leave the tool out of that step: never write a "
     "placeholder. Being reminded of something, once or repeatedly, is set_reminder and never save_skill. "
     "Approval is asked for automatically, so it is not a step. "
+    "The user gets the text of the last step. So writing something, such as facts, ideas, a plan or a list, is one step without a "
+    "tool that writes all of it, never one step for each item. Save a note only when the request asks for a note. "
     "Some requests are open-ended: finding out, researching, comparing, tracking or reviewing, where the next move depends "
     "on what the last one turned up. For those give no steps. Reply "
     '{"title": "...", "done_when": ["At least 3 launches from the last 7 days, each with its date and a link", '

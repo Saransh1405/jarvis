@@ -123,7 +123,7 @@ function Review({ d, setD, back, done }: { d: Draft; setD: (d: Draft) => void; b
     });
     setBusy(false);
     if (!bot) return;
-    toast.success(`${bot.name} is ready`, timed.length ? { description: "Its schedule is off. Try it in Routines, then turn it on.", duration: 8000, action: { label: "Routines", onClick: () => navigate("/routines") } } : { description: "Give it a task or chat with it." });
+    toast.success(`${bot.name} is ready`, timed.length ? { description: "Try its routine here, then turn it on." } : { description: "Give it a task or chat with it." });
     done(bot.id);
   }
 

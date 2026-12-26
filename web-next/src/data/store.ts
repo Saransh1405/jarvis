@@ -416,6 +416,13 @@ export async function runRoutine(r: Routine): Promise<Task | null> {
   return toTask(got.value);
 }
 
+/** Better instructions, from what the user said about the last result. Nothing is saved. */
+export async function improveRoutine(id: string, feedback: string): Promise<api.Improved | null> {
+  const r = await change("The instructions weren’t changed", () => api.improveSkill(id, feedback));
+  void refresh("billing"); // it used one message
+  return r.ok ? r.value : null;
+}
+
 // ---------- chat ----------
 
 const NEW = "new-";

@@ -37,6 +37,8 @@ Google sends people back to `GOOGLE_REDIRECT_URI`, which points at the live app'
 
 `/bots/new` sends the description to `POST /bots/draft`, which answers with questions, a refusal or a setup, and saves nothing. The checked setup goes to `POST /bots/build`, which makes the bot, its rules and its routines together. Routines start off.
 
+On the bot's page, each routine can be tried, changed and turned on. Feedback goes to `POST /skills/:id/improve`, which answers with new instructions and saves nothing. A run of a routine that is off doesn't count as something the bot already told you.
+
 ## Rules of the design
 
 - **Coral means Jarvis needs you.** The logo's dot, the count and approval cards use it. Never use it for decoration, charts or errors.

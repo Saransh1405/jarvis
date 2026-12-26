@@ -1,5 +1,6 @@
 """HTTP API for making a bot from a description."""
 
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -8,12 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots.models import BotUnavailable
 from jarvis_ai.bots.routes import BotCreate, BotOut, RuleOut
-from jarvis_ai.builder import DraftError, build, draft_bot, what_it_can
+from jarvis_ai.builder import DraftError, build, draft_bot, improve, what_it_can
 from jarvis_ai.builder.draft import MAX_QUESTIONS, MAX_ROUTINES
 from jarvis_ai.llm.usage import usage_scope
 from jarvis_ai.model_keys import llm_for
 from jarvis_ai.policy import rules as policy_rules
-from jarvis_ai.skills.routes import Instructions, Name, Schedule
+from jarvis_ai.skills.routes import Instructions, Name, Schedule, Steps
 from jarvis_ai.skills.service import SkillError
 from jarvis_ai.user_settings.formatting import now_local_iso
 
@@ -77,33 +78,39 @@ def _user(x_user_id: str | None) -> str:
     return x_user_id
 
 
-@router.post("/api/v1/bots/draft", response_model=DraftOut)
-async def draft(body: DraftAsk, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
-    """Propose a bot. Saves nothing. Counts as one message."""
-    user_id, state = _user(x_user_id), request.app.state
+@asynccontextmanager
+async def _one_message(state, user_id: str, bot_id: str | None):
+    """The user's model, for work that counts as one message of this bot. A failure gives the message back."""
     try:
-        await state.bots.ready(user_id, None)  # the main bot does this work, within its daily limit
+        bot = await state.bots.ready(user_id, bot_id)
         ticket = await state.billing.take(user_id, "message") if state.billing is not None else None
     except BotUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except PlanLimitError as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from None
     try:
-        can = await what_it_can(
-            user_id, google=state.google, browsers=state.browsers, web=state.web, billing=state.billing, skills=state.skills
-        )
-        zone = (await state.user_settings.get(user_id)).timezone or "UTC"
-        with usage_scope("bot_builder", user_id=user_id, conversation_id=None):
-            llm = await llm_for(state.model_keys, user_id, state.orchestrator.llm)
-            made = await draft_bot(
-                llm, body.description, [(a.question, a.answer) for a in body.answers], can, now=f"{now_local_iso(zone)} ({zone})"
-            )
+        with usage_scope("bot_builder", user_id=user_id, conversation_id=None, bot_id=bot.scope):
+            yield await llm_for(state.model_keys, user_id, state.orchestrator.llm)
     except Exception as exc:
         if ticket is not None:
             await state.billing.give_back(ticket)
         if isinstance(exc, DraftError):
             raise HTTPException(status_code=502, detail=str(exc)) from None
         raise
+
+
+@router.post("/api/v1/bots/draft", response_model=DraftOut)
+async def draft(body: DraftAsk, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
+    """Propose a bot. Saves nothing. Counts as one message."""
+    user_id, state = _user(x_user_id), request.app.state
+    async with _one_message(state, user_id, None) as llm:  # the main bot does this work, within its daily limit
+        can = await what_it_can(
+            user_id, google=state.google, browsers=state.browsers, web=state.web, billing=state.billing, skills=state.skills
+        )
+        zone = (await state.user_settings.get(user_id)).timezone or "UTC"
+        made = await draft_bot(
+            llm, body.description, [(a.question, a.answer) for a in body.answers], can, now=f"{now_local_iso(zone)} ({zone})"
+        )
     if not made.name:
         return DraftOut(questions=made.questions, cannot=made.cannot, instead=made.instead)
     return DraftOut(
@@ -141,3 +148,38 @@ async def build_bot(body: BuildIn, request: Request, x_user_id: str | None = Hea
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+class Feedback(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    feedback: str = Field(min_length=2, max_length=1000)
+
+
+class ImprovedOut(BaseModel):
+    instructions: Instructions
+    steps: Steps
+    note: str  # what changing the instructions can't do
+
+
+@router.post("/api/v1/skills/{skill_id}/improve", response_model=ImprovedOut)
+async def improve_skill(
+    skill_id: str, body: Feedback, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")
+):
+    """Propose better instructions from what the user said about the last result. Saves nothing. Counts as one message."""
+    user_id, state = _user(x_user_id), request.app.state
+    skill = next((s for s in await state.skills.list(user_id) if s.id == skill_id), None)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="skill not found")
+    last = await state.tasks.get(user_id, skill.last_task_id) if skill.last_task_id else None
+    async with _one_message(state, user_id, skill.bot_id) as llm:
+        bot = await state.bots.resolve(user_id, skill.bot_id)
+        made = await improve(
+            llm,
+            instructions=skill.instructions,
+            steps=skill.steps,
+            feedback=body.feedback,
+            result=(last.result or "") if last is not None else "",
+            rules=bot.rules,
+        )
+    return ImprovedOut(instructions=made.instructions, steps=made.steps, note=made.note)

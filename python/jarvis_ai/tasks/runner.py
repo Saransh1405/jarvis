@@ -5,6 +5,7 @@ and a later run picks up at the first step that is not finished.
 """
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -152,6 +153,16 @@ class TaskActions:
 
     async def set_status(self, action_id, user_id, status, *, only_if="pending"):
         return await self._inner.set_status(action_id, user_id, status, only_if=only_if)
+
+
+_NOTE = re.compile(r"\b(?:notes?|save|remember|jot)\b", re.IGNORECASE)
+
+
+def _not_asked(task: Task) -> set[str]:
+    """Tools a run of a skill has no use for. Small models take "every day" for a new skill and "write down" for a note."""
+    if task.skill_id is None:
+        return set()
+    return {"save_skill"} if _NOTE.search(task.request) else {"save_skill", "save_note"}
 
 
 class TaskRunner:
@@ -441,7 +452,7 @@ class TaskRunner:
             await self._store.update(task.id, title=plan.title)
         if plan.done_when:
             # A scheduled report tells what changed. A question gets the whole answer, whatever was told before.
-            repeated = task.source == "routine" or only_new(task.request)
+            repeated = task.source == "routine" or (task.source != "try" and only_new(task.request))
             known, last = await self._goals.known(task, ctx.timezone) if repeated else ([], "")
             today = datetime.now(resolve_zone(ctx.timezone)).date()
             named = start.isoformat() if (start := period_start(task.request, today)) else ""
@@ -608,7 +619,10 @@ class TaskRunner:
         number = next((i + 1 for i, s in enumerate(work) if s.id == step.id), 1)
         text = f"Do step {number}: {step.name}"
         if number == len(work):
-            text += "\nThis is the last step, so write the final answer for the user."
+            text += (
+                "\nThis is the last step, so write the final answer for the user. They see only this answer, so put in everything "
+                "they asked for, including what earlier steps wrote."
+            )
         return text
 
     async def _save_step(self, task: Task, step: TaskStep, outcome: StepOutcome, tally: UsageTally) -> None:
@@ -673,7 +687,7 @@ class TaskRunner:
             findings=self._findings,
             bot_scope=bot.scope,
             rules=bot.rules,
-            hidden=frozenset() if browser is not None else frozenset(BROWSER_TOOLS),
+            hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task),
             browser=browser,
             task_id=task.id,
             task_text=task.request,

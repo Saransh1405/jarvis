@@ -6,12 +6,14 @@ import { BotFieldset, botNow, RuleList, SpendBar } from "@/components/app/bot-fo
 import { useConfirm } from "@/components/app/confirm";
 import { useNewTask } from "@/components/app/new-task";
 import { EmptyState, Page, Rows, Section } from "@/components/app/page";
+import { RoutineSheet } from "@/components/app/routine-form";
+import { RoutineTry } from "@/components/app/routine-try";
 import { BotAvatar, TaskBadge } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { deleteBot, deleteFinding, loadFindings, overLimit, updateBot, useStore, type BotFields } from "@/data/store";
-import type { Bot, Resource } from "@/data/types";
-import { ago, scheduleText, when } from "@/lib/format";
+import type { Bot, Resource, Routine } from "@/data/types";
+import { ago } from "@/lib/format";
 
 const NEED: Resource[] = ["bots", "tasks", "routines"];
 export default function BotPage() {
@@ -19,6 +21,7 @@ export default function BotPage() {
   const [params, setParams] = useSearchParams();
   const bot = useStore((s) => s.bots).find((b) => b.id === id);
   const allTasks = useStore((s) => s.tasks);
+  const trying = useStore((s) => s.routines).some((r) => r.bot_id === id && isOff(r));
   const newTask = useNewTask();
   const back = { to: "/bots", label: "Bots" };
   const loaded = useStore((s) => s.loads.bots?.ready);
@@ -37,7 +40,7 @@ export default function BotPage() {
           <div className="flex flex-wrap gap-2">
             {!bot.is_main && <Button variant={bot.paused ? "default" : "outline"} onClick={() => { const was = bot.paused; void updateBot(bot.id, { paused: !was }).then((ok) => ok && toast.success(was ? `${bot.name} is running again` : `${bot.name} is paused`)); }}>{bot.paused ? <><Play />Start again</> : <><Pause />Pause</>}</Button>}
             <Button variant="outline" asChild><Link to={bot.is_main ? "/chat" : `/chat?bot=${bot.id}`}><MessageSquare />Chat</Link></Button>
-            {!bot.paused && <Button onClick={() => newTask({ bot: bot.id })}><Plus />Give it a task</Button>}
+            {!bot.paused && <Button variant={trying ? "outline" : "default"} onClick={() => newTask({ bot: bot.id })}><Plus />Give it a task</Button>}
           </div>
         </header>
       }
@@ -55,6 +58,8 @@ export default function BotPage() {
   );
 }
 
+/** Not turned on yet, so trying it is the next thing to do here. */
+const isOff = (r: Routine) => r.schedule !== null && r.paused;
 const siteOf = (url: string) => { try { return new URL(url).hostname; } catch { return "its page"; } };
 function Overview({ bot, now }: { bot: Bot; now: string }) {
   const tasks = useStore((s) => s.tasks).filter((t) => t.bot_id === bot.id);
@@ -62,9 +67,14 @@ function Overview({ bot, now }: { bot: Bot; now: string }) {
   const findings = useStore((s) => s.findings)[bot.id] ?? [];
   useEffect(() => { loadFindings(bot.id).catch(() => {}); }, [bot.id]); // extra detail, so the page works without it
   const newTask = useNewTask();
+  const lead = routines.find(isOff)?.id;
+  const [edit, setEdit] = useState<{ open: boolean; routine?: Routine }>({ open: false });
   return (
     <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
       <div className="min-w-0 space-y-10">
+        <Section title="Routines" note={routines.length ? "Each try counts as one of your tasks for the day, and each change as one message." : undefined} action={<Button asChild variant="link" className="px-0"><Link to={`/routines?new=1&bot=${bot.id}`}>Add</Link></Button>}>
+          {routines.length === 0 ? <p className="text-muted-foreground">None. Add one and {bot.name} works by itself.</p> : <div className="space-y-4">{routines.map((r) => <RoutineTry key={r.id} routine={r} bot={bot} lead={r.id === lead} onEdit={() => setEdit({ open: true, routine: r })} />)}</div>}
+        </Section>
         <Section title="Tasks" action={tasks.length > 5 && <Button asChild variant="link" className="px-0"><Link to={`/tasks?bot=${bot.id}`}>All {tasks.length}</Link></Button>}>
           {tasks.length === 0 ? <EmptyState icon={Sparkle} title={`${bot.name} hasn’t done anything yet`} action={!bot.paused && <Button variant="outline" onClick={() => newTask({ bot: bot.id })}>Give it a task</Button>}>Its tasks and their results will show up here.</EmptyState> : (
             <Rows>{tasks.slice(0, 5).map((t) => <li key={t.id}><Link to={`/tasks/${t.id}`} className="flex items-center gap-4 p-4 -outline-offset-2 hover:bg-muted"><span className="min-w-0 flex-1"><span className="block truncate font-medium">{t.title}</span><span className="text-muted-foreground">{ago(t.updated_at)}</span></span><TaskBadge status={t.status} /></Link></li>)}</Rows>
@@ -83,11 +93,9 @@ function Overview({ bot, now }: { bot: Bot; now: string }) {
       </div>
       <div className="min-w-0 space-y-9">
         <Section title="Now"><p className="mb-4">{now}</p><SpendBar bot={bot} /></Section>
-        <Section title="Routines" action={<Button asChild variant="link" className="px-0"><Link to={`/routines?new=1&bot=${bot.id}`}>Add</Link></Button>}>
-          {routines.length === 0 ? <p className="text-muted-foreground">None. Add one and {bot.name} works by itself.</p> : <ul className="space-y-3">{routines.map((r) => { const next = bot.paused || r.paused ? null : r.next_run_at; return <li key={r.id}><Link to="/routines" className="font-medium hover:underline">{r.name}</Link><p className="text-muted-foreground">{r.schedule ? `${scheduleText(r.schedule)}${r.paused ? ". Off" : ""}` : "Started by you"}{next && `. Next: ${when(next)}`}</p></li>; })}</ul>}
-        </Section>
         <Section title="Memory"><p className="text-muted-foreground">What it saves from its own chats stays with it. <Link to={`/memory?bot=${bot.id}`} className="font-medium text-link hover:underline">See memory</Link></p></Section>
       </div>
+      <RoutineSheet {...edit} onOpenChange={(open) => setEdit((x) => ({ ...x, open }))} />
     </div>
   );
 }

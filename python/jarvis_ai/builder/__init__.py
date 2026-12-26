@@ -2,5 +2,6 @@
 
 from jarvis_ai.builder.build import build
 from jarvis_ai.builder.draft import Can, Draft, DraftError, RoutineDraft, draft_bot, what_it_can
+from jarvis_ai.builder.improve import Improved, improve
 
-__all__ = ["Can", "Draft", "DraftError", "RoutineDraft", "build", "draft_bot", "what_it_can"]
+__all__ = ["Can", "Draft", "DraftError", "Improved", "RoutineDraft", "build", "draft_bot", "improve", "what_it_can"]

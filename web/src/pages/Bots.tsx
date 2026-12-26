@@ -76,7 +76,7 @@ export default function Bots() {
                 <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                   <span className="avatar" aria-hidden="true" style={{ width: 52, height: 52, borderRadius: "18px 18px 18px 6px", background: b.color, fontFamily: "var(--display)", fontSize: 24 }}>{b.name[0]?.toUpperCase()}</span>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <h2 style={{ overflowWrap: "anywhere" }}>{b.name}</h2>
+                    <h2 style={{ overflowWrap: "anywhere" }}><Link to={`/bots/${encodeURIComponent(b.id)}`}>{b.name}</Link></h2>
                     <span className="muted" style={{ overflowWrap: "anywhere" }}>{b.job || (b.is_main ? "Your main bot" : "No job set yet")}</span>
                   </div>
                   <Chip tone={st.tone}>{st.label}</Chip>
@@ -98,6 +98,7 @@ export default function Bots() {
                   <Link to={`/chat${link}`} className="btn go">Chat</Link>
                   <Link to={`/tasks${link}`} className="btn quiet">Give it a task</Link>
                   <Link to={`/findings${link}`} className="btn quiet">What it found</Link>
+                  <Link to={`/bots/${encodeURIComponent(b.id)}`} className="btn quiet">Routines</Link>
                   <button className="btn quiet" onClick={() => { setOpen(open === b.id ? "" : b.id); setRemoving(""); }} aria-expanded={open === b.id}>Settings</button>
                 </div>
                 {open === b.id && (

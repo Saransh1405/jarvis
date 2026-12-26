@@ -1,9 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { BotInputs, COLORS, Rules } from "../components/BotInputs";
 import { ScheduleFields } from "../components/Schedule";
 import { Loading } from "../components/ui";
-import { buildBot, draftBot, fetchBots, PlanLimitError, UnauthorizedError, type Bot, type BotSetup, type RoutineSetup } from "../lib/api";
+import { buildBot, draftBot, fetchBots, PlanLimitError, UnauthorizedError, type BotSetup, type RoutineSetup } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useLoad } from "../lib/hooks";
 
@@ -19,13 +19,13 @@ type Problem = { text: string; plan: boolean } | null;
 
 export default function NewBot() {
   const { signOut } = useAuth();
+  const navigate = useNavigate();
   const { data: bots } = useLoad(fetchBots);
   const [description, setDescription] = useState("");
   const [questions, setQuestions] = useState<string[]>([]);
   const [answers, setAnswers] = useState<string[]>([]);
   const [refusal, setRefusal] = useState<{ cannot: string; instead: string } | null>(null);
   const [setup, setSetup] = useState<BotSetup | null>(null);
-  const [made, setMade] = useState<{ bot: Bot; routines: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>(null);
 
@@ -61,21 +61,6 @@ export default function NewBot() {
     setRefusal(null);
   };
 
-  if (made) {
-    const link = `?bot=${encodeURIComponent(made.bot.id)}`;
-    return (
-      <main className="page" style={{ maxWidth: 760, margin: "0 auto" }}>
-        <h1>{made.bot.name} is ready</h1>
-        <p className="lead">{made.routines ? "Its routine is saved but switched off. Run it once in Skills, and turn it on when you like the result." : "Chat with it, or give it a task."}</p>
-        <div className="mt" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-          {made.routines > 0 && <Link to="/skills" className="btn go">Try it in Skills</Link>}
-          <Link to={`/chat${link}`} className={made.routines ? "btn quiet" : "btn go"}>Chat</Link>
-          <Link to="/bots" className="btn quiet">All bots</Link>
-        </div>
-      </main>
-    );
-  }
-
   const why = problem && (
     <p role="alert" className="error">
       {problem.text} {problem.plan && <Link to="/settings/plans">See plans</Link>}
@@ -93,7 +78,7 @@ export default function NewBot() {
         onCreate={(fields, routines) =>
           void run(async () => {
             const bot = await buildBot({ ...fields, routines });
-            setMade({ bot, routines: routines.length });
+            navigate(`/bots/${encodeURIComponent(bot.id)}`, { replace: true });
           })
         }
       />
@@ -249,7 +234,7 @@ function Review({ start, color, busy, problem, onBack, onCreate }: ReviewProps) 
         {problem}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <button className="btn go" type="submit" disabled={busy || !ready}>{busy ? "Creating…" : "Create bot"}</button>
-          {routines.some((r) => r.schedule) && <span className="muted small">Its schedule stays off until you turn it on.</span>}
+          {routines.some((r) => r.schedule) && <span className="muted small">Its schedule stays off. You try it on the next page, then turn it on.</span>}
         </div>
       </form>
     </main>

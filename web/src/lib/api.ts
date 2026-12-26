@@ -492,6 +492,12 @@ export const draftBot = (description: string, answers: { question: string; answe
 export const buildBot = (bot: BotFields & { rules: Record<string, RuleChoice>; routines: Omit<RoutineSetup, "holidays">[] }) =>
   request<Bot>("POST", "/api/v1/bots/build", "Couldn’t create that bot.", bot);
 
+/** Better instructions, from what the user said about the last result. note: what changing the instructions can't do. */
+export type Improved = { instructions: string; steps: string[]; note: string };
+/** Saves nothing. Counts as one message. */
+export const improveSkill = (id: string, feedback: string) =>
+  request<Improved>("POST", `/api/v1/skills/${encodeURIComponent(id)}/improve`, "Couldn’t change the instructions.", { feedback });
+
 /** A list of holidays to approve; nothing is saved by this. */
 export const findDaysOff = (about: string) => request<{ days: string[]; url: string }>("POST", "/api/v1/skills/days-off", "Couldn’t look up those days.", { about });
 export const runSkill = (id: string) => request<TaskItem>("POST", `/api/v1/skills/${encodeURIComponent(id)}/run`, "Couldn’t start that skill.", {});

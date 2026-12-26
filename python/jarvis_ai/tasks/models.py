@@ -58,7 +58,7 @@ class Task:
     created_at: datetime
     updated_at: datetime
     bot_id: str | None = None
-    source: str = "user"  # user | skill | routine
+    source: str = "user"  # user | skill | routine | try (a routine that is switched off)
     skill_id: str | None = None
     result: str | None = None
     error: str | None = None

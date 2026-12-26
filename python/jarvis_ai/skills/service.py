@@ -149,6 +149,8 @@ class Skills:
     async def run(self, user_id: str, skill_id: str, source: str = "skill") -> Task:
         """Raises LookupError, BotUnavailable or PlanLimitError."""
         skill = await self._require(user_id, skill_id)
+        if skill.is_routine and skill.paused:
+            source = "try"  # the user is still judging it, so it doesn't count as told
         task = await self.tasks.create(
             user_id,
             skill.instructions,

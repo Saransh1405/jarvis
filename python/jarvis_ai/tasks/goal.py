@@ -1199,7 +1199,7 @@ class GoalRun:
     async def _remember(self, task: Task, bot: Bot, step: TaskStep) -> None:
         """Keep the report's findings for next time. The report counts even when this fails."""
         r, goal = self._r, task.goal
-        if r._findings is None or await self._left(task, bot) <= 0:
+        if r._findings is None or task.source == "try" or await self._left(task, bot) <= 0:
             return
         report = goal["result"]
         # A question isn't told what the user heard before, but the same thing need not be kept twice.
