@@ -32,11 +32,13 @@ export type Memory = Pick<api.MemoryItem, "id" | "kind" | "content" | "source" |
 export type Reminder = Pick<api.ReminderItem, "id" | "message" | "due_at" | "recurring">;
 export type Notice = { id: string; kind: string; body: string; link: string; at: string };
 
-export type AppId = "calendar" | "gmail" | "telegram";
+export type AppId = "calendar" | "gmail" | "telegram" | "github";
 export type Connection = {
   id: AppId; connected: boolean; account: string | null; expired: boolean;
-  /** False when this server has no Google or Telegram set up. */
+  /** False when this server has no Google, Telegram or GitHub set up. */
   available: boolean;
+  /** Where the user picks what Jarvis may see, for apps that have that. */
+  manage_url?: string | null;
   /** Gmail can be connected for reading only. */
   read_only?: boolean;
 };

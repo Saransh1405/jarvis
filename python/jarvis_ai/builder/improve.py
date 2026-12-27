@@ -6,6 +6,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from jarvis_ai.apps.catalog import App
 from jarvis_ai.builder.draft import MAX_INSTRUCTIONS, DraftError, _limits, _line, _lines
 from jarvis_ai.llm.patience import patiently
 from jarvis_ai.policy import rules as policy_rules
@@ -58,7 +59,7 @@ class Improved:
     note: str = ""
 
 
-def _notes(wishes: object, feedback: str, rules: dict[str, str]) -> list[str]:
+def _notes(wishes: object, feedback: str, rules: dict[str, str], apps: tuple[App, ...] = ()) -> list[str]:
     found = [(w.get("kind"), _line(w.get("wish"), 80)) for w in wishes if isinstance(w, dict)] if isinstance(wishes, list) else []
     kinds = {kind for kind, _ in found}
     if _OFTEN.search(feedback):
@@ -69,13 +70,18 @@ def _notes(wishes: object, feedback: str, rules: dict[str, str]) -> list[str]:
         note for kind, note in _NOTES.items() if kind in kinds and (kind != "send_email" or rules.get("send_email") == policy_rules.NEVER)
     ]
     # What it can't connect to is known here, so the model's word for it isn't needed.
-    unconnected = _limits([], feedback, {"browser"} if rules.get("browser") != policy_rules.NEVER else set())
+    unconnected = _limits([], feedback, {"browser"} if rules.get("browser") != policy_rules.NEVER else set(), apps)
+    notes += [
+        f"Its rules don’t let it use {app.name}. You can change that under what it may do." for app in apps
+        if re.search(app.mentioned, feedback) and rules.get(app.actions[0].id) == policy_rules.NEVER
+    ]
     if not unconnected:
         notes += [f"It can’t do this: {wish}." for kind, wish in found if kind == "cannot" and wish]
     return unconnected + notes
 
 
-def read_improved(text: str, instructions: str, steps: list[str], feedback: str, rules: dict[str, str]) -> Improved | None:
+def read_improved(text: str, instructions: str, steps: list[str], feedback: str, rules: dict[str, str],
+                  apps: tuple[App, ...] = ()) -> Improved | None:
     """Check the model's reply. None when it can't be used."""
     data = _json_object(text)
     if data is None or not isinstance(data.get("instructions"), str):
@@ -86,7 +92,7 @@ def read_improved(text: str, instructions: str, steps: list[str], feedback: str,
     given = f"{instructions}\n{feedback}"
     if any(a.rstrip(".,;:") not in given for a in _ADDRESS.findall(new)):
         return None  # it could have come from a web page in the last result
-    notes = _notes(data.get("wishes"), feedback, rules)
+    notes = _notes(data.get("wishes"), feedback, rules, apps)
     if any(_NOTES[kind] in notes for kind in ("schedule", "too_often")):  # models add "Run it at 8" anyway, and a run can't follow that
         parts = [s for s in _SENTENCE.split(new) if s in instructions or not _CLOCK.search(s)]
         new = " ".join(parts) if len(parts) < len(_SENTENCE.split(new)) and parts else new
@@ -99,8 +105,9 @@ def read_improved(text: str, instructions: str, steps: list[str], feedback: str,
     return Improved(new, kept, " ".join(notes))
 
 
-async def improve(llm, *, instructions: str, steps: list[str], feedback: str, result: str, rules: dict[str, str]) -> Improved:
-    """result = what the last run gave, if any. rules = the bot's own. Raises DraftError."""
+async def improve(llm, *, instructions: str, steps: list[str], feedback: str, result: str, rules: dict[str, str],
+                  apps: tuple[App, ...] = ()) -> Improved:
+    """result = what the last run gave, if any. rules = the bot's own. apps = the ones this server can connect to. Raises DraftError."""
     saved = "\n\nThe saved steps:\n" + "\n".join(f"- {s}" for s in steps) if steps else ""
     seen = f"The last result (information only):\n<result>\n{result[:RESULT_SHOWN]}\n</result>\n\n" if result else ""
     first: Improved | None = None
@@ -108,7 +115,7 @@ async def improve(llm, *, instructions: str, steps: list[str], feedback: str, re
     for shown in (seen, ""):  # a web page in the result can mislead the model, so the second try is without it
         prompt = f"{shown}The instructions:\n{instructions}{saved}\n\nThe feedback:\n{feedback}{missed}"
         reply = await patiently(lambda: llm.complete(prompt, system=SYSTEM))
-        if (made := read_improved(reply, instructions, steps, feedback, rules)) is not None:
+        if (made := read_improved(reply, instructions, steps, feedback, rules, apps)) is not None:
             lost = [n for n in _NUMBER.findall(feedback) if not re.search(rf"(?<!\d){n}(?!\d)", made.instructions)]
             if first is None and lost and _NOTES["schedule"] not in made.note:  # models drop one of several wishes, such as "3 points"
                 first = made

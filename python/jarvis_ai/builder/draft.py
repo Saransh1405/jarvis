@@ -6,6 +6,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from jarvis_ai.apps.catalog import APPS, App
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.llm.patience import patiently
 from jarvis_ai.policy import rules as policy_rules
@@ -20,7 +21,8 @@ MAX_NAME, MAX_JOB, MAX_INSTRUCTIONS = 40, 500, 4000
 DAILY_LIMIT, RUN_LIMIT = 50, 10  # rupees
 
 # These reach the user's private things or the outside world, so a bot only gets the ones its job needs.
-GUARDED = ("send_email", "read_email", "add_events", "read_calendar", "browser", "browser_submit")
+GUARDED = ("send_email", "read_email", "add_events", "read_calendar", "browser", "browser_submit",
+           *(a.id for app in APPS for a in app.actions))
 # "every Monday morning at 9": the schedule is a field of its own, and the job would go on saying the old one after a change.
 _AT = r"\d{1,2}(?:[:.]\d\d)?(?:\s*(?:a\.m\.|p\.m\.|[ap]m\b))?"
 _WHEN = re.compile(
@@ -41,6 +43,7 @@ class Can:
 
     missing: dict[str, str] = field(default_factory=dict)  # action id -> what is needed before it works
     routines_full: str = ""  # why no more routines can be turned on, if so
+    apps: tuple[App, ...] = ()  # the ones this server can connect to
 
 
 @dataclass
@@ -78,13 +81,13 @@ A bot is an AI assistant that can:
 - read_calendar, add_events: the user's own Google Calendar
 - browser: open a website and use it, with logins the user does themselves
 - browser_submit: press send, post, buy or book on a website, after asking the user each time
-- set reminders, save notes, remember what it told the user before
+APPS- set reminders, save notes, remember what it told the user before
 - run by itself at a fixed time on chosen days of the week, each routine at most once a day, at most 3 routines
 - show its results in the app and as a notification, so it never needs email just to report to the user
 
 A bot can't yet:
-- connect to accounts in other apps, such as Slack, GitHub, Instagram, X, WhatsApp, Notion or ad accounts. It can still search the web for what is public about them
-- start the moment something happens. It checks at a set time instead
+- connect to accounts in other apps, such as Slack, NOT_YETInstagram, X, WhatsApp, Notion or ad accounts. It can still search the web for what is public about them
+APPS_CANNOT- start the moment something happens. It checks at a set time instead
 - run every hour, all day long, or on a day of the month
 - make or edit pictures, video or files, make phone calls, or trade or move money
 
@@ -95,7 +98,7 @@ Shape 1, the setup:
 When the bot can do only part of the request, or can do it only less often or from public pages, still give the setup for the part it can do, and say the rest in limits.
 - name: 1 to 3 words that say what the bot is for.
 - job: who the bot is and how it always works, at most 400 characters, speaking to the bot as "you" and about "the user". Facts it always needs, such as the user's company, and standing rules, such as never emailing anyone. No days, times or spending limits, because those have their own fields.
-- needs: only the abilities the job really uses, by the names above: web, read_email, send_email, read_calendar, add_events, browser, browser_submit. Leave out anything the user forbids.
+- needs: only the abilities the job really uses, by the names above: web, read_email, send_email, read_calendar, add_events, browser, browser_submitAPP_NEEDS. Leave out anything the user forbids.
 - routines: the work it repeats, or an empty list when the user only wants to talk with the bot.
   - instructions: what to do in one run, complete enough to follow without having seen this conversation: what to find, for which names, how recent, how many, and what the report must contain. Keep every number, name and wish the user gave. Never invent one they didn't, such as a company, a price or a website. No days or times.
   - days and time: when it runs. If the user gave no time, choose a sensible one. 24-hour clock, the user's own time zone. When they want it only when they ask, an empty list and an empty string.
@@ -127,6 +130,19 @@ Request: i need an HR bot
 {"questions": ["What should it do for you, such as writing job posts or answering policy questions?", "What does your company do?"]}
 """
 
+
+def system_for(apps: tuple[App, ...]) -> str:
+    """What a bot can do depends on the apps this server is set up for."""
+    lines = "".join(f"- {a.id}: {a.can}\n" for app in apps for a in app.actions)
+    if apps:
+        lines += "  To post or change something in an app, a bot needs the ability to see it too.\n"
+    not_yet = "".join(f"{app.name}, " for app in APPS if app not in apps)
+    needs = "".join(f", {a.id}" for app in apps for a in app.actions)
+    return SYSTEM.replace("APPS- set", f"{lines}- set").replace("NOT_YET", not_yet).replace("APP_NEEDS", needs).replace(
+        "APPS_CANNOT", "".join(f"- {app.cannot}\n" for app in apps)
+    )
+
+
 LOOK_AGAIN = (
     "You refused this request:\n{why}\nLook again. If a bot could do a useful part of it, do it once a day instead of at once, work from public pages, "
     "or write something for the user to use themselves, reply with the setup for that and put what it can't do in limits. If a fact is "
@@ -138,11 +154,11 @@ SKIPPED = (
     "without that fact, and tell the bot in its job to ask the user for it when they talk."
 )
 
-# Apps people ask for that bots can't connect to yet. Take one out when its connection is built.
+# Apps people ask for that bots can't connect to, unless the server is set up for them. Take one out when it joins apps/catalog.py.
 _UNCONNECTED = {
     name: re.compile(pattern)
     for name, pattern in {
-        "GitHub": r"(?i:\bgit\s?hub\b|\bpull requests?\b)",
+        **{app.name: app.mentioned for app in APPS},
         "Slack": r"\bSlack\b|(?i:\b(?:on|in|to|my|our) slack\b)",
         "Instagram": r"(?i:\binsta(?:gram)?\b)",
         "X": r"(?i:\btwitter\b|\bx\.com\b|\btweets?\b)|\b(?:on|to|from) X\b",
@@ -154,10 +170,10 @@ _UNCONNECTED = {
 }
 
 
-def _limits(raw: object, said: str, needs: set[str]) -> list[str]:
+def _limits(raw: object, said: str, needs: set[str], apps: tuple[App, ...] = ()) -> list[str]:
     """What it can't connect to is said by code: models leave it out, and the user would find out only after the bot failed."""
     lines = [line for line in _lines(raw, 300, 6) if "spend" not in line.lower()]  # spending limits always work
-    named = [name for name, pattern in _UNCONNECTED.items() if pattern.search(said)]
+    named = [name for name, pattern in _UNCONNECTED.items() if pattern.search(said) and name not in {app.name for app in apps}]
     if not named or needs & {"browser", "browser_submit"}:  # there the user signs in to the site themselves
         return lines
     apps = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} or {named[-1]}"
@@ -222,6 +238,7 @@ def rules_for(needs: set[str]) -> dict[str, str]:
     """Never for what the job doesn't use. What it does use keeps its default, so only the user can stop it asking."""
     if "browser_submit" in needs:
         needs = needs | {"browser"}
+    needs = needs | {app.actions[0].id for app in APPS for a in app.actions if a.id in needs}  # it can't comment on what it can't see
     return {action: policy_rules.NEVER for action in GUARDED if action not in needs}
 
 
@@ -239,6 +256,7 @@ def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None
     name = _line(data.get("name"), MAX_NAME)
     job = _sentences(" ".join(str(data.get("job") or "").split()), MAX_JOB)
     needs = {n for n in _lines(data.get("needs"), 40, 20) if n in policy_rules.BY_ID}
+    needs -= {a.id for app in APPS if app not in can.apps for a in app.actions}
     routines = _routines(data.get("routines"))
     if any(r.days for r in routines):
         job = _WHEN.sub("", job)
@@ -255,7 +273,7 @@ def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None
         job=job,
         rules=rules_for(needs),
         routines=routines,
-        limits=_limits(data.get("limits"), said, needs),
+        limits=_limits(data.get("limits"), said, needs, can.apps),
         setup=setup,
         daily_limit_inr=daily,
         run_limit_inr=min(RUN_LIMIT, daily),
@@ -272,7 +290,7 @@ async def draft_bot(llm, description: str, answers: list[tuple[str, str]], can: 
     refused: Draft | None = None
     for _attempt in range(2):
         again = f"\n\n{LOOK_AGAIN.format(why=refused.cannot)}" if refused else ""
-        reply = await patiently(lambda: llm.complete(prompt + again, system=SYSTEM))
+        reply = await patiently(lambda: llm.complete(prompt + again, system=system_for(can.apps)))
         draft = read_draft(reply, said, can, may_ask=not answers)
         if draft is None:
             logger.warning("the bot draft could not be read: %.80s", reply)
@@ -287,7 +305,7 @@ async def draft_bot(llm, description: str, answers: list[tuple[str, str]], can: 
     raise DraftError("I couldn’t turn that into a bot. Try saying it another way, or set it up by hand.")
 
 
-async def what_it_can(user_id: str, *, google=None, browsers=None, web=None, billing=None, skills=None) -> Can:
+async def what_it_can(user_id: str, *, google=None, browsers=None, web=None, billing=None, skills=None, apps=None) -> Can:
     """Looked up, not guessed: what is connected and what the plan allows."""
     missing: dict[str, str] = {}
     if web is None:
@@ -303,6 +321,8 @@ async def what_it_can(user_id: str, *, google=None, browsers=None, web=None, bil
             missing |= dict.fromkeys(actions, f"{name} isn’t set up on this server yet.")
         elif not (live and status.get(scope)):
             missing |= dict.fromkeys(actions, f"Connect {name} in Apps first.")
+    if apps is not None:
+        missing |= await apps.missing(user_id)
     if browsers is None:
         missing |= dict.fromkeys(("browser", "browser_submit"), "Using websites isn’t set up on this server yet.")
     elif not await browsers.enabled(user_id):
@@ -314,4 +334,4 @@ async def what_it_can(user_id: str, *, google=None, browsers=None, web=None, bil
             await billing.check_routines(user_id, len(on))
         except PlanLimitError as exc:
             full = f"You can create it, but not turn its routine on yet. {exc}"
-    return Can(missing=missing, routines_full=full)
+    return Can(missing=missing, routines_full=full, apps=apps.apps if apps is not None else ())

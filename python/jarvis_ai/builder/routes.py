@@ -105,7 +105,8 @@ async def draft(body: DraftAsk, request: Request, x_user_id: str | None = Header
     user_id, state = _user(x_user_id), request.app.state
     async with _one_message(state, user_id, None) as llm:  # the main bot does this work, within its daily limit
         can = await what_it_can(
-            user_id, google=state.google, browsers=state.browsers, web=state.web, billing=state.billing, skills=state.skills
+            user_id, google=state.google, browsers=state.browsers, web=state.web, billing=state.billing, skills=state.skills,
+            apps=state.apps,
         )
         zone = (await state.user_settings.get(user_id)).timezone or "UTC"
         made = await draft_bot(
@@ -181,5 +182,6 @@ async def improve_skill(
             feedback=body.feedback,
             result=(last.result or "") if last is not None else "",
             rules=bot.rules,
+            apps=state.apps.apps if state.apps is not None else (),
         )
     return ImprovedOut(instructions=made.instructions, steps=made.steps, note=made.note)

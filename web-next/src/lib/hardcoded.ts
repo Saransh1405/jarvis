@@ -1,7 +1,7 @@
 // Sample answers for every backend call, used only when VITE_SHOW_HARDCODED_UI=true.
 // Changes last until the page is reloaded. Nothing here reaches the network.
 import type {
-  Billing, Bot, BotRule, Skill, ChatMessage, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
+  Billing, Bot, BotRule, Skill, ChatMessage, AppStatus, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
   ReminderItem, TaskItem, TaskStatus, TaskStepItem, TelegramStatus, UsageDay, UsageSummary, UserSettings,
 } from "./api";
 
@@ -57,6 +57,9 @@ const RULES: BotRule[] = [
   ["web", "Search the web and read pages", "allow"],
   ["browser", "Use its browser", "allow", false, "A website could trick it into typing something private. Before it sends or books, it asks."],
   ["browser_submit", "Send, buy or book on websites", "ask", true],
+  ["github_read", "See your GitHub", "allow"],
+  ["github_review", "Comment and review on GitHub", "ask", false, "Something it reads on GitHub could trick it into posting under your name."],
+  ["github_issues", "Create and change GitHub issues", "ask", false, "Something it reads on GitHub could trick it into changing an issue."],
   ["set_reminders", "Set reminders", "ask"],
   ["cancel_reminders", "Cancel reminders", "ask"],
   ["save_notes", "Save notes", "ask"],
@@ -65,7 +68,7 @@ const RULES: BotRule[] = [
   ["save_skills", "Save skills and routines", "ask", true],
   ["change_bots", "Set up and change bots", "ask", true],
 ].map(([id, label, choice, locked, warning]) => ({ id, label, choice, locked: !!locked, warning: warning ?? "" }) as BotRule);
-const RULE_FOR: Record<string, string> = { send_email: "send_email", create_calendar_event: "add_events" };
+const RULE_FOR: Record<string, string> = { send_email: "send_email", create_calendar_event: "add_events", github_comment: "github_review", github_review: "github_review", github_create_issue: "github_issues", github_change_issue: "github_issues" };
 const withRules = (rules: BotRule[], changed: Record<string, BotRule["choice"]>) => rules.map((r) => ({ ...r, choice: changed[r.id] ?? r.choice }));
 
 // The main bot's chats, memories and tasks have no bot id, as on the real server.
@@ -201,6 +204,7 @@ let skills: Skill[] = [
 
 let telegram: TelegramStatus = { linked: false, status: null, username: null };
 let telegramOpened = false;
+let github: AppStatus = { id: "github", name: "GitHub", configured: true, status: null, account: null, manage_url: null };
 let google: GoogleStatus = { configured: true, status: "active", email: "you@example.com", calendar: true, gmail: false, gmail_send: false };
 let models: ModelKeys = {
   configured: true, default: { provider: "openai", model: "Jarvis standard model" },
@@ -303,7 +307,7 @@ function newsBot(): PendingAction {
   const instructions = "Find the 5 AI stories from the last 24 hours that matter most. For each, say what happened in at most 30 words and link the source.";
   const plan: NewBot = {
     name: "AI News", job, color: "#6a4ce2", daily_limit_inr: 50, run_limit_inr: 10,
-    rules: { send_email: "never", read_email: "never", add_events: "never", read_calendar: "never", browser: "never", browser_submit: "never" },
+    rules: { send_email: "never", read_email: "never", add_events: "never", read_calendar: "never", browser: "never", browser_submit: "never", github_read: "never", github_review: "never", github_issues: "never" },
     routines: [{ name: "Morning news", instructions, schedule: { days: [0, 1, 2, 3, 4, 5, 6], time: "08:00", skip: [] } }],
   };
   return ask("create_bot", {
@@ -492,6 +496,16 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       if (telegramOpened) telegram = { linked: true, status: "active", username: "sample_user" };
       return json(telegram);
     case "connections":
+      if (id === "apps") {
+        const step = url.pathname.split("/").pop();
+        if (step === "start") return json({ url: "/apps/github?code=sample&state=sample" });
+        if (step === "finish") return json((github = { ...github, status: "active", account: "octocat", manage_url: "https://github.com/settings/installations" }));
+        if (method === "DELETE") {
+          github = { ...github, status: null, account: null, manage_url: null };
+          return json({ revoked: true });
+        }
+        return json([github]);
+      }
       // Straight back to our own callback screen, as if you had said yes on Google's page.
       if (action === "start") return json({ url: `/apps/google?code=sample&state=${String(body.service)}` });
       if (action === "finish") google = { ...google, status: "active", email: "you@example.com", calendar: true, gmail: google.gmail || body.state === "gmail", gmail_send: google.gmail_send || body.state === "gmail" };
@@ -533,7 +547,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
           questions: [], cannot: "", instead: "",
           bot: {
             name: "Market Brief", job: "You follow the Indian stock market for the user. Always say where a fact comes from.", daily_limit_inr: 50, run_limit_inr: 10,
-            rules: withRules(RULES, { send_email: "never", read_email: "never", add_events: "never", read_calendar: "never", browser: "never", browser_submit: "never" }),
+            rules: withRules(RULES, { send_email: "never", read_email: "never", add_events: "never", read_calendar: "never", browser: "never", browser_submit: "never", github_read: "never", github_review: "never", github_issues: "never" }),
             routines: [{ name: "Morning brief", instructions: "Find the 5 things that matter most for the Indian stock market today. For each, say what happened, why it matters, and link the source.", schedule: { days: [0, 1, 2, 3, 4], time: "09:30", skip: [] }, holidays: "NSE stock market" }],
             limits: ["It reports once a day, so it can’t warn you about sudden moves during the day."],
             setup: answers.filter((a) => !a.answer).map((a) => `You skipped this, so add it to the job below if it matters: ${a.question}`),

@@ -34,6 +34,7 @@ Settings come from the repo-root `.env` (`envDir` is the repo root):
 | Memory | `/memory` | `GET/PATCH/DELETE /memories`, `GET /memories/export` |
 | Apps | `/apps` | `GET/DELETE /channels/telegram`, `POST /channels/telegram/link`, `GET/DELETE /connections/google`, `POST /connections/google/start` |
 | Back from Google | `/apps/google` | `POST /connections/google/finish` |
+| Apps such as GitHub | `/apps`, `/apps/:app` | `GET /connections/apps`, `POST /connections/apps/:id/start`, `POST /connections/apps/:id/finish`, `DELETE /connections/apps/:id` |
 | Settings | `/settings` | `GET/PATCH /me/settings` (daily token budget is stored in `feature_flags.daily_token_budget`) |
 | AI model | `/settings/models` | `GET /model-keys`, `POST /model-keys/models`, `POST /model-keys/active`, `PUT/DELETE /model-keys/:provider` |
 | Plans | `/settings/plans` | `GET /billing`, `POST /billing/checkout`, `POST /billing/confirm`, `POST /billing/cancel` |

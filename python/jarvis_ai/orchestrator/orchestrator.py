@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Protocol
 
+from jarvis_ai.apps.catalog import title as app_title
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
 from jarvis_ai.config.settings import Settings
@@ -151,11 +152,13 @@ class Orchestrator:
         skills=None,
         browsers=None,
         bot_chat=None,
+        apps=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry(
-            google=google is not None, web=web is not None, bots=bot_chat is not None
+            google=google is not None, web=web is not None, bots=bot_chat is not None,
+            apps=apps.apps if apps is not None else (),
         )
         self._policy = policy or PolicyEngine()
         self._notes = notes
@@ -175,6 +178,7 @@ class Orchestrator:
         self._findings = findings
         self._browsers = browsers
         self._bot_chat = bot_chat
+        self._apps = apps
 
     @property
     def llm(self) -> LLMProvider:
@@ -251,6 +255,12 @@ class Orchestrator:
             llm=partial(self._llm_for, user_id),
         )
 
+    async def _with_apps(self, ctx: ToolContext) -> ToolContext:
+        if self._apps is not None:
+            not_connected, ctx.apps_prompt = await self._apps.for_bot(ctx.user_id, ctx.rules)
+            ctx.apps, ctx.hidden = self._apps, ctx.hidden | not_connected
+        return ctx
+
     async def _build_system_prompt(
         self,
         user_id: str | None,
@@ -260,6 +270,7 @@ class Orchestrator:
         previous_user_message: str = "",
         conversation_summary: str = "",
         bot: Bot = MAIN,
+        apps_prompt: str = "",
     ) -> str:
         sections = [DEFAULT_SYSTEM_PROMPT]
         persona = bot_prompt(bot)
@@ -276,6 +287,8 @@ class Orchestrator:
         )
         if self._google is not None:
             sections.append(f"{GOOGLE_PROMPT} {NO_WAITING}")
+        if apps_prompt:
+            sections.append(apps_prompt)
         if self._web is not None:
             sections.append(WEB_PROMPT)
         if self._browsers is not None and user_id and await self._browsers.enabled(user_id):
@@ -457,14 +470,14 @@ class Orchestrator:
         bot: Bot,
     ):
         user_cfg = await self._user_settings_for(user_id)
-        tool_ctx = self._tool_context(user_id, user_cfg.timezone, bot)
+        tool_ctx = await self._with_apps(self._tool_context(user_id, user_cfg.timezone, bot))
         tool_ctx.said = message
         if self._web is not None:
             self._web.allow(user_id, message)
         if not self._uses_persistence():
             conv_id = conversation_id or (f"{STUB_CONVERSATION}:{bot.scope}" if bot.scope else STUB_CONVERSATION)
             system_prompt = await self._build_system_prompt(
-                user_id, message, user_cfg, channel=channel, bot=bot
+                user_id, message, user_cfg, channel=channel, bot=bot, apps_prompt=tool_ctx.apps_prompt
             )
             result = await run_agent(
                 llm,
@@ -518,6 +531,7 @@ class Orchestrator:
             previous_user_message=previous_user,
             conversation_summary=summary,
             bot=bot,
+            apps_prompt=tool_ctx.apps_prompt,
         )
         llm_messages = stored_messages_to_llm(history, system_prompt)
         await self._conversations.append_message(user_id, conv_id, "user", message)
@@ -745,7 +759,7 @@ class Orchestrator:
             if always and self._bots is not None:
                 await self._bots.always_allow(user_id, bot.scope, record.tool_name)
                 bot = await self._bots.resolve(user_id, bot.scope)
-            tool_ctx = self._tool_context(user_id, user_cfg.timezone, bot)
+            tool_ctx = await self._with_apps(self._tool_context(user_id, user_cfg.timezone, bot))
             with usage_scope(
                 "approval", user_id=user_id, conversation_id=record.conversation_id, bot_id=bot.scope
             ):
@@ -811,7 +825,7 @@ class Orchestrator:
         return {
             "action_id": action_id,
             "status": "rejected",
-            "message": f"Cancelled `{record.tool_name}`.",
+            "message": f"Cancelled `{app_title(record.tool_name) or record.tool_name}`.",
         }
 
     async def list_conversations_for_user(

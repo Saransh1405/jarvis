@@ -67,13 +67,14 @@ const toNotice = (n: api.NotificationItem) => ({
   id: n.id, kind: n.kind, body: n.body || "Open Jarvis to see this.", at: n.sent_at ?? n.created_at,
   link: LINKS[n.kind] ?? (n.ref_id && state.tasks.some((t) => t.id === n.ref_id) ? `/tasks/${n.ref_id}` : n.kind === "approval" ? "/tasks?show=waiting" : n.kind === "routine" ? "/routines" : "/tasks"),
 });
-function connections(g: api.GoogleStatus, t: (api.TelegramStatus & { available: boolean })): Connection[] {
+function connections(g: api.GoogleStatus, t: (api.TelegramStatus & { available: boolean }), apps: api.AppStatus[]): Connection[] {
   const expired = g.status === "expired";
   const google = { account: g.email, expired, available: g.configured };
   return [
     { ...google, id: "calendar", connected: g.calendar && g.status !== null },
     { ...google, id: "gmail", connected: g.gmail && g.status !== null, read_only: g.gmail && !g.gmail_send },
     { id: "telegram", connected: t.linked, account: t.username ? `@${t.username}` : null, expired: false, available: t.available },
+    ...apps.filter((a) => a.id === "github").map((a) => ({ id: "github" as const, connected: a.status !== null, account: a.account, expired: a.status === "expired", available: a.configured, manage_url: a.manage_url })),
   ];
 }
 /** The question left open at the end of a chat, so it can still be answered after a reload. */
@@ -132,11 +133,12 @@ const LOADERS: Record<Resource, () => Promise<Partial<State> | (() => Partial<St
   },
   connections: async () => {
     const off = { linked: false, status: null, username: null, available: false };
-    const [g, t] = await Promise.all([
+    const [g, t, apps] = await Promise.all([
       api.fetchGoogle(),
       api.fetchTelegram().then((x) => ({ ...x, available: true }), (e: unknown) => { if (e instanceof api.ApiError && e.status === 503) return off; throw e; }),
+      api.fetchApps(),
     ]);
-    return { connections: connections(g, t) };
+    return { connections: connections(g, t, apps) };
   },
   models: async () => ({ models: await api.fetchModelKeys() }),
   billing: async () => ({ billing: await api.fetchBilling() }),
@@ -548,9 +550,9 @@ export function readNotices() {
 
 // ---------- apps ----------
 
-/** Google signs you in on its own page, so this leaves the app. */
-export async function connectGoogle(service: api.GoogleService): Promise<boolean> {
-  const r = await change("Google didn’t open", () => api.startGoogle(service));
+/** Google and GitHub sign you in on their own page, so this leaves the app. */
+export async function connectApp(id: api.GoogleService | "github"): Promise<boolean> {
+  const r = await (id === "github" ? change("GitHub didn’t open", () => api.startApp(id)) : change("Google didn’t open", () => api.startGoogle(id)));
   if (r.ok) location.assign(r.value.url);
   return r.ok;
 }
@@ -559,7 +561,7 @@ export async function linkTelegram(): Promise<string | null> {
   return r.ok ? r.value.url : null;
 }
 export async function disconnect(id: AppId): Promise<{ revoked: boolean } | null> {
-  const r = await change("That wasn’t disconnected", async () => (id === "telegram" ? (await api.unlinkTelegram(), { revoked: true }) : api.disconnectGoogle()));
+  const r = await change("That wasn’t disconnected", async () => (id === "telegram" ? (await api.unlinkTelegram(), { revoked: true }) : id === "github" ? api.disconnectApp(id) : api.disconnectGoogle()));
   await refresh("connections", "settings");
   return r.ok ? r.value : null;
 }

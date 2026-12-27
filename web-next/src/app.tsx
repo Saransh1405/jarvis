@@ -28,7 +28,7 @@ const Browser = lazy(() => import("@/pages/browser"));
 const Apps = lazy(() => import("@/pages/apps"));
 const Usage = lazy(() => import("@/pages/usage"));
 const Settings = lazy(() => import("@/pages/settings"));
-const GoogleCallback = lazy(() => import("@/pages/google"));
+const ConnectCallback = lazy(() => import("@/pages/connected"));
 const Welcome = lazy(() => import("@/pages/welcome"));
 
 const landing = () => (settingUp() ? "/welcome" : "/home");
@@ -48,7 +48,7 @@ export default function App() {
           <Route path="/signin" element={<Public><Auth key="in" mode="signin" /></Public>} />
           <Route path="/signup" element={<Public><Auth key="up" mode="signup" /></Public>} />
           <Route path="/welcome" element={<Private><Suspense><Welcome /></Suspense></Private>} />
-          <Route path="/apps/google" element={<Private><Suspense><GoogleCallback /></Suspense></Private>} />
+          <Route path="/apps/:app" element={<Private><Suspense><ConnectCallback /></Suspense></Private>} />
           <Route element={<Private><NewTaskProvider><Shell /></NewTaskProvider></Private>}>
             <Route path="/home" element={<Home />} />
             <Route path="/chat/:id?" element={<Chat />} />

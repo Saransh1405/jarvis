@@ -97,6 +97,8 @@ class ToolContext:
     jobs: JobQueue | None = None
     google: Any | None = None  # GoogleService, when set up
     web: Any | None = None  # WebService, when set up
+    apps: Any | None = None  # AppsService, when set up
+    apps_prompt: str = ""  # what the model must know about the user's connected apps
     billing: Any | None = None  # Billing, for daily limits
     skills: Any | None = None  # Skills service
     findings: Any | None = None  # what its bots found in earlier tasks

@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from jarvis_ai.apps.catalog import App
+from jarvis_ai.tools.app_tools import app_tools
 from jarvis_ai.tools.base import Tool
 from jarvis_ai.tools.bot_tools import bot_tools
 from jarvis_ai.tools.browser_tools import browser_tools
@@ -58,8 +60,8 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.list_tools() if tool.name not in hidden]
 
 
-def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False) -> ToolRegistry:
-    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks."""
+def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, apps: tuple[App, ...] = ()) -> ToolRegistry:
+    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. apps = the ones set up on this server."""
     registry = ToolRegistry()
     registry.register(calculator_tool())
     registry.register(save_note_tool())
@@ -85,6 +87,9 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
             registry.register(tool)
     if bots:
         for tool in bot_tools():
+            registry.register(tool)
+    for app in apps:
+        for tool in app_tools(app):
             registry.register(tool)
     if browser:
         for tool in browser_tools():

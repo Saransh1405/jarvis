@@ -2,9 +2,11 @@
 
 from typing import Any
 
+from jarvis_ai.apps.catalog import title
+
 
 def describe_action(tool_name: str, arguments: dict[str, Any]) -> str:
-    lines = [f"{_words(tool_name)}?"]
+    lines = [f"{title(tool_name) or _words(tool_name)}?"]
     for key, value in arguments.items():
         if key == "plan" or value in (None, "", []):  # the lines beside a plan say what is in it
             continue

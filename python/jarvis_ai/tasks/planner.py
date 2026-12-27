@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from jarvis_ai.apps.catalog import APPS
 from jarvis_ai.orchestrator.routing import try_extract_calculator_expression
 from jarvis_ai.tasks.models import StepSpec
 from jarvis_ai.tools.base import Tool
@@ -111,7 +112,8 @@ def is_research(plan: Plan) -> bool:
     return (lookups > 1 or lookups == 1 and len(tools) > 2) and set(tools) <= {"web_search", "read_page", None}
 
 
-_RAW = frozenset({"web_search", "read_page", "search_email", "read_email", "list_calendar_events", "past_findings"})
+_RAW = frozenset({"web_search", "read_page", "search_email", "read_email", "list_calendar_events", "past_findings",
+                  *(t.name for app in APPS for t in app.tools if t.reads)})
 
 
 def with_answer(steps: list[StepSpec]) -> list[StepSpec]:

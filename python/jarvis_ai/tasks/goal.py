@@ -21,6 +21,7 @@ from jarvis_ai.bots import Bot, bot_prompt
 from jarvis_ai.browser import BROWSER_PROMPT
 from jarvis_ai.browser.providers import BrowserError
 from jarvis_ai.findings import about
+from jarvis_ai.apps.catalog import app_tool, title as app_title
 from jarvis_ai.google import GOOGLE_PROMPT
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT
@@ -55,6 +56,7 @@ from jarvis_ai.tasks.report import (
     without_repeats,
 )
 from jarvis_ai.tools.context import ToolContext
+from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.outside import OUTSIDE_END, outside_text
 from jarvis_ai.tools.web_tools import PAGE_LINKS
 from jarvis_ai.user_settings.formatting import now_local_iso
@@ -288,7 +290,7 @@ def new_goal(
     at_least = how many findings were asked for. subjects = the names to look into, each of which must be covered."""
     known = known or []
     seen = [url for line in known for url in links(line)]
-    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "page_numbers": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "found": list(seen), "other_story": [], "money": ["", ""], "about": "", "fresh": [], "missing": [],
+    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "page_numbers": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "found": list(seen), "other_story": [], "money": ["", ""], "about": "", "app_links": [], "fresh": [], "missing": [],
             "checks": 0, "refused": 0, "result": None, "stopped": None}
 
 
@@ -315,6 +317,10 @@ def describe(name: str, args: dict[str, Any]) -> str:
     if name == "send_email":
         to = args.get("to")
         return f"Email {short(', '.join(to) if isinstance(to, list) else to)}"
+    if what := app_title(name):
+        where = "/".join(short(args[k], 40) for k in ("owner", "repo") if args.get(k)) + (f"#{args['number']}" if args.get("number") else "")
+        about = where or short(args.get("query"))
+        return f"{what}: {about}" if about else what
     return name.replace("_", " ").capitalize()
 
 
@@ -355,6 +361,8 @@ def unopened_links(result: str, task: Task) -> list[str]:
     """Pages cited from a search preview alone. A preview often says something else than the page."""
     opened = {_same(str((s.arguments or {}).get("url") or "")) for s in task.steps if _opened(s)}
     invented = unknown_links(result, task.goal, task.request)
+    # The app itself said it, and a private page can't be opened anyway.
+    opened |= {_same(u) for u in task.goal.get("app_links", [])}
     return [u for u in links(result) if _same(u) not in opened and u not in invented]
 
 
@@ -547,6 +555,8 @@ class GoalRun:
                     args = await tool.prepare(args, ctx)
                 except BrowserError as exc:
                     return await self._refuse(task, label, f"Error: {exc}", tally)
+                except NotPossible as exc:
+                    return await self._refuse(task, label, str(exc), tally)
             step = await self._add(task, label, tally, tool=name, arguments=args)
             action_id = await r.ask_user(task, step, name, args)
             await r._store.update_step(
@@ -667,6 +677,9 @@ class GoalRun:
                     del goal["lists"][old]
         kept = [step.arguments["url"]] if _opened(step) else [] if step.tool in ("read_page", "browser_open") else links(output)
         goal["found"] = list(dict.fromkeys([*goal["found"], *kept]))
+        if (found := app_tool(step.tool or "")) is not None and not output.startswith("Error:"):
+            own = [u for u in links(output) if u.startswith(found[0].site)]
+            goal["app_links"] = list(dict.fromkeys([*goal["app_links"], *own]))[-URLS_LIMIT:]
         self._keep_urls(goal, links(output))
 
     @staticmethod
@@ -691,7 +704,7 @@ class GoalRun:
 
     def _items(self, task: Task, findings: list[dict[str, Any]], ctx: ToolContext) -> list[Item]:
         goal = task.goal
-        opened = {_same(str((s.arguments or {}).get("url") or "")) for s in task.steps if _opened(s)}
+        opened = {_same(str((s.arguments or {}).get("url") or "")) for s in task.steps if _opened(s)} | {_same(u) for u in goal["app_links"]}
         since = parse_day(goal["since"])
         return merge(judge(
             self._with_better_pages(goal, findings),
@@ -1276,6 +1289,7 @@ class GoalRun:
         return "\n\n".join(filter(None, [
             DEFAULT_SYSTEM_PROMPT, bot_prompt(bot, on_task=True), SYSTEM,
             GOOGLE_PROMPT if r._google is not None else "",
+            ctx.apps_prompt,
             WEB_PROMPT if r._web is not None else "",
             BROWSER_PROMPT if ctx.browser is not None else "",
             f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}",

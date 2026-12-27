@@ -1,0 +1,182 @@
+"""The apps bots can connect to. Each one is only described here: adding an app needs no code of its own.
+
+A tool is written out here, not read from the app's server, so an app can't change what a tool says it does or
+add one the user never allowed. Only what is listed here can ever be called.
+"""
+
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass(frozen=True)
+class AppAction:
+    """One line under "what it may do". default is allow, ask or never."""
+
+    id: str
+    label: str
+    default: str
+    can: str  # for the bot builder: what a bot with this can do
+    warning: str = ""
+
+
+@dataclass(frozen=True)
+class AppTool:
+    name: str
+    remote: str  # the tool's name on the app's server
+    title: str  # for the user, as in "Comment on GitHub"
+    action: str
+    description: str
+    properties: dict[str, dict[str, Any]]
+    required: tuple[str, ...] = ()
+    reads: bool = True  # False: it changes something, so it is never sent twice
+    fixed: dict[str, Any] = field(default_factory=dict)  # always sent, and not the model's to choose
+    rename: dict[str, str] = field(default_factory=dict)  # our argument name -> the server's
+    then: str = ""  # said after the answer: small models forget what they were asked to do with it
+    done: str = ""  # what the user is told when a change went through
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        return {"type": "object", "properties": self.properties, "required": list(self.required)}
+
+
+@dataclass(frozen=True)
+class App:
+    id: str
+    name: str
+    mcp_url: str
+    site: str  # links that start with this come from the app itself
+    authorize_url: str
+    token_url: str
+    actions: tuple[AppAction, ...]
+    tools: tuple[AppTool, ...]
+    account_tool: str  # says who is signed in
+    account_field: str
+    guide: str  # how to use the tools well
+    cannot: str  # for the bot builder: what people ask for that we don't do
+    mentioned: str  # pattern: the user is talking about this app
+    scope: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
+    revoke_url: str = ""  # DELETE with the app's own login and {"access_token": ...}. {client_id} is filled in
+    manage_url: str = ""  # where the user picks what we may see. {slug} is filled in
+
+
+def _text(description: str) -> dict[str, Any]:
+    return {"type": "string", "description": description}
+
+
+def _number(description: str) -> dict[str, Any]:
+    return {"type": "integer", "description": description}
+
+
+def _one_of(description: str, *values: str) -> dict[str, Any]:
+    return {"type": "string", "enum": list(values), "description": description}
+
+
+_REPO = {"owner": _text("Who owns the repository: exactly the part before the slash in owner/name"), "repo": _text("The repository's name: the part after the slash")}
+_PAGES = {"page": _number("Page, from 1"), "perPage": _number("Results on a page, at most 100")}
+_LABELS = {"type": "array", "items": {"type": "string"}, "description": "Labels to put on it"}
+_ISSUE = {"title": _text("Title"), "body": _text("Text, in Markdown"), "labels": _LABELS}
+
+GITHUB = App(
+    id="github",
+    name="GitHub",
+    mcp_url="https://api.githubcopilot.com/mcp/",
+    site="https://github.com/",
+    headers={"X-MCP-Toolsets": "context,repos,issues,pull_requests"},
+    authorize_url="https://github.com/login/oauth/authorize",
+    token_url="https://github.com/login/oauth/access_token",
+    revoke_url="https://api.github.com/applications/{client_id}/grant",
+    manage_url="https://github.com/apps/{slug}/installations/new",
+    account_tool="get_me",
+    account_field="login",
+    cannot="merge or approve pull requests, or write, change or delete code on GitHub, even with permission",
+    mentioned=r"(?i:\bgit\s?hub\b|\bpull requests?\b)",
+    guide=(
+        "When only a repository's name is known, find its owner with github_search_repositories. To review a pull request, "
+        "read its details and its diff with github_read_pull_request, and check its earlier reviews so you don't repeat one. "
+        "Post one review with everything in it, naming the file and line for each point. You can't approve or merge a pull "
+        "request or change code. If a repository can't be found, it may be private: the user can choose which repositories "
+        "you see in Apps."
+    ),
+    actions=(
+        AppAction("github_read", "See your GitHub", "allow",
+                  "see the repositories the user picked on GitHub: code, commits, issues and pull requests"),
+        AppAction("github_review", "Comment and review on GitHub", "ask",
+                  "comment on issues and pull requests and post reviews, but never approve or merge",
+                  "Something it reads on GitHub could trick it into posting under your name."),
+        AppAction("github_issues", "Create and change GitHub issues", "ask", "open, edit, label and close issues",
+                  "Something it reads on GitHub could trick it into changing an issue."),
+    ),
+    tools=(
+        AppTool("github_me", "get_me", "Look up your GitHub account", "github_read",
+                "Who the user is on GitHub. Use it for \"my\" repositories, issues or pull requests.", {}),
+        AppTool("github_search_repositories", "search_repositories", "Search GitHub repositories", "github_read",
+                "Find repositories, newest or most starred first. For the user's own, search for user:<their login>.",
+                {"query": _text("GitHub repository search, e.g. user:<login> or language:python topic:bots"),
+                 "sort": _one_of("Order", "stars", "forks", "updated"), **_PAGES}, ("query",)),
+        AppTool("github_list_pull_requests", "list_pull_requests", "List pull requests", "github_read",
+                "List a repository's pull requests with their number, title, author and dates.",
+                {**_REPO, "state": _one_of("Which ones. Default open", "open", "closed", "all"),
+                 "sort": _one_of("Order", "created", "updated"), "direction": _one_of("desc is newest first", "asc", "desc"), **_PAGES},
+                ("owner", "repo")),
+        AppTool("github_search_pull_requests", "search_pull_requests", "Search pull requests", "github_read",
+                "Find pull requests across repositories, e.g. is:open review-requested:<login>",
+                {"query": _text("GitHub pull request search"), **_PAGES}, ("query",)),
+        AppTool("github_read_pull_request", "pull_request_read", "Read a pull request", "github_read",
+                "Read one pull request. what = get: its description and state. get_diff: the changed lines. get_files: the changed "
+                "files. get_reviews, get_review_comments, get_comments: what people said. get_check_runs: whether its tests passed.",
+                {**_REPO, "number": _number("The pull request's number"),
+                 "what": _one_of("Which part", "get", "get_diff", "get_files", "get_commits", "get_reviews", "get_review_comments",
+                                 "get_comments", "get_check_runs", "get_status"), **_PAGES},
+                ("owner", "repo", "number", "what"), rename={"number": "pullNumber", "what": "method"},
+                then="If you were asked to post a review, call github_review with all of it once you have read enough. Don't write it as your answer."),
+        AppTool("github_list_issues", "list_issues", "List issues", "github_read", "List a repository's issues.",
+                {**_REPO, "state": _one_of("Which ones. Default both", "OPEN", "CLOSED"),
+                 "since": _text("Only ones changed after this ISO-8601 time"), "perPage": _PAGES["perPage"]}, ("owner", "repo")),
+        AppTool("github_search_issues", "search_issues", "Search issues", "github_read",
+                "Find issues across repositories, e.g. is:open assignee:<login>",
+                {"query": _text("GitHub issue search"), **_PAGES}, ("query",)),
+        AppTool("github_read_issue", "issue_read", "Read an issue", "github_read", "Read one issue, or its comments.",
+                {**_REPO, "number": _number("The issue's number"), "what": _one_of("Which part", "get", "get_comments", "get_labels"), **_PAGES},
+                ("owner", "repo", "number", "what"), rename={"number": "issue_number", "what": "method"}),
+        AppTool("github_read_file", "get_file_contents", "Read a file on GitHub", "github_read",
+                "Read a file, or list what is in a folder.",
+                {**_REPO, "path": _text("File or folder. Leave out for the top folder"), "ref": _text("Branch, tag or refs/pull/<number>/head")},
+                ("owner", "repo")),
+        AppTool("github_list_commits", "list_commits", "List commits", "github_read", "List a branch's commits, newest first.",
+                {**_REPO, "branch": _text("Branch. Default the main one"), "author": _text("Only by this GitHub user"),
+                 "since": _text("Only after this ISO-8601 time"), **_PAGES}, ("owner", "repo"), rename={"branch": "sha"}),
+        AppTool("github_comment", "add_issue_comment", "Comment on GitHub", "github_review",
+                "Add a comment to an issue or a pull request, under the user's name.",
+                {**_REPO, "number": _number("The issue's or pull request's number"), "body": _text("The comment, in Markdown")},
+                ("owner", "repo", "number", "body"), reads=False, rename={"number": "issue_number"}, done="Commented on GitHub"),
+        AppTool("github_review", "pull_request_review_write", "Post a review on GitHub", "github_review",
+                "Post one finished review on a pull request, under the user's name.",
+                {**_REPO, "number": _number("The pull request's number"),
+                 "verdict": _one_of("COMMENT, or REQUEST_CHANGES when it must not be merged as it is", "COMMENT", "REQUEST_CHANGES"),
+                 "body": _text("The whole review, in Markdown, with file and line for each point")},
+                ("owner", "repo", "number", "verdict", "body"), reads=False, fixed={"method": "create"},
+                rename={"number": "pullNumber", "verdict": "event"}, done="Posted a review on GitHub"),
+        AppTool("github_create_issue", "issue_write", "Create a GitHub issue", "github_issues", "Open a new issue, under the user's name.",
+                {**_REPO, **_ISSUE}, ("owner", "repo", "title"), reads=False, fixed={"method": "create"}, done="Created an issue on GitHub"),
+        AppTool("github_change_issue", "issue_write", "Change a GitHub issue", "github_issues",
+                "Edit, label, close or reopen an issue. Send only what changes. labels replaces all its labels.",
+                {**_REPO, "number": _number("The issue's number"), **_ISSUE, "state": _one_of("Close or reopen it", "open", "closed")},
+                ("owner", "repo", "number"), reads=False, fixed={"method": "update"}, rename={"number": "issue_number"},
+                done="Changed the issue on GitHub"),
+    ),
+)
+
+APPS: tuple[App, ...] = (GITHUB,)
+BY_ID = {app.id: app for app in APPS}
+_TOOLS = {tool.name: (app, tool) for app in APPS for tool in app.tools}
+
+
+def app_tool(name: str) -> tuple[App, AppTool] | None:
+    return _TOOLS.get(name)
+
+
+def title(name: str) -> str | None:
+    """How to name this tool to the user, or None when it isn't an app's."""
+    found = _TOOLS.get(name)
+    return found[1].title if found else None

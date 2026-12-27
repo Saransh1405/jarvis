@@ -11,24 +11,25 @@ import type { Connection, Resource } from "@/data/types";
 
 const NEED: Resource[] = ["connections"];
 const about = (c: Connection) =>
-  c.expired ? "Google ended the connection. Reconnect to use it again." : !c.connected ? (c.available ? APPS[c.id].about : "This server isn’t set up for it yet.") : c.read_only ? `${c.account ? `As ${c.account}. ` : ""}It can read email, but not send it.` : c.account ? `As ${c.account}` : APPS[c.id].about;
+  c.expired ? `${c.id === "github" ? "GitHub" : "Google"} ended the connection. Reconnect to use it again.` : !c.connected ? (c.available ? APPS[c.id].about : "This server isn’t set up for it yet.") : c.read_only ? `${c.account ? `As ${c.account}. ` : ""}It can read email, but not send it.` : c.account ? `As ${c.account}` : APPS[c.id].about;
 
 export default function Apps() {
   const list = useStore((s) => s.connections);
   const connect = useConnect();
   const confirm = useConfirm();
-  const bothGoogle = list.filter((c) => c.id !== "telegram" && c.connected).length === 2;
+  const isGoogle = (c: Connection) => c.id === "calendar" || c.id === "gmail";
+  const bothGoogle = list.filter((c) => isGoogle(c) && c.connected).length === 2;
 
   const remove = (c: Connection) => {
     const a = APPS[c.id];
-    const both = c.id !== "telegram" && bothGoogle;
+    const both = isGoogle(c) && bothGoogle;
     const name = both ? "Google" : a.name;
     confirm.ask({
       title: `Disconnect ${name}?`, body: both ? "Google Calendar and Gmail are connected together, so both stop. Tasks and routines that use them won’t work until you connect again." : a.lose, yes: "Disconnect", no: "Keep it",
       onYes: () => void disconnect(c.id).then((r) => {
         if (!r) return;
         if (r.revoked) toast.success(`${name} is disconnected`);
-        else toast.warning(`${name} is disconnected here`, { description: "Google didn’t confirm it. You can also remove Jarvis in your Google account.", duration: 10_000 });
+        else toast.warning(`${name} is disconnected here`, { description: `${isGoogle(c) ? "Google" : a.name} didn’t confirm it. You can also remove Jarvis in your ${isGoogle(c) ? "Google" : a.name} account.`, duration: 10_000 });
       }),
     });
   };
@@ -42,7 +43,7 @@ export default function Apps() {
             <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4 sm:p-5">
               <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-secondary"><a.icon className="size-5" aria-hidden="true" /></span>
               <div className="min-w-0 flex-1 basis-56"><h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">{a.name}{c.expired ? <Badge className="bg-destructive-soft text-destructive"><TriangleAlert aria-hidden="true" />Needs reconnecting</Badge> : c.connected && <Badge className="bg-success-soft text-success"><Check aria-hidden="true" />Connected</Badge>}</h2><p className="text-muted-foreground [overflow-wrap:anywhere]">{about(c)}</p></div>
-              <div className="flex flex-wrap items-center gap-2"><ConnectButton c={c} onClick={() => connect.ask(c.id)} />{c.connected && <Button variant="outline" size="sm" aria-label={`Disconnect ${a.name}`} onClick={() => remove(c)}>Disconnect</Button>}</div>
+              <div className="flex flex-wrap items-center gap-2"><ConnectButton c={c} onClick={() => connect.ask(c.id)} />{c.connected && !c.expired && c.manage_url && <Button asChild variant="outline" size="sm"><a href={c.manage_url} target="_blank" rel="noopener noreferrer">Choose repositories</a></Button>}{c.connected && <Button variant="outline" size="sm" aria-label={`Disconnect ${a.name}`} onClick={() => remove(c)}>Disconnect</Button>}</div>
             </li>
           );
         })}

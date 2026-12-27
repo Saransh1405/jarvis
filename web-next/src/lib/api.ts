@@ -352,6 +352,10 @@ export function toolLabel(toolName: string): string {
     read_email: "Read this email",
     wait_for_reply: "Wait for a reply",
     list_calendar_events: "Look at your calendar",
+    github_comment: "Post this comment on GitHub",
+    github_review: "Post this review on GitHub",
+    github_create_issue: "Create this GitHub issue",
+    github_change_issue: "Change this GitHub issue",
   };
   return names[toolName] ?? toolName.replace(/_/g, " ");
 }
@@ -401,6 +405,22 @@ export const finishGoogle = (code: string, state: string) =>
   request<GoogleStatus>("POST", "/api/v1/connections/google/finish", "Couldn’t finish connecting Google.", { code, state });
 export const disconnectGoogle = () =>
   request<{ revoked: boolean }>("DELETE", "/api/v1/connections/google", "Couldn’t disconnect Google.");
+
+/** Apps from python/jarvis_ai/apps/catalog.py, such as GitHub. Each comes back to /apps/<id> after signing in. */
+export type AppStatus = {
+  id: string;
+  name: string;
+  configured: boolean;
+  status: "active" | "expired" | null;
+  account: string | null;
+  manage_url: string | null; // where the user picks what Jarvis may see
+};
+const appPath = (id: string) => `/api/v1/connections/apps/${encodeURIComponent(id)}`;
+export const fetchApps = () => request<AppStatus[]>("GET", "/api/v1/connections/apps", "Couldn’t check your apps.");
+export const startApp = (id: string) => request<{ url: string }>("POST", `${appPath(id)}/start`, "Couldn’t start connecting.", {});
+export const finishApp = (id: string, code: string, state: string) =>
+  request<AppStatus>("POST", `${appPath(id)}/finish`, "Couldn’t finish connecting.", { code, state });
+export const disconnectApp = (id: string) => request<{ revoked: boolean }>("DELETE", appPath(id), "Couldn’t disconnect.");
 
 export type ModelProvider = "openai" | "anthropic" | "gemini" | "openrouter";
 export type SavedModelKey = { provider: ModelProvider; model: string; hint: string; active: boolean };

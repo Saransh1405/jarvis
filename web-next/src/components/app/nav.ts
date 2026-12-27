@@ -14,7 +14,7 @@ export const LIBRARY: NavItem[] = [
   { to: "/memory", label: "Memory", icon: BrainCircuit, key: "m", about: "What Jarvis remembers about you" },
   { to: "/files", label: "Files", icon: FileText, key: "f", about: "What your finished tasks wrote" },
   { to: "/browser", label: "Browser", icon: Globe, key: "w", about: "Watch or take over the bots’ browser" },
-  { to: "/apps", label: "Apps", icon: Blocks, key: "a", about: "Google, Telegram and other connections" },
+  { to: "/apps", label: "Apps", icon: Blocks, key: "a", about: "Google, GitHub, Telegram and other connections" },
 ];
 export const ACCOUNT: NavItem[] = [
   { to: "/usage", label: "Usage", icon: ChartNoAxesColumn, key: "u", about: "What Jarvis costs you, day by day" },

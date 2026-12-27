@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import AppCards from "../components/AppCards";
 import GoogleCard from "../components/GoogleCard";
 import { fetchTelegram, linkTelegram, SHOW_HARDCODED_UI, unlinkTelegram } from "../lib/api";
 import { useLoad, useToast } from "../lib/hooks";
@@ -86,6 +87,7 @@ export default function Apps() {
           </section>
         )}
         <GoogleCard show={show} />
+        <AppCards show={show} />
         <section className="card">
           <h2 style={{ marginBottom: 6 }}>Websites</h2>
           <p className="muted" style={{ marginBottom: 14 }}>For sites with no app to connect, your bots use a browser. You sign in yourself, and they never get your password.</p>

@@ -6,6 +6,8 @@ from typing import Any
 
 import asyncpg
 
+from jarvis_ai.apps.catalog import app_tool
+
 logger = logging.getLogger(__name__)
 
 _RESULT_LOG_MAX = 240
@@ -35,13 +37,14 @@ _PRIVATE_ARGS = {"body", "description", "fields", "filled_in", "left_empty", "bo
 
 
 def redact(tool_name: str, arguments: dict[str, Any], result: str) -> tuple[dict[str, Any], str]:
-    """Keep mail, calendar and web page content out of the logs; who, when and errors stay."""
-    if tool_name not in _PRIVATE_RESULTS and tool_name != "send_email":
+    """Keep mail, calendar, connected app and web page content out of the logs; who, when and errors stay."""
+    private = tool_name in _PRIVATE_RESULTS or app_tool(tool_name) is not None
+    if not private and tool_name != "send_email":
         return arguments, result
     args = {
         k: f"[{len(str(v))} characters]" if k in _PRIVATE_ARGS else v for k, v in arguments.items()
     }
-    if tool_name in _PRIVATE_RESULTS and not result.startswith("Error:"):
+    if private and not result.startswith("Error:"):
         result = f"[{len(result)} characters, not logged]"
     return args, result
 

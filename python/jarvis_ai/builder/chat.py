@@ -128,9 +128,10 @@ def _both(before: str, after: str) -> str:
 
 
 class BotChat:
-    def __init__(self, bots, skills, *, user_settings, google=None, browsers=None, web=None, billing=None) -> None:
+    def __init__(self, bots, skills, *, user_settings, google=None, browsers=None, web=None, billing=None, apps=None) -> None:
         self._bots, self._skills, self._settings = bots, skills, user_settings
-        self._services = {"google": google, "browsers": browsers, "web": web, "billing": billing}
+        self._services = {"google": google, "browsers": browsers, "web": web, "billing": billing, "apps": apps}
+        self._apps = apps.apps if apps is not None else ()
 
     async def _now(self, user_id: str) -> str:
         zone = (await self._settings.get(user_id)).timezone or "UTC"
@@ -264,7 +265,7 @@ class BotChat:
             raise NotPossible(f"Nothing is changed yet. Ask the user: {question}")
 
         shown: dict[str, str] = {}
-        notes = _limits([], wish, set())
+        notes = _limits([], wish, set(), self._apps)
         fields = self._bot_fields(bot, data, wish, shown, notes)
         rules = self._stricter(bot, data.get("permissions"), shown, notes)
         after = {**bot.rules, **rules}
@@ -371,7 +372,7 @@ class BotChat:
             entries = [e for e in entries if len(e.split()) > 6 or not _TIMING.search(e)]
         if feedback := "\n".join(e for e in entries if not _MAILING.search(e)):
             try:
-                made = await improve(llm, instructions=skill.instructions, steps=skill.steps, feedback=feedback, result="", rules=rules)
+                made = await improve(llm, instructions=skill.instructions, steps=skill.steps, feedback=feedback, result="", rules=rules, apps=self._apps)
             except DraftError as exc:
                 notes.append(str(exc))
             else:

@@ -14,6 +14,7 @@ from typing import Any
 from openai import RateLimitError
 
 from jarvis_ai.actions.models import PendingActionRecord
+from jarvis_ai.apps.catalog import app_tool, title as app_title
 from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
 from jarvis_ai.browser import BROWSER_PROMPT
 from jarvis_ai.google import GOOGLE_PROMPT
@@ -50,6 +51,7 @@ from jarvis_ai.tasks.planner import (
     with_answer,
 )
 from jarvis_ai.tasks.watch import FIRST_CHECK, REPLY_ASK, WAIT_TOOL, wait_ask
+from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.dates import period_start
@@ -119,6 +121,8 @@ def tool_error(output: str) -> str | None:
 
 
 def source_label(tool_name: str) -> str:
+    if (found := app_tool(tool_name)) is not None:
+        return f"Your {found[0].name}"
     return _SOURCE_LABELS.get(tool_name, tool_name.replace("_", " ").capitalize())
 
 
@@ -182,6 +186,7 @@ class TaskRunner:
         memory=None,
         jobs=None,
         google=None,
+        apps=None,
         model_keys=None,
         web=None,
         billing=None,
@@ -205,6 +210,7 @@ class TaskRunner:
         self._memory = memory
         self._jobs = jobs
         self._google = google
+        self._apps = apps
         self._model_keys = model_keys
         self._web = web
         self._billing = billing
@@ -335,7 +341,7 @@ class TaskRunner:
                 if record.tool_name == "browser_submit"
                 else "Stopped at the part you had to do on the website."
                 if record.tool_name == "browser_hand_over"
-                else f"Stopped. You said no to {record.tool_name.replace('_', ' ')}."
+                else f"Stopped. You said no to “{app_title(record.tool_name) or record.tool_name.replace('_', ' ')}”."
             ),
             finished_at=_now(),
         )
@@ -471,12 +477,19 @@ class TaskRunner:
         """None when the tool answered with an error."""
         name = step.tool or ""
         args = step.arguments or {}
+        if name in ctx.hidden:  # it was planned, and then the app was disconnected
+            return None
         decision = self._policy.evaluate(self._registry.get(name), name, task.user_id, ctx.rules)
         if decision == PolicyDecision.DENY:
             return StepOutcome("failed", f"I'm not allowed to {name.replace('_', ' ')}. You can change that in Bots.")
         if decision == PolicyDecision.NEEDS_CONFIRM:
             if self._pending is None:
                 return StepOutcome("failed", "This step needs your approval, but approvals are not set up.")
+            if app_tool(name) is not None and (tool := self._registry.get(name)) is not None and tool.prepare is not None:
+                try:
+                    args = await tool.prepare(args, ctx)
+                except NotPossible:
+                    return None
             action_id = await TaskActions(self._pending, task.id).create(
                 user_id=task.user_id,
                 tool_call_id=f"task_{step.id}",
@@ -601,6 +614,8 @@ class TaskRunner:
         sections.extend(filter(None, [await self._about(task, ctx)]))
         if self._google is not None:
             sections.append(GOOGLE_PROMPT)
+        if ctx.apps_prompt:
+            sections.append(ctx.apps_prompt)
         if self._web is not None:
             sections.append(WEB_PROMPT)
         if ctx.browser is not None:
@@ -673,9 +688,12 @@ class TaskRunner:
                 timezone_name = (await self._user_settings.get(user_id)).timezone or "UTC"
             except Exception:
                 logger.warning("could not load settings for task user %s", user_id)
+        not_connected, apps_prompt = await self._apps.for_bot(user_id, bot.rules) if self._apps is not None else (frozenset(), "")
         return ToolContext(
             user_id=user_id,
             timezone=timezone_name,
+            apps=self._apps,
+            apps_prompt=apps_prompt,
             notes=self._notes,
             reminders=self._reminders,
             memory=self._memory.for_bot(bot.scope) if bot.scope and self._memory is not None else self._memory,
@@ -687,7 +705,7 @@ class TaskRunner:
             findings=self._findings,
             bot_scope=bot.scope,
             rules=bot.rules,
-            hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task),
+            hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task) | not_connected,
             browser=browser,
             task_id=task.id,
             task_text=task.request,

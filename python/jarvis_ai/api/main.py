@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.actions.repository import PendingActionsRepository
+from jarvis_ai.apps import build_apps
+from jarvis_ai.apps.routes import router as apps_router
 from jarvis_ai.billing import build_billing
 from jarvis_ai.browser import build_browsers
 from jarvis_ai.browser.routes import router as browser_router
@@ -89,6 +91,7 @@ async def lifespan(app: FastAPI):
         await run_migrations(pool)
         meter = PostgresUsageMeter(pool)
     google = build_google(settings, pool)
+    apps = build_apps(settings, pool)
     model_keys = build_model_keys(settings, pool, meter)
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
@@ -133,6 +136,7 @@ async def lifespan(app: FastAPI):
     app.state.db_pool = pool
     app.state.settings = settings
     app.state.google = google
+    app.state.apps = apps
     app.state.model_keys = model_keys
     app.state.billing = billing
     app.state.browsers = browsers
@@ -160,8 +164,10 @@ async def lifespan(app: FastAPI):
         findings=findings,
         browsers=browsers,
         bot_chat=BotChat(
-            bots, skills, user_settings=user_settings, google=google, browsers=browsers, web=web, billing=billing
+            bots, skills, user_settings=user_settings, google=google, browsers=browsers, web=web, billing=billing,
+            apps=apps,
         ),
+        apps=apps,
     )
     task_runner = build_task_runner(
         settings,
@@ -183,6 +189,7 @@ async def lifespan(app: FastAPI):
         skills=skills,
         findings=findings,
         browsers=browsers,
+        apps=apps,
     )
     # With a database the job worker runs tasks; without one they run in this process.
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
@@ -213,6 +220,8 @@ async def lifespan(app: FastAPI):
         await telegram_client.aclose()
     if google is not None:
         await google.aclose()
+    if apps is not None:
+        await apps.aclose()
     if web is not None:
         await web.aclose()
     if browsers is not None:
@@ -229,6 +238,7 @@ app.include_router(usage_router)
 app.include_router(reminders_router)
 app.include_router(tasks_router)
 app.include_router(google_router)
+app.include_router(apps_router)
 app.include_router(model_keys_router)
 app.include_router(billing_router)
 app.include_router(bots_router)

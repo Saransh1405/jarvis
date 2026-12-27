@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from jarvis_ai.apps.catalog import APPS
+
 ALLOW, ASK, NEVER = "allow", "ask", "never"
 
 
@@ -27,6 +29,9 @@ ACTIONS = (
                                                "browser_hand_over"), ALLOW,
            warning="A website could trick it into typing something private. Before it sends or books, it asks."),
     Action("browser_submit", "Send, buy or book on websites", ("browser_submit",), ASK, locked=True),
+    # One set for each app that can be connected, from apps/catalog.py.
+    *(Action(a.id, a.label, tuple(t.name for t in app.tools if t.action == a.id), a.default, warning=a.warning)
+      for app in APPS for a in app.actions),
     Action("set_reminders", "Set reminders", ("set_reminder",), ASK),
     Action("cancel_reminders", "Cancel reminders", ("cancel_reminder",), ASK),
     Action("save_notes", "Save notes", ("save_note",), ASK),

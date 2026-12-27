@@ -42,7 +42,15 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     # A page of the web app. Must match the redirect URI in Google Cloud exactly.
     google_redirect_uri: str = "http://localhost:5173/apps/google"
-    # Encrypts saved Google access and users' own AI keys. Changing it makes both unreadable.
+    # GitHub, through a GitHub App. Off until the client id, secret and encryption key are set; see docs/GitHub_Setup.md.
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    # A page of the web app. Must match the callback URL in the GitHub App exactly.
+    github_redirect_uri: str = "http://localhost:5173/apps/github"
+    # The end of the app's address, github.com/apps/<slug>, for the link where users pick repositories.
+    github_app_slug: str = ""
+
+    # Encrypts saved Google and app access and users' own AI keys. Changing it makes them unreadable.
     token_encryption_key: str = ""
 
     # Web search. Off until a provider is chosen: searxng (your own server) or serper (serper.dev).

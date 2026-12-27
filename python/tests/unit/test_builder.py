@@ -51,7 +51,8 @@ def test_a_good_setup_is_read() -> None:
 
 def test_only_what_the_job_needs_is_open_and_nothing_is_always_allowed() -> None:
     d = read(MARKET)
-    assert set(d.rules) == {"send_email", "read_email", "add_events", "read_calendar", "browser", "browser_submit"}
+    assert set(d.rules) == {"send_email", "read_email", "add_events", "read_calendar", "browser", "browser_submit",
+                            "github_read", "github_review", "github_issues"}
     assert set(d.rules.values()) == {"never"}
     booking = read(MARKET | {"needs": ["browser_submit", "send_email", "made_up"], "rules": {"send_email": "allow"}})
     assert not {"browser", "browser_submit", "send_email"} & set(booking.rules)

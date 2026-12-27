@@ -12,6 +12,7 @@ from jarvis_ai.config.settings import Settings
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
 from jarvis_ai.findings import findings_store
+from jarvis_ai.apps import build_apps
 from jarvis_ai.google import build_google
 from jarvis_ai.conversations.repository import ConversationsRepository
 from jarvis_ai.jobs.memory_extract import (
@@ -51,6 +52,7 @@ async def _loop() -> None:
     pending = PendingActionsRepository(pool)
     meter = PostgresUsageMeter(pool)
     google = build_google(settings, pool)
+    apps = build_apps(settings, pool)
     model_keys = build_model_keys(settings, pool, meter)
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
@@ -67,7 +69,7 @@ async def _loop() -> None:
     )
     task_handlers = _task_handlers(
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-        bots, skills, browsers,
+        bots, skills, browsers, apps,
     )
     watcher = ReplyWatcher(
         TasksRepository(pool),
@@ -134,6 +136,8 @@ async def _loop() -> None:
             await stack.telegram_client.aclose()
         if google is not None:
             await google.aclose()
+        if apps is not None:
+            await apps.aclose()
         if web is not None:
             await web.aclose()
         await billing.aclose()
@@ -142,7 +146,7 @@ async def _loop() -> None:
 
 def _task_handlers(
     settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-    bots, skills, browsers,
+    bots, skills, browsers, apps,
 ) -> dict:
     planner = stack.briefs._llm
     if planner is None:
@@ -169,6 +173,7 @@ def _task_handlers(
         skills=skills,
         findings=findings_store(pool),
         browsers=browsers,
+        apps=apps,
     )
     skills.tasks = TaskService(tasks, runner, pending, JobDispatcher(stack.jobs), billing, bots)
     return {TASK_JOB_KIND: TaskRunHandler(runner)}

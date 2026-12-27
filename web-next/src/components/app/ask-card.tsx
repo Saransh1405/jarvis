@@ -18,6 +18,10 @@ const KNOWN: Record<string, Words> = {
   [REPLY]: { title: "The reply is here", yes: "Mark as done", no: "", done: "Marked as done", not: "" },
   create_bot: { title: "Create this bot?", yes: "Create bot", no: "Don’t create", done: "Bot created", not: "No bot was created" },
   change_bot: { title: "Save these changes?", yes: "Save changes", no: "Don’t save", done: "Changes saved", not: "Nothing was changed" },
+  github_comment: { title: "Post this comment on GitHub?", yes: "Post comment", no: "Don’t post", done: "Comment approved", not: "The comment wasn’t posted" },
+  github_review: { title: "Post this review on GitHub?", yes: "Post review", no: "Don’t post", done: "Review approved", not: "The review wasn’t posted" },
+  github_create_issue: { title: "Create this GitHub issue?", yes: "Create issue", no: "Don’t create", done: "Issue approved", not: "No issue was created" },
+  github_change_issue: { title: "Change this GitHub issue?", yes: "Change issue", no: "Don’t change", done: "Change approved", not: "The issue wasn’t changed" },
   browser_submit: { title: "Press this button on the website?", yes: "Press it", no: "Don’t press it", done: "Approved. Carrying on", not: "Nothing was pressed" },
 };
 /** The words for a request. The button always says what will happen. */

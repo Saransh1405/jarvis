@@ -1,0 +1,142 @@
+"""Where app connections and in-progress sign-ins are kept."""
+
+import asyncio
+from collections import defaultdict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+
+import asyncpg
+
+
+@dataclass(frozen=True)
+class AppConnection:
+    user_id: str
+    app: str
+    account: str
+    tokens_enc: str
+    status: str = "active"  # active | expired
+
+
+@dataclass(frozen=True)
+class AppSignIn:
+    state_hash: str
+    user_id: str
+    app: str
+    code_verifier: str
+    expires_at: datetime
+
+
+class Held:
+    """A connection nobody else can change until we let go. Set tokens_enc or expired to change it."""
+
+    def __init__(self, conn: AppConnection | None) -> None:
+        self.conn = conn
+        self.tokens_enc: str | None = None
+        self.expired = False
+
+    def changed(self) -> AppConnection | None:
+        if self.conn is None or (self.tokens_enc is None and not self.expired):
+            return None
+        return replace(self.conn, tokens_enc=self.tokens_enc or self.conn.tokens_enc, status="expired" if self.expired else "active")
+
+
+class InMemoryAppsStore:
+    def __init__(self) -> None:
+        self.connections: dict[tuple[str, str], AppConnection] = {}
+        self.sign_ins: dict[str, AppSignIn] = {}
+        self._locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    async def get(self, user_id: str, app: str) -> AppConnection | None:
+        return self.connections.get((user_id, app))
+
+    async def list(self, user_id: str) -> list[AppConnection]:
+        return [c for c in self.connections.values() if c.user_id == user_id]
+
+    async def save(self, conn: AppConnection) -> None:
+        self.connections[(conn.user_id, conn.app)] = conn
+
+    @asynccontextmanager
+    async def hold(self, user_id: str, app: str) -> AsyncIterator[Held]:
+        async with self._locks[(user_id, app)]:
+            held = Held(self.connections.get((user_id, app)))
+            yield held
+            if (new := held.changed()) is not None:
+                self.connections[(user_id, app)] = new
+
+    async def delete(self, user_id: str, app: str) -> None:
+        self.connections.pop((user_id, app), None)
+
+    async def add_sign_in(self, sign_in: AppSignIn) -> None:
+        self.sign_ins[sign_in.state_hash] = sign_in
+
+    async def take_sign_in(self, state_hash: str, user_id: str, app: str) -> AppSignIn | None:
+        found = self.sign_ins.get(state_hash)
+        if found is None or (found.user_id, found.app) != (user_id, app):
+            return None
+        del self.sign_ins[state_hash]
+        return found if found.expires_at > datetime.now(timezone.utc) else None
+
+
+_COLUMNS = "user_id, app, account, tokens_enc, status"
+
+
+class AppsRepository:
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self._pool = pool
+
+    async def get(self, user_id: str, app: str) -> AppConnection | None:
+        row = await self._pool.fetchrow(f"SELECT {_COLUMNS} FROM app_connections WHERE user_id = $1 AND app = $2", user_id, app)
+        return AppConnection(**dict(row)) if row is not None else None
+
+    async def list(self, user_id: str) -> list[AppConnection]:
+        rows = await self._pool.fetch(f"SELECT {_COLUMNS} FROM app_connections WHERE user_id = $1", user_id)
+        return [AppConnection(**dict(row)) for row in rows]
+
+    async def save(self, conn: AppConnection) -> None:
+        await self._pool.execute(
+            """
+            INSERT INTO app_connections (user_id, app, account, tokens_enc, status) VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (user_id, app) DO UPDATE SET
+                account = EXCLUDED.account, tokens_enc = EXCLUDED.tokens_enc, status = EXCLUDED.status, updated_at = NOW()
+            """,
+            conn.user_id, conn.app, conn.account, conn.tokens_enc, conn.status,
+        )
+
+    @asynccontextmanager
+    async def hold(self, user_id: str, app: str) -> AsyncIterator[Held]:
+        """The web server and the job worker both renew access, and a renewal works only once, so they take turns."""
+        async with self._pool.acquire() as db, db.transaction():
+            row = await db.fetchrow(
+                f"SELECT {_COLUMNS} FROM app_connections WHERE user_id = $1 AND app = $2 FOR UPDATE", user_id, app
+            )
+            held = Held(AppConnection(**dict(row)) if row is not None else None)
+            yield held
+            if (new := held.changed()) is not None:
+                await db.execute(
+                    "UPDATE app_connections SET tokens_enc = $3, status = $4, updated_at = NOW() WHERE user_id = $1 AND app = $2",
+                    user_id, app, new.tokens_enc, new.status,
+                )
+
+    async def delete(self, user_id: str, app: str) -> None:
+        await self._pool.execute("DELETE FROM app_connections WHERE user_id = $1 AND app = $2", user_id, app)
+
+    async def add_sign_in(self, sign_in: AppSignIn) -> None:
+        await self._pool.execute("DELETE FROM app_sign_ins WHERE expires_at < NOW()")
+        await self._pool.execute(
+            "INSERT INTO app_sign_ins (state_hash, user_id, app, code_verifier, expires_at) VALUES ($1, $2, $3, $4, $5)",
+            sign_in.state_hash, sign_in.user_id, sign_in.app, sign_in.code_verifier, sign_in.expires_at,
+        )
+
+    async def take_sign_in(self, state_hash: str, user_id: str, app: str) -> AppSignIn | None:
+        row = await self._pool.fetchrow(
+            """
+            DELETE FROM app_sign_ins WHERE state_hash = $1 AND user_id = $2 AND app = $3
+            RETURNING state_hash, user_id, app, code_verifier, expires_at
+            """,
+            state_hash, user_id, app,
+        )
+        if row is None or row["expires_at"] <= datetime.now(timezone.utc):
+            return None
+        return AppSignIn(**dict(row))
