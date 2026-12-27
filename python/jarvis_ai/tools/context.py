@@ -99,6 +99,7 @@ class ToolContext:
     web: Any | None = None  # WebService, when set up
     apps: Any | None = None  # AppsService, when set up
     apps_prompt: str = ""  # what the model must know about the user's connected apps
+    apps_to_open: dict[str, Any] = field(default_factory=dict)  # the main chat's connected apps, a Brief by id: their tools wait for open_app
     billing: Any | None = None  # Billing, for daily limits
     skills: Any | None = None  # Skills service
     findings: Any | None = None  # what its bots found in earlier tasks

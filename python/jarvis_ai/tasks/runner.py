@@ -688,12 +688,12 @@ class TaskRunner:
                 timezone_name = (await self._user_settings.get(user_id)).timezone or "UTC"
             except Exception:
                 logger.warning("could not load settings for task user %s", user_id)
-        not_connected, apps_prompt = await self._apps.for_bot(user_id, bot.rules) if self._apps is not None else (frozenset(), "")
+        mine = await self._apps.for_bot(user_id, bot.rules) if self._apps is not None else None
         return ToolContext(
             user_id=user_id,
             timezone=timezone_name,
             apps=self._apps,
-            apps_prompt=apps_prompt,
+            apps_prompt=mine.prompt if mine else "",
             notes=self._notes,
             reminders=self._reminders,
             memory=self._memory.for_bot(bot.scope) if bot.scope and self._memory is not None else self._memory,
@@ -705,7 +705,7 @@ class TaskRunner:
             findings=self._findings,
             bot_scope=bot.scope,
             rules=bot.rules,
-            hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task) | not_connected,
+            hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task) | (mine.hidden if mine else frozenset()),
             browser=browser,
             task_id=task.id,
             task_text=task.request,

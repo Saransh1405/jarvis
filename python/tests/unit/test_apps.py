@@ -16,12 +16,13 @@ from jarvis_ai.actions.describe import describe_action
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.api.main import app as api
 from jarvis_ai.apps import AppError, AppLogin, AppsService, build_apps
-from jarvis_ai.apps.catalog import APPS, GITHUB, NOTION, App, AppAction, AppTool
+from jarvis_ai.apps.catalog import APPS, GITHUB, LINEAR, NOTION, App, AppAction, AppTool
 from jarvis_ai.apps.check import differences
 from jarvis_ai.apps.store import InMemoryAppsStore
 from jarvis_ai.builder.draft import Can, read_draft, system_for, what_it_can
 from jarvis_ai.builder.improve import read_improved
 from jarvis_ai.bots import Bot
+from jarvis_ai.conversations.memory import InMemoryConversationsStore
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
 from jarvis_ai.observability.tool_log import redact
@@ -335,13 +336,13 @@ def test_words_and_logs() -> None:
 
 @pytest.mark.asyncio
 async def test_a_bot_only_knows_the_apps_it_may_use(w) -> None:
-    hidden, about = await w.apps.for_bot(USER, {})
-    assert "github_me" in hidden and "hasn't connected GitHub" in about
+    mine = await w.apps.for_bot(USER, {})
+    assert "github_me" in mine.hidden and "hasn't connected GitHub" in mine.prompt
     await w.connect()
-    hidden, about = await w.apps.for_bot(USER, {})
-    assert not hidden and "octocat" in about
+    mine = await w.apps.for_bot(USER, {})
+    assert not mine.hidden and "octocat" in mine.prompt
     never = {a.id: "never" for a in GITHUB.actions}
-    assert (await w.apps.for_bot(USER, never))[1] == ""
+    assert (await w.apps.for_bot(USER, never)).prompt == ""
     assert "github_review" in policy_rules.never(never)
 
 
@@ -361,6 +362,57 @@ async def test_chat_reads_at_once_and_asks_before_posting(w) -> None:
     assert [name for name, _ in w.hub.calls] == ["pull_request_read"]  # an approval that can't work is never shown
     done = await chat.approve_action(asked["pending_action"]["action_id"], USER)
     assert done["message"] == "Posted." and w.hub.calls[-1][0] == "pull_request_review_write"
+
+
+class Watching(ScriptedLLM):
+    """Remembers which tools each call was offered, and the system prompt."""
+
+    def __init__(self, turns) -> None:
+        super().__init__(turns)
+        self.offered, self.prompts = [], []
+
+    async def agent_turn(self, messages, tools):
+        self.offered.append({t["function"]["name"] for t in tools})
+        self.prompts.append(messages[0]["content"])
+        return await super().agent_turn(messages, tools)
+
+
+@pytest.mark.asyncio
+async def test_the_main_chat_opens_an_app_only_when_it_is_needed(w) -> None:
+    await w.connect()
+    chat = lambda llm: Orchestrator(llm=llm, pending_actions=InMemoryPendingActionsStore(), apps=w.apps, conversations=talks)
+    talks = InMemoryConversationsStore()
+
+    llm = Watching([AgentTurn(text="Hello.")])
+    first = await chat(llm).chat("hello", user_id=USER)
+    assert "open_app" in llm.offered[0] and not any(t.startswith("github_") for t in llm.offered[0])
+    assert "- github: GitHub." in llm.prompts[0] and "octocat" not in llm.prompts[0]
+
+    llm = Watching([
+        AgentTurn(tool_calls=[ToolCall(id="1", name="open_app", arguments={"app": "github"})]),
+        AgentTurn(text="Which repository?"),
+    ])
+    await chat(llm).chat("what is waiting for my review?", first["conversation_id"], USER)
+    assert "github_me" not in llm.offered[0] and "github_me" in llm.offered[1] and "open_app" not in llm.offered[1]
+
+    llm = Watching([AgentTurn(text="Looking.")])  # still open for the answer
+    await chat(llm).chat("the site one", first["conversation_id"], USER)
+    assert "github_me" in llm.offered[0] and "octocat" in llm.prompts[0]
+
+    for _ in range(3):
+        llm = Watching([AgentTurn(text="Sure.")])
+        await chat(llm).chat("thanks", first["conversation_id"], USER)
+    assert "github_me" not in llm.offered[0]
+
+    llm = Watching([AgentTurn(text="Looking.")])
+    await chat(llm).chat("check my github", user_id=USER)
+    assert "github_me" in llm.offered[0] and "octocat" in llm.prompts[0]
+
+
+def test_only_a_connected_app_opens() -> None:
+    registry = build_default_registry(apps=(GITHUB,))
+    assert "isn't connected" in registry.get("open_app").run({"app": "github"}, ToolContext(user_id=USER))
+    assert registry.get("open_app") and build_default_registry(apps=(GITHUB,), tasks=True).get("open_app") is None
 
 
 # ---------- the bot builder ----------
@@ -387,8 +439,8 @@ def test_without_the_app_the_builder_says_so() -> None:
     made = _read(Can())
     assert made.limits[0].startswith("It can’t connect to GitHub yet.") and made.rules["github_review"] == "never"
     without, with_it = system_for(()), system_for((GITHUB,))
-    assert "Slack, GitHub, Notion, Instagram" in without and "github_read" not in without
-    assert "Slack, Notion, Instagram" in with_it and "- github_review: comment" in with_it and "browser_submit, github_read" in with_it
+    assert "Slack, GitHub, Notion, Linear, Instagram" in without and "github_read" not in without
+    assert "Slack, Notion, Linear, Instagram" in with_it and "- github_review: comment" in with_it and "browser_submit, github_read" in with_it
     assert "- merge or approve pull requests" in with_it and "merge or approve" not in without
     assert not any(word in text for text in (without, with_it) for word in ("NOT_YET", "APP_NEEDS", "APPS-", "APPS_CANNOT"))
 
@@ -609,6 +661,54 @@ async def test_notion_asks_by_name_and_sends_the_servers_shape() -> None:
         await ask("notion_comment", {"page_id": "8", "text": "Hi"})
     with pytest.raises(NotPossible, match="must be a object"):
         await ask("notion_set_values", {"page_id": "7", "values": "Done"})
+
+
+@pytest.mark.asyncio
+async def test_linear_sends_its_own_names() -> None:
+    sent = []
+
+    async def hub(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/register":
+            return httpx.Response(201, json={"client_id": "l1"})
+        if req.url.path == "/token":
+            return httpx.Response(200, json={"access_token": "at", "refresh_token": "rt", "expires_in": 3600})
+        msg = json.loads(req.content)
+        if "id" not in msg:
+            return httpx.Response(202)
+        result: dict = {}
+        if msg["method"] == "tools/call":
+            sent.append((msg["params"]["name"], msg["params"]["arguments"]))
+            name, args = sent[-1]
+            text = "issue:\n id: real-1\n title: Login fails\n identifier: ENG-1"
+            if name == "GetCurrentUser":
+                text = "user:\n id: u-1\n name: Ann\n email: ann@example.com"
+            elif name == "RetrieveEntities":
+                about = {"ENG-1": "title: Login fails", "u-1": "name: Ann"}.get(asked := args["entities"][0]["id"])
+                text = f"entities:\n -\n  id: {'real-1' if asked == 'ENG-1' else asked}\n  type: Issue\n  {about}\n  project: null\n  description: |\n   title: not this" if about else "entities: []"
+            result = {"content": [{"type": "text", "text": text}]}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": msg["id"], "result": result})
+
+    apps = AppsService(InMemoryAppsStore(), {}, encryption_key=Fernet.generate_key().decode(), web_app_url="https://jarvis.example",
+                       http=httpx.AsyncClient(transport=httpx.MockTransport(hub)))
+    asked = parse_qs(urlparse(await apps.start(USER, LINEAR)).query)
+    assert asked["scope"] == ["read write"]
+    assert (await apps.finish(USER, LINEAR, "good", asked["state"][0]))["account"] == "ann@example.com"
+    assert sent.pop()[0] == "GetCurrentUser"
+    registry, ctx = build_default_registry(apps=apps.apps), ToolContext(user_id=USER, apps=apps)
+    change = registry.get("linear_change_issue")
+    shown = await change.prepare({"issue": "ENG-1", "status": "Done", "due": "2026-12-31", "assignee_id": "u-1"}, ctx)
+    assert (shown["issue"], shown["current_title"], shown["assigned_to"]) == ("ENG-1", "Login fails", "Ann")
+    said = await registry.run("linear_change_issue", shown, ctx)
+    assert sent[-1] == ("UpdateIssue", {"issue": {"id": "real-1"}, "state": {"name": "Done"}, "dueDate": {"date": "2026-12-31"}, "assignee": {"id": "u-1"}})
+    assert said == "Changed the issue in Linear: ENG-1"
+    with pytest.raises(NotPossible, match="no issue ENG-99"):
+        await change.prepare({"issue": "ENG-99", "status": "Done"}, ctx)
+    with pytest.raises(NotPossible, match="no team Web"):
+        await registry.get("linear_create_issue").prepare({"title": "x", "team_id": "Web"}, ctx)
+    await registry.run("linear_find", {"query": "login", "kind": "Issue"}, ctx)
+    assert sent[-1] == ("SearchEntities", {"queries": ["login"], "entityType": "Issue"})
+    await registry.run("linear_list_issues", {"assignee": "current"}, ctx)
+    assert sent[-1] == ("ListIssues", {"filter": {"assignee": {"$is": "current"}}, "view": {"type": "All"}, "orderBy": "updatedAt"})
 
 
 def test_the_check_finds_what_would_fail() -> None:

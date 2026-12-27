@@ -3,7 +3,7 @@
 from typing import Any
 
 from jarvis_ai.apps.catalog import App
-from jarvis_ai.tools.app_tools import app_tools
+from jarvis_ai.tools.app_tools import app_tools, open_app_tool
 from jarvis_ai.tools.base import Tool
 from jarvis_ai.tools.bot_tools import bot_tools
 from jarvis_ai.tools.browser_tools import browser_tools
@@ -88,6 +88,8 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
     if bots:
         for tool in bot_tools():
             registry.register(tool)
+    if apps and not tasks:
+        registry.register(open_app_tool(apps))
     for app in apps:
         for tool in app_tools(app):
             registry.register(tool)

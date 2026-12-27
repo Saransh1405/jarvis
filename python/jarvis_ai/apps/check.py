@@ -19,6 +19,7 @@ def differences(app: App, real: list[dict[str, Any]]) -> list[str]:
     """What would fail, in plain words. An empty list means every name matches."""
     found = {t.get("name"): t.get("inputSchema") or {} for t in real}
     wrong = [f"{app.account_tool}: the server has no such tool"] if app.account_tool not in found else []
+    wrong += [f"{name}: the server has no such tool" for name in sorted({n.remote for t in app.tools for n in t.about} - {*found, *(t.remote for t in app.tools)})]
     for tool in app.tools:
         if tool.remote not in found:
             wrong.append(f"{tool.name}: the server has no tool {tool.remote}")

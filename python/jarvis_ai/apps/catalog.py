@@ -37,8 +37,10 @@ class Named:
     arg: str  # our argument with the id
     show: str  # what to call the name, as in "page"
     remote: str  # the server's tool that opens it
-    remote_arg: str
-    field: str  # where the name is in the answer
+    remote_arg: str  # where that tool wants the id. Dots as in AppTool.rename
+    name: str  # where the name is in the answer
+    fixed: dict[str, Any] = field(default_factory=dict)
+    real_id: str = ""  # the user and the model write a short key, such as ENG-12, but changes need the id in this place of the answer. Also: refuse when there is no such thing
 
 
 @dataclass(frozen=True)
@@ -53,9 +55,10 @@ class AppTool:
     reads: bool = True  # False: it changes something, so it is never sent twice
     fixed: dict[str, Any] = field(default_factory=dict)  # always sent, and not the model's to choose. Dots as in rename
     rename: dict[str, str] = field(default_factory=dict)  # our argument name -> the server's; "pages.0.content" puts it inside a list
-    about: "Named | None" = None
+    about: "tuple[Named, ...]" = ()
     then: str = ""  # said after the answer: small models forget what they were asked to do with it
     done: str = ""  # what the user is told when a change went through
+    key: str = ""  # where the answer has the short name people use for it, such as ENG-12, to report when it is done
     ask: Ask | None = None  # every tool that changes something has one
 
     @property
@@ -74,6 +77,7 @@ class App:
     actions: tuple[AppAction, ...]
     tools: tuple[AppTool, ...]
     account_tool: str  # says who is signed in
+    account_args: dict[str, Any] = field(default_factory=dict, kw_only=True)  # what account_tool must be sent
     account_field: tuple[str, ...]  # where the name is in its answer, such as user.email. The first one that isn't empty
     guide: str  # how to use the tools well
     cannot: str  # for the bot builder: what people ask for that we don't do
@@ -271,38 +275,129 @@ NOTION = App(
                 {"title": _text("Title"), "content": _text("Text, in Markdown, without the title"),
                  "page_id": _text("The id of the page to put it under. Leave out for a private page")}, ("title", "content"), reads=False,
                 rename={"title": "pages.0.properties.title", "content": "pages.0.content", "page_id": "parent.page_id"},
-                about=Named("page_id", "under", "notion-fetch", "id", "title"), done="Created a page in Notion",
+                about=(Named("page_id", "under", "notion-fetch", "id", "title"),), done="Created a page in Notion",
                 ask=Ask("Create this page in Notion?", "Create page", "Don’t create", "Page approved", "No page was created")),
         AppTool("notion_add_row", "notion-create-pages", "Add to a Notion database", "notion_write", "Add one row to a database.",
                 {"data_source": _text("The data source's id, starting with collection://, from notion_read"), "values": _VALUES,
                  "content": _text("Text for the row's own page, in Markdown")}, ("data_source", "values"), reads=False,
                 rename={"data_source": "parent.data_source_id", "values": "pages.0.properties", "content": "pages.0.content"},
-                about=Named("data_source", "database", "notion-fetch", "id", "title"), done="Added a row in Notion",
+                about=(Named("data_source", "database", "notion-fetch", "id", "title"),), done="Added a row in Notion",
                 ask=Ask("Add this to your Notion database?", "Add it", "Don’t add", "Row approved", "Nothing was added")),
         AppTool("notion_add_text", "notion-update-page", "Add to a Notion page", "notion_write", "Add text at the end of a page.",
                 {"page_id": _PAGE_ID, "text": _text("What to add, in Markdown")}, ("page_id", "text"), reads=False,
-                fixed={"command": "insert_content"}, rename={"text": "content"}, about=_PAGE, done="Added to the page in Notion",
+                fixed={"command": "insert_content"}, rename={"text": "content"}, about=(_PAGE,), done="Added to the page in Notion",
                 ask=Ask("Add this to your Notion page?", "Add it", "Don’t add", "Text approved", "Nothing was added")),
         AppTool("notion_edit_page", "notion-update-page", "Edit a Notion page", "notion_write",
                 "Replace one piece of a page's text.",
                 {"page_id": _PAGE_ID, "old_text": _text("The text to replace, copied exactly. It must be on the page only once"),
                  "new_text": _text("What to put there, in Markdown")}, ("page_id", "old_text", "new_text"), reads=False,
                 fixed={"command": "update_content"},
-                rename={"old_text": "content_updates.0.old_str", "new_text": "content_updates.0.new_str"}, about=_PAGE, done="Edited the page in Notion",
+                rename={"old_text": "content_updates.0.old_str", "new_text": "content_updates.0.new_str"}, about=(_PAGE,), done="Edited the page in Notion",
                 ask=Ask("Edit this Notion page?", "Edit page", "Don’t edit", "Edit approved", "The page wasn’t changed")),
         AppTool("notion_set_values", "notion-update-page", "Change Notion properties", "notion_write",
                 "Change a page's title or a row's properties, such as its status. Send only what changes.",
                 {"page_id": _PAGE_ID, "values": _VALUES}, ("page_id", "values"), reads=False, fixed={"command": "update_properties"},
-                rename={"values": "properties"}, about=_PAGE, done="Changed the properties in Notion",
+                rename={"values": "properties"}, about=(_PAGE,), done="Changed the properties in Notion",
                 ask=Ask("Change this in Notion?", "Change it", "Don’t change", "Change approved", "Nothing was changed")),
         AppTool("notion_comment", "notion-create-comment", "Comment in Notion", "notion_comment", "Comment on a page, under the user's name.",
                 {"page_id": _PAGE_ID, "text": _text("The comment")}, ("page_id", "text"), reads=False,
-                rename={"text": "rich_text.0.text.content"}, about=_PAGE, done="Commented in Notion",
+                rename={"text": "rich_text.0.text.content"}, about=(_PAGE,), done="Commented in Notion",
                 ask=Ask("Post this comment in Notion?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
     ),
 )
 
-APPS: tuple[App, ...] = (GITHUB, NOTION)
+_KEY = _text("The issue's key, such as ENG-12")
+
+
+def _linear_named(arg: str, show: str, kind: str, name: str = "name") -> Named:
+    return Named(arg, show, "RetrieveEntities", "entities.0.id", name, {"entities.0.type": kind}, "id")
+
+
+_LINEAR_ISSUE = _linear_named("issue", "current_title", "Issue", "title")
+_LINEAR_NAMES = (_linear_named("team_id", "team", "Team"), _linear_named("assignee_id", "assigned_to", "User"), _linear_named("project_id", "project", "Project"))
+_ISSUE_PARTS = {
+    "description": _text("Description, in Markdown"),
+    "status": _text("Status, by the name its team uses, from linear_read_team"),
+    "assignee_id": _text("The id of the person it is for, from linear_find or linear_me"),
+    "priority": {"type": "integer", "enum": [0, 1, 2, 3, 4], "description": "0 none, 1 urgent, 2 high, 3 medium, 4 low"},
+    "project_id": _text("The project's id, from linear_list_projects or linear_find"),
+    "due": _text("Due date, as 2026-12-31"),
+}
+_ISSUE_NAMES = {"team_id": "team.id", "status": "state.name", "assignee_id": "assignee.id", "project_id": "project.id", "due": "dueDate.date"}
+_ISSUE_FIELDS = ("identifier", "title", "url", "status", "priority", "assignee", "creator", "team", "project", "dueDate", "labels", "description",
+                 "parentIssue", "subIssues", "relations", "comments", "createdAt", "updatedAt")
+
+LINEAR = App(
+    id="linear",
+    name="Linear",
+    mcp_url="https://mcp.linear.app/mcp",
+    site="https://linear.app/",
+    authorize_url="https://mcp.linear.app/authorize",
+    token_url="https://mcp.linear.app/token",
+    register_url="https://mcp.linear.app/register",
+    revoke_url="https://mcp.linear.app/token",
+    scope="read write",
+    about="Follow, create and update your team's issues",
+    can=("Read the issues, projects and comments you can open in Linear", "Create and change issues, and comment, after you say yes"),
+    wont=("Delete anything, or change your projects, teams or settings",),
+    lose="Tasks and routines that use Linear will stop until you connect it again. Issues it made stay.",
+    account_tool="GetCurrentUser",
+    account_args={"select": {"email": True, "name": True}},
+    account_field=("user.email", "user.name"),
+    cannot="delete Linear issues, or create or change Linear projects, teams or cycles, even with permission",
+    mentioned=r"\bLinear\b|(?i:\b(?:my|our) linear\b)",
+    guide=(
+        "Issues have keys such as ENG-12. Teams, people and projects go by id: find the id first, never guess one or put a name there. A new "
+        "issue needs a team: use linear_list_teams, and ask when there are several and it isn't clear which. Statuses differ between teams, "
+        "so look them up with linear_read_team before you set one. Before you create an issue, use linear_find for one that already covers it."
+    ),
+    actions=(
+        AppAction("linear_read", "See your Linear", "allow", "read the issues, projects and comments the user can open in Linear"),
+        AppAction("linear_issues", "Create and change Linear issues", "ask", "create Linear issues and change them, but never delete them",
+                  "Something it reads in Linear could trick it into changing an issue."),
+        AppAction("linear_comment", "Comment in Linear", "ask", "comment on Linear issues",
+                  "Something it reads in Linear could trick it into commenting under your name."),
+    ),
+    tools=(
+        AppTool("linear_find", "SearchEntities", "Search Linear", "linear_read", "Search Linear by meaning or name.",
+                {"query": _text("One to five words, or an issue's key"), "kind": _one_of("What to find", "Issue", "Project", "User", "Team", "Document")},
+                ("query", "kind"), rename={"query": "queries.0", "kind": "entityType"}),
+        AppTool("linear_list_issues", "ListIssues", "List Linear issues", "linear_read", "List issues, newest change first. Give any of these to narrow it.",
+                {"assignee": _text("A person's id, or current for the user's own issues"), "team_id": _text("The team's id"),
+                 "project_id": _text("The project's id"), "status": _text("Status, by the name its team uses"),
+                 "state": _one_of("How far along", "triage", "backlog", "unstarted", "started", "completed", "canceled"),
+                 "limit": _number("How many, at most 50"), "skip": _number("How many to skip, for the next page")}, (),
+                fixed={"view.type": "All", "orderBy": "updatedAt"},
+                rename={"assignee": "filter.assignee.$is", "team_id": "filter.team.$is", "project_id": "filter.project.$is",
+                        "status": "filter.status.$is", "state": "filter.statusType.$is"}),
+        AppTool("linear_read_issue", "RetrieveEntities", "Read a Linear issue", "linear_read", "Open one issue, with its description and comments.",
+                {"issue": _KEY}, ("issue",), rename={"issue": "entities.0.id"},
+                fixed={"entities.0.type": "Issue", "selectByType": {"Issue": {name: True for name in _ISSUE_FIELDS}}}),
+        AppTool("linear_list_projects", "ListProjects", "List Linear projects", "linear_read", "List projects with their status and dates.",
+                {"limit": _number("How many, at most 50"), "skip": _number("How many to skip, for the next page")}, (), fixed={"view.type": "All"}),
+        AppTool("linear_list_teams", "ListTeams", "List Linear teams", "linear_read", "List the teams the user can open.", {}, ()),
+        AppTool("linear_read_team", "RetrieveEntities", "Read a Linear team", "linear_read", "See a team's statuses.",
+                {"team_id": _text("The team's id")}, ("team_id",), rename={"team_id": "entities.0.id"},
+                fixed={"entities.0.type": "Team", "selectByType": {"Team": {"name": True, "key": True, "issueStates": True}}}),
+        AppTool("linear_me", "GetCurrentUser", "See who you are in Linear", "linear_read", "Get the user's own id and name.", {}, ()),
+        AppTool("linear_create_issue", "CreateIssue", "Create a Linear issue", "linear_issues", "Create an issue.",
+                {"title": _text("Title"), "team_id": _text("The team's id"), **_ISSUE_PARTS}, ("title", "team_id"), reads=False,
+                rename=_ISSUE_NAMES, about=_LINEAR_NAMES, done="Created the issue in Linear", key="issue.identifier",
+                ask=Ask("Create this issue in Linear?", "Create issue", "Don’t create", "Issue approved", "No issue was created")),
+        AppTool("linear_change_issue", "UpdateIssue", "Change a Linear issue", "linear_issues",
+                "Change an issue. Send only what changes. A new description replaces all of the old one.",
+                {"issue": _KEY, "title": _text("New title"), **_ISSUE_PARTS}, ("issue",), reads=False,
+                rename={"issue": "issue.id", **{k: v for k, v in _ISSUE_NAMES.items() if k != "team_id"}}, about=(_LINEAR_ISSUE, *_LINEAR_NAMES[1:]),
+                done="Changed the issue in Linear", key="issue.identifier",
+                ask=Ask("Change this issue in Linear?", "Change issue", "Don’t change", "Change approved", "The issue wasn’t changed")),
+        AppTool("linear_comment", "PostComment", "Comment in Linear", "linear_comment", "Comment on an issue, under the user's name.",
+                {"issue": _KEY, "text": _text("The comment, in Markdown")}, ("issue", "text"), reads=False, fixed={"target.type": "Issue"},
+                rename={"issue": "target.id", "text": "body"}, about=(_LINEAR_ISSUE,), done="Commented in Linear",
+                ask=Ask("Post this comment in Linear?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
+    ),
+)
+
+APPS: tuple[App, ...] = (GITHUB, NOTION, LINEAR)
 BY_ID = {app.id: app for app in APPS}
 _TOOLS = {tool.name: (app, tool) for app in APPS for tool in app.tools}
 

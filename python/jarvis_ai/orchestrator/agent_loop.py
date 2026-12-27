@@ -23,6 +23,7 @@ from jarvis_ai.orchestrator.routing import (
     try_extract_set_reminder_args,
 )
 from jarvis_ai.browser.providers import BrowserError
+from jarvis_ai.tools.app_tools import waiting
 from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.browser_tools import drop_old_views
 from jarvis_ai.tools.context import PendingActionsStore, ToolCallLogStore, ToolContext
@@ -196,11 +197,10 @@ async def _agent_loop(
 ) -> AgentResult:
     turned_off = never(ctx.rules)
     hidden = turned_off | ctx.hidden
-    tool_schemas = registry.schemas_for_llm(hidden) if hidden else registry.schemas_for_llm()
     override = policy_override or set()
 
-    for _ in range(max_turns):
-        turn: AgentTurn = await llm.agent_turn(messages, tool_schemas)
+    for _ in range(max_turns + bool(ctx.apps_to_open)):  # one more, since opening an app takes a turn
+        turn: AgentTurn = await llm.agent_turn(messages, registry.schemas_for_llm(hidden | waiting(ctx, messages)))
 
         if turn.wants_tools:
             append_assistant_turn(messages, turn)

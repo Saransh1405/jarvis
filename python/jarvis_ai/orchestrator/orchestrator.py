@@ -42,6 +42,7 @@ from jarvis_ai.orchestrator.agent_loop import (
 )
 from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.rules import NEVER, always_problem, choice
+from jarvis_ai.tools.app_tools import apps_prompt
 from jarvis_ai.tools.context import (
     MemoryStore,
     NotesStore,
@@ -257,8 +258,12 @@ class Orchestrator:
 
     async def _with_apps(self, ctx: ToolContext) -> ToolContext:
         if self._apps is not None:
-            not_connected, ctx.apps_prompt = await self._apps.for_bot(ctx.user_id, ctx.rules)
-            ctx.apps, ctx.hidden = self._apps, ctx.hidden | not_connected
+            mine = await self._apps.for_bot(ctx.user_id, ctx.rules)
+            ctx.apps, ctx.hidden = self._apps, ctx.hidden | mine.hidden
+            if ctx.bot_scope is None:
+                ctx.apps_to_open, ctx.apps_prompt = mine.connected, mine.not_connected
+            else:
+                ctx.apps_prompt = mine.prompt
         return ctx
 
     async def _build_system_prompt(
@@ -478,7 +483,7 @@ class Orchestrator:
         if not self._uses_persistence():
             conv_id = conversation_id or (f"{STUB_CONVERSATION}:{bot.scope}" if bot.scope else STUB_CONVERSATION)
             system_prompt = await self._build_system_prompt(
-                user_id, message, user_cfg, channel=channel, bot=bot, apps_prompt=tool_ctx.apps_prompt
+                user_id, message, user_cfg, channel=channel, bot=bot, apps_prompt=apps_prompt(tool_ctx, [{"role": "user", "content": message}])
             )
             result = await run_agent(
                 llm,
@@ -532,7 +537,7 @@ class Orchestrator:
             previous_user_message=previous_user,
             conversation_summary=summary,
             bot=bot,
-            apps_prompt=tool_ctx.apps_prompt,
+            apps_prompt=apps_prompt(tool_ctx, [*stored_messages_to_llm(history, ""), {"role": "user", "content": message}]),
         )
         llm_messages = stored_messages_to_llm(history, system_prompt)
         await self._conversations.append_message(user_id, conv_id, "user", message)
