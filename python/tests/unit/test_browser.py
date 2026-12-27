@@ -599,9 +599,10 @@ def chrome(tmp_path_factory):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     port_file = profile / "DevToolsActivePort"
-    for _ in range(100):
+    for _ in range(600):  # the first start on GitHub's machines can take longer than 10 seconds
         if port_file.exists() and port_file.read_text().strip():
             break
+        assert process.poll() is None, "Chrome stopped before it was ready"
         time.sleep(0.1)
     yield f"http://127.0.0.1:{port_file.read_text().splitlines()[0]}"
     process.terminate()
