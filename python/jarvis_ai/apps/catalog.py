@@ -88,6 +88,8 @@ class App:
     lose: str  # what stops when it is disconnected
     # A change that went through may still not be all done: text in the answer -> what to say about it.
     doubts: dict[str, str] = field(default_factory=dict)
+    # The app's own words for a refusal nobody would understand -> what to say instead.
+    refusals: dict[str, str] = field(default_factory=dict)
     manage_label: str = ""  # the button for manage_url
     scope: str = ""
     register_url: str = ""  # the app lets Jarvis register itself here, so no keys are needed
@@ -128,6 +130,10 @@ GITHUB = App(
     revoke_url="https://api.github.com/applications/{client_id}/grant",
     manage_url="https://github.com/apps/{slug}/installations/new",
     manage_label="Choose repositories",
+    refusals={
+        "Resource not accessible by integration": "Jarvis hasn’t been given that repository. Tell the user to press Choose repositories next to "
+        "GitHub in Apps, and add it.",
+    },
     about="Review pull requests and keep up with issues",
     can=("Read code, issues and pull requests in repositories you pick", "Post reviews, comments and issues, after you say yes"),
     wont=("Approve or merge a pull request, or change your code",),

@@ -320,6 +320,8 @@ async def test_what_the_app_says_is_marked_cut_and_worded(w) -> None:
     assert await w.run("github_review", REVIEW) == "Posted a review on GitHub."
     w.hub.fail = [{"isError": True, "content": [{"type": "text", "text": "404 Not Found"}]}]
     assert await w.run("github_review", REVIEW) == "Error: GitHub didn’t accept that: 404 Not Found"
+    w.hub.fail = [{"isError": True, "content": [{"type": "text", "text": "403 Resource not accessible by integration []"}]}]
+    assert "Choose repositories" in await w.run("github_review", REVIEW)
     w.hub.fail = [{"content": [{"type": "text", "text": "ok"}, {"type": "resource", "resource": {"uri": "r", "text": "print(1)"}}]}]
     assert "print(1)" in await w.run("github_read_file", {"owner": "octo", "repo": "site", "path": "a"})
 

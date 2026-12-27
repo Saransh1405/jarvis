@@ -281,6 +281,8 @@ class AppsService:
                 raise AppError(_problem(app, reads, exc)) from exc
             text = _said(result)
             if result.get("isError"):
+                if known := next((words for sign, words in app.refusals.items() if sign in text), None):
+                    raise AppError(known)
                 raise AppError(f"{app.name} didn’t accept that: {' '.join(text.split())[:300] or 'no reason given'}")
             return text
         raise AppError(_reconnect(app))
