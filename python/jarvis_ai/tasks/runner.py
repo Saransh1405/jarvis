@@ -80,7 +80,9 @@ STEP_SYSTEM = (
 # The planner doesn't see the text itself: it was written by someone else, and planning is where it could do the most harm.
 STARTED = (
     "(This runs because something just arrived, such as an email. Whoever does a step is shown all of it, so no step has to find or "
-    "read it. You don't see it, so when a tool needs something from it, such as the sender's address, leave the tool out of that step.)"
+    "read it. You don't see it, so when a tool needs something from it, such as the sender's address, leave the tool out of that step. "
+    "Listing, summing up, sorting or answering what arrived is one step, never open-ended. It is open-ended only when the request also "
+    "asks to search the web for more.)"
 )
 
 NOT_OPENED = (
