@@ -205,9 +205,10 @@ class AppsService:
             logger.warning("%s sign-in check failed: %s", app.id, exc)
             raise AppError(f"{app.name} signed you in, but its tools didn’t answer. Try again in a moment.") from exc
         try:
-            name = json.loads(_said(result)).get(app.account_field)
-        except (ValueError, AttributeError):
-            name = None
+            about = json.loads(_said(result))
+        except ValueError:
+            about = None
+        name = next((found for path in app.account_field if (found := _find(about, path))), None)
         if result.get("isError") or not name:
             logger.warning("%s did not say whose account this is", app.id)
             raise AppError(f"{app.name} signed you in, but didn’t say which account it is. Try again in a moment.")
@@ -234,18 +235,37 @@ class AppsService:
     async def use(self, user_id: str, app: App, tool: AppTool, args: dict[str, Any]) -> str:
         """What the tool answered. Raises AppError."""
         self._check(app)
-        sent = {**{tool.rename.get(k, k): v for k, v in args.items()}, **tool.fixed}
+        return await self._call(user_id, app, tool.remote, _shaped(tool, args), tool.reads)
+
+    async def name_of(self, user_id: str, app: App, tool: AppTool, args: dict[str, Any]) -> str | None:
+        """What the user calls the thing this is about. Raises AppError when it can't be opened, since the change would fail too."""
+        self._check(app)
+        about = tool.about
+        if about is None or about.arg not in args:
+            return None
+        text = await self._call(user_id, app, about.remote, {about.remote_arg: args[about.arg]}, True)
+        try:
+            name = _find(json.loads(text), about.field)
+        except ValueError:
+            name = None
+        return " ".join(str(name).split())[:200] if name else None
+
+    async def tools(self, user_id: str, app: App) -> list[dict[str, Any]]:
+        """Every tool the app's server has, for apps/check.py."""
+        return await self._mcp.tools(app.mcp_url, await self._token(user_id, app), app.headers)
+
+    async def _call(self, user_id: str, app: App, remote: str, sent: dict[str, Any], reads: bool) -> str:
         stale = None
         for _attempt in range(2):
             token = await self._token(user_id, app, stale)
             try:
-                result = await self._mcp.call(app.mcp_url, token, tool.remote, sent, app.headers)
+                result = await self._mcp.call(app.mcp_url, token, remote, sent, app.headers)
             except McpError as exc:
                 if exc.status == 401 and stale is None:
                     stale = token  # withdrawn or too old: renew once, then give up
                     continue
-                logger.warning("%s %s failed: %s", app.id, tool.remote, exc)
-                raise AppError(_problem(app, tool, exc)) from exc
+                logger.warning("%s %s failed: %s", app.id, remote, exc)
+                raise AppError(_problem(app, reads, exc)) from exc
             text = _said(result)
             if result.get("isError"):
                 raise AppError(f"{app.name} didn’t accept that: {' '.join(text.split())[:300] or 'no reason given'}")
@@ -375,18 +395,39 @@ def view(app: App, *, configured: bool = False, slug: str = "", conn: AppConnect
     }
 
 
+def _find(data: Any, path: str) -> Any:
+    for key in path.split("."):
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
+
+
+def _shaped(tool: AppTool, args: dict[str, Any]) -> dict[str, Any]:
+    """Our flat arguments, which small models get right, in the shape the server wants. "pages.0.content" = content in the first of pages."""
+    sent: dict[str, Any] = {}
+    for path, value in [*((tool.rename.get(name, name), value) for name, value in args.items()), *tool.fixed.items()]:
+        *inside, last = path.split(".")
+        place = sent
+        for key, after in zip(inside, [*inside[1:], last]):
+            if key == "0":
+                place = place[0]
+                continue
+            place = place.setdefault(key, [{}] if after == "0" else {})
+        place[last] = value
+    return sent
+
+
 def _reconnect(app: App) -> str:
     return f"{app.name} access has ended. Reconnect {app.name} in Apps."
 
 
-def _problem(app: App, tool: AppTool, exc: McpError) -> str:
+def _problem(app: App, reads: bool, exc: McpError) -> str:
     if exc.status == 401:
         return _reconnect(app)
     if exc.status == 403:
         return f"{app.name} refused that. You may need to give Jarvis access to it in Apps."
     if exc.status == 429:
         return f"{app.name} is limiting requests. Try again in a minute."
-    if exc.maybe_done and not tool.reads:
+    if exc.maybe_done and not reads:
         return f"{app.name} didn’t answer, so this may or may not have gone through. Check in {app.name} before trying again."
     if exc.status or exc.maybe_done or exc.__cause__ is not None:
         return f"Couldn’t reach {app.name}. Try again in a moment."

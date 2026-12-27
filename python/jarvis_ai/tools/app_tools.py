@@ -41,24 +41,29 @@ async def _run(app: App, tool: AppTool, args: dict[str, Any], ctx: ToolContext) 
         return f"Error: user identity is required to use {app.name}."
     if ctx.apps is None:
         return f"Error: {app.name} is not set up on this server."
+    if tool.about is not None:  # only for the user to read
+        args = {k: v for k, v in args.items() if k != tool.about.show}
     try:
         said = await ctx.apps.use(ctx.user_id, app, tool, checked(tool, args))
     except (AppError, ValueError) as exc:
         return f"Error: {exc}"
     if not tool.reads:
         link = next((word.strip("\"',(){}[]") for word in said.replace(",", " ").split('"') if word.startswith(app.site)), "")
-        return f"{tool.done}: {link}" if link else f"{tool.done}."
+        doubts = [f" {words}" for sign, words in app.doubts.items() if sign in said]
+        return "".join([f"{tool.done}: {link}" if link else f"{tool.done}.", *doubts])
     if len(said) > RESULT_LIMIT:
         said = said[:RESULT_LIMIT] + "\n(Cut here, because it is long. Ask for one file, fewer results or the next page to see the rest.)"
     return "\n\n".join(filter(None, [outside_text(said or "(Nothing found.)"), tool.then]))
 
 
-async def _prepare(tool: AppTool, args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """The user is never asked to approve a call that can't work."""
+async def _prepare(app: App, tool: AppTool, args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """The user is never asked to approve a call that can't work, or one about a page they can't recognise."""
     try:
-        return checked(tool, args)
-    except ValueError as exc:
+        clean = checked(tool, args)
+        name = await ctx.apps.name_of(ctx.user_id, app, tool, clean) if ctx.apps is not None and ctx.user_id else None
+    except (AppError, ValueError) as exc:
         raise NotPossible(f"Error: {exc}") from None
+    return {tool.about.show: name, **clean} if tool.about is not None and name else clean
 
 
 def app_tools(app: App) -> list[Tool]:
@@ -69,7 +74,7 @@ def app_tools(app: App) -> list[Tool]:
             tier=Tier.SAFE if tool.reads else Tier.ALWAYS_CONFIRM,
             parameters=tool.parameters,
             async_run=partial(_run, app, tool),
-            prepare=None if tool.reads else partial(_prepare, tool),
+            prepare=None if tool.reads else partial(_prepare, app, tool),
         )
         for tool in app.tools
     ]

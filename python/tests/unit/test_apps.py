@@ -16,7 +16,8 @@ from jarvis_ai.actions.describe import describe_action
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.api.main import app as api
 from jarvis_ai.apps import AppError, AppLogin, AppsService, build_apps
-from jarvis_ai.apps.catalog import APPS, GITHUB, App, AppAction, AppTool
+from jarvis_ai.apps.catalog import APPS, GITHUB, NOTION, App, AppAction, AppTool
+from jarvis_ai.apps.check import differences
 from jarvis_ai.apps.store import InMemoryAppsStore
 from jarvis_ai.builder.draft import Can, read_draft, system_for, what_it_can
 from jarvis_ai.builder.improve import read_improved
@@ -28,6 +29,7 @@ from jarvis_ai.orchestrator.orchestrator import Orchestrator
 from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.tasks.goal import describe
 from jarvis_ai.tools import build_default_registry
+from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.context import ToolContext
 from tests.conftest import ScriptedLLM
 
@@ -385,8 +387,8 @@ def test_without_the_app_the_builder_says_so() -> None:
     made = _read(Can())
     assert made.limits[0].startswith("It can’t connect to GitHub yet.") and made.rules["github_review"] == "never"
     without, with_it = system_for(()), system_for((GITHUB,))
-    assert "Slack, GitHub, Instagram" in without and "github_read" not in without
-    assert "Slack, Instagram" in with_it and "- github_review: comment" in with_it and "browser_submit, github_read" in with_it
+    assert "Slack, GitHub, Notion, Instagram" in without and "github_read" not in without
+    assert "Slack, Notion, Instagram" in with_it and "- github_review: comment" in with_it and "browser_submit, github_read" in with_it
     assert "- merge or approve pull requests" in with_it and "merge or approve" not in without
     assert not any(word in text for text in (without, with_it) for word in ("NOT_YET", "APP_NEEDS", "APPS-", "APPS_CANNOT"))
 
@@ -440,7 +442,7 @@ def test_off_until_it_is_set_up(monkeypatch) -> None:
 ACME = App(
     id="acme", name="Acme", mcp_url="https://mcp.acme.test/mcp", site="https://acme.test/", register_url="https://mcp.acme.test/register",
     authorize_url="https://mcp.acme.test/authorize", token_url="https://mcp.acme.test/token", revoke_url="https://mcp.acme.test/revoke",
-    account_tool="whoami", account_field="name", guide="", cannot="", mentioned="acme", about="Notes", can=("Read notes",), wont=(), lose="",
+    account_tool="whoami", account_field=("name",), guide="", cannot="", mentioned="acme", about="Notes", can=("Read notes",), wont=(), lose="",
     actions=(AppAction("acme_read", "See your Acme", "allow", "read notes"),),
     tools=(AppTool("acme_find", "find", "Find notes", "acme_read", "Find notes.", {}),),
 )
@@ -537,6 +539,85 @@ async def test_an_app_that_refuses_to_register_jarvis() -> None:
                        http=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(403, text="no"))))
     with pytest.raises(AppError, match="didn’t let Jarvis connect"):
         await apps.start(USER, ACME)
+
+
+# ---------- Notion ----------
+
+
+class FakeNotion:
+    def __init__(self) -> None:
+        self.calls, self.says, self.gone = [], '{"pages": [{"id": "9", "url": "https://app.notion.com/p/9"}]}', False
+
+    async def __call__(self, req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/register":
+            return httpx.Response(201, json={"client_id": "n1"})
+        if req.url.path == "/token":
+            return httpx.Response(200, json={"access_token": "at", "refresh_token": "rt", "expires_in": 28800})
+        msg = json.loads(req.content)
+        if "id" not in msg:
+            return httpx.Response(202)
+        result: dict = {}
+        if msg["method"] == "tools/list":
+            first = "cursor" not in msg["params"]
+            result = {"tools": [{"name": "a" if first else "b"}], **({"nextCursor": "2"} if first else {})}
+        elif msg["method"] == "tools/call":
+            name, args = msg["params"]["name"], msg["params"]["arguments"]
+            text = self.says
+            if name == "notion-get-self":
+                text = json.dumps({"user": {"name": "", "email": "ann@example.com"}, "workspace": {"name": "Team"}})
+            elif name == "notion-fetch":
+                text = json.dumps({"title": "Launch plan", "url": "https://app.notion.com/p/7", "text": "# Hi"})
+            else:
+                self.calls.append((name, args))
+            result = {"content": [{"type": "text", "text": text}], "isError": self.gone and name == "notion-fetch"}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": msg["id"], "result": result})
+
+
+@pytest.mark.asyncio
+async def test_notion_asks_by_name_and_sends_the_servers_shape() -> None:
+    hub = FakeNotion()
+    apps = AppsService(InMemoryAppsStore(), {}, encryption_key=Fernet.generate_key().decode(), web_app_url="https://jarvis.example",
+                       http=httpx.AsyncClient(transport=httpx.MockTransport(hub)))
+    state = parse_qs(urlparse(await apps.start(USER, NOTION)).query)["state"][0]
+    assert (await apps.finish(USER, NOTION, "good", state))["account"] == "ann@example.com"
+    assert [t["name"] for t in await apps.tools(USER, NOTION)] == ["a", "b"]
+    registry, ctx = build_default_registry(apps=apps.apps), ToolContext(user_id=USER, apps=apps)
+    assert "github_me" not in {t.name for t in registry.list_tools()}
+
+    async def ask(name: str, args: dict) -> tuple[dict, str]:
+        shown = await registry.get(name).prepare(args, ctx)
+        return shown, await registry.run(name, shown, ctx)
+
+    shown, said = await ask("notion_edit_page", {"page_id": "7", "old_text": "Hi", "new_text": "Hello"})
+    assert shown["page"] == "Launch plan" and list(shown)[0] == "page"
+    assert hub.calls.pop() == ("notion-update-page", {"page_id": "7", "command": "update_content", "content_updates": [{"old_str": "Hi", "new_str": "Hello"}]})
+    assert said == "Edited the page in Notion: https://app.notion.com/p/9"
+
+    shown, _ = await ask("notion_create_page", {"title": "Notes", "content": "Text"})
+    assert "under" not in shown
+    assert hub.calls.pop() == ("notion-create-pages", {"pages": [{"properties": {"title": "Notes"}, "content": "Text"}]})
+    await registry.run("notion_list_rows", {"data_source": "collection://1", "limit": 5}, ctx)
+    assert hub.calls.pop() == ("notion-query-data-sources", {"data": {"mode": "rows", "data_source_url": "collection://1", "limit": 5}})
+    shown, _ = await ask("notion_add_row", {"data_source": "collection://1", "values": {"Name": "A"}, "content": "x"})
+    assert shown["database"] == "Launch plan"
+    assert hub.calls.pop() == ("notion-create-pages", {"parent": {"data_source_id": "collection://1"}, "pages": [{"properties": {"Name": "A"}, "content": "x"}]})
+
+    hub.says = '{"async_task": {"status": "queued"}}'
+    assert "still saving it" in (await ask("notion_comment", {"page_id": "7", "text": "Hi"}))[1]
+    hub.gone = True
+    with pytest.raises(NotPossible, match="didn’t accept that"):
+        await ask("notion_comment", {"page_id": "8", "text": "Hi"})
+    with pytest.raises(NotPossible, match="must be a object"):
+        await ask("notion_set_values", {"page_id": "7", "values": "Done"})
+
+
+def test_the_check_finds_what_would_fail() -> None:
+    real = [{"name": t.remote, "inputSchema": {}} for t in ACME.tools] + [{"name": "whoami"}]
+    assert differences(ACME, real) == []
+    assert differences(ACME, []) == ["whoami: the server has no such tool", "acme_find: the server has no tool find"]
+    find = replace(ACME.tools[0], properties={"q": {"type": "string"}}, required=("q",), rename={"q": "ask.0.text"})
+    real[0]["inputSchema"] = {"properties": {"query": {}}, "required": ["query"]}
+    assert differences(replace(ACME, tools=(find,)), real) == ["acme_find: find doesn't take ask", "acme_find: find also needs query"]
 
 
 def test_a_bot_made_before_an_app_cannot_use_it() -> None:

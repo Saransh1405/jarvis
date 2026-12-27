@@ -12,6 +12,7 @@ from jarvis_ai.api.main import app
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.builder import Can, DraftError, build, draft_bot, improve, what_it_can
 from jarvis_ai.builder.draft import read_draft
+from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.skills import SkillError
 
 MARKET = {
@@ -52,7 +53,7 @@ def test_a_good_setup_is_read() -> None:
 def test_only_what_the_job_needs_is_open_and_nothing_is_always_allowed() -> None:
     d = read(MARKET)
     assert set(d.rules) == {"send_email", "read_email", "add_events", "read_calendar", "browser", "browser_submit",
-                            "github_read", "github_review", "github_issues"}
+                            *policy_rules.APPS_OFF}
     assert set(d.rules.values()) == {"never"}
     booking = read(MARKET | {"needs": ["browser_submit", "send_email", "made_up"], "rules": {"send_email": "allow"}})
     assert not {"browser", "browser_submit", "send_email"} & set(booking.rules)

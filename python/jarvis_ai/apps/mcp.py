@@ -30,6 +30,19 @@ class McpClient:
 
     async def call(self, url: str, token: str, tool: str, args: dict[str, Any], headers: dict[str, str] | None = None) -> dict[str, Any]:
         """The tool's result, which may itself say isError. Raises McpError."""
+        return await self._ask(url, token, "tools/call", {"name": tool, "arguments": args}, headers)
+
+    async def tools(self, url: str, token: str, headers: dict[str, str] | None = None) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        cursor = None
+        for _page in range(20):
+            answer = await self._ask(url, token, "tools/list", {"cursor": cursor} if cursor else {}, headers)
+            found += [t for t in answer.get("tools") or [] if isinstance(t, dict)]
+            if not (cursor := answer.get("nextCursor")):
+                break
+        return found
+
+    async def _ask(self, url: str, token: str, method: str, params: dict[str, Any], headers: dict[str, str] | None) -> dict[str, Any]:
         base = {**(headers or {}), "Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
         key = hashlib.sha256(f"{url}\n{token}".encode()).hexdigest()
         known = key in self._sessions
@@ -40,7 +53,7 @@ class McpClient:
                     self._sessions.clear()
                 self._sessions[key] = session
             try:
-                message = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+                message = {"jsonrpc": "2.0", "id": 2, "method": method, "params": params}
                 answer, _ = await self._send(url, {**base, **self._sessions[key]}, message)
                 return answer
             except McpError as exc:

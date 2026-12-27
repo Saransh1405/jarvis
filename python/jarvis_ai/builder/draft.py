@@ -86,7 +86,7 @@ APPS- set reminders, save notes, remember what it told the user before
 - show its results in the app and as a notification, so it never needs email just to report to the user
 
 A bot can't yet:
-- connect to accounts in other apps, such as Slack, NOT_YETInstagram, X, WhatsApp, Notion or ad accounts. It can still search the web for what is public about them
+- connect to accounts in other apps, such as Slack, NOT_YETInstagram, X, WhatsApp or ad accounts. It can still search the web for what is public about them
 APPS_CANNOT- start the moment something happens. It checks at a set time instead
 - run every hour, all day long, or on a day of the month
 - make or edit pictures, video or files, make phone calls, or trade or move money
@@ -165,7 +165,6 @@ _UNCONNECTED = {
         "Facebook": r"(?i:\bfacebook\b)",
         "LinkedIn": r"(?i:\blinked\s?in\b)",
         "WhatsApp": r"(?i:\bwhats\s?app\b)",
-        "Notion": r"\bNotion\b|(?i:\b(?:my|our) notion\b)",
     }.items()
 }
 
