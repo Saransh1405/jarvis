@@ -121,16 +121,16 @@ async def test_only_something_new_starts_it_and_only_once() -> None:
     assert await w.look() == []
     [task] = await w.tasks.list("u")
     shown = task_out(task).input
-    assert "New on it:\nPine table\n\nThe page now:" in shown and URL in task.input
+    assert shown.endswith("not new:\nSold out\nOak chair\n\nNew on it:\nPine table") and URL in task.input
     assert w.told[0][1].startswith("Watch: Shop\n")
 
 
 @pytest.mark.asyncio
 async def test_times_and_counters_are_not_news() -> None:
     w = PageWorld()
-    w.site.html = "<p>Posted 3 min ago</p><p>1,204 views</p><p>Updated 24 Dec 2026</p>"
+    w.site.html = "<p>Posted 3 min ago</p><p>1 view by Asha</p><p>1,204 views</p><p>Updated 24 Dec 2026</p>"
     await w.watch()
-    w.site.html = "<p>Posted an hour ago</p><p>1,310 views</p><p>Updated 2 Jan 2027</p><p>7</p>"
+    w.site.html = "<p>Posted an hour ago</p><p>3 views by Asha</p><p>1,310 views</p><p>Updated 2 Jan 2027</p><p>7</p>"
     assert await w.look() == []
 
 
@@ -350,3 +350,20 @@ async def test_a_routine_can_be_changed_to_watch_a_page_by_talking() -> None:
     await w.yes(card)
     [made] = [s for s in await w.skills.list("u") if s.id == routine]
     assert made.trigger == on("price") and made.days is None and made.paused
+
+
+@pytest.mark.asyncio
+async def test_a_step_is_pointed_at_what_arrived_and_not_at_the_notes() -> None:
+    w, seen = PageWorld(), []
+    original = w.llm.agent_turn
+
+    async def spy(messages, tools):
+        seen.append((messages[-1]["content"], {t["function"]["name"] for t in tools}))
+        return await original(messages, tools)
+
+    w.llm.agent_turn = spy
+    await w.watch()
+    w.site.html += "<p>Pine table</p>"
+    await w.look()
+    asked, tools = seen[-1]
+    assert "in the task above" in asked and tools and not tools & {"get_note", "save_note", "save_skill"}

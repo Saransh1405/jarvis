@@ -15,7 +15,7 @@ from jarvis_ai.web.search import WebError
 WATCH = ("new", "price", "drop")  # new words on it, any other price, a lower price
 MAX_URL, MAX_PHRASES, MAX_PHRASE = 2000, 10, 80
 MAX_SEEN = 5000  # lines remembered, so something shown in turns is new only once
-SHOWN_NEW, SHOWN_PAGE = 4000, 4000  # characters the bot is shown
+SHOWN_NEW, SHOWN_OLD, SHOWN_PAGE = 4000, 1500, 4000  # characters the bot is shown
 _TIMES = re.compile(
     r"\b(?:just now|today|yesterday|tomorrow|(?:an?|one|a few) (?:second|minute|hour|day|week|month|year)s? ago|(?:mon|tues|wednes|thurs|fri|satur|sun)day"
     r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*)\b"
@@ -86,6 +86,7 @@ def _mark(line: str) -> str:
     """The same for lines that differ only in a number or a time, such as "3 min ago" and "1,204 views". "" = says nothing."""
     text = re.sub(r"\d+(?:[.,:]\d+)*", "#", line.lower())
     text = _UNITS.sub("#", _TIMES.sub("#", text))
+    text = re.sub(r"(\w{3})s\b", r"\1", text)  # 1 point, 2 points
     letters = re.sub(r"[^\w]|[\d_]", "", text)
     return blake2b(re.sub(r"[#\W]+", " ", text).strip().encode(), digest_size=6).hexdigest() if len(letters) > 2 else ""
 
@@ -99,12 +100,17 @@ def _cut(lines: list[str], limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rstrip() + "\n(The rest is cut off.)"
 
 
-def _event(trigger: dict[str, Any], page: Page, title: str, first: str, said: str) -> Event:
-    """first = from Jarvis. said = from the page."""
+def _event(trigger: dict[str, Any], page: Page, title: str, first: str, said: str, new: list[str] | None = None) -> Event:
+    """first = from Jarvis. said = from the page. new = the lines that weren't there before."""
+    if new:  # last, and without them in the rest: models report old things as new when they see the page as a whole
+        old = [line for line in _lines(page) if line not in set(new)]
+        rest = f"Already there before, so not new:\n{_cut(old, SHOWN_OLD)}\n\n{said}"
+    else:
+        rest = f"{said}\n\nThe page now:\n{_cut(_lines(page), SHOWN_PAGE)}"
     return Event(
         title=title,
         text=f"{first} Its address: {trigger['url']}\n"
-        + outside_text(f"Page: {page.title or _short(trigger['url'])}\n{said}\n\nThe page now:\n{_cut(_lines(page), SHOWN_PAGE)}"),
+        + outside_text(f"Page: {page.title or _short(trigger['url'])}\n{rest}"),
     )
 
 
@@ -141,8 +147,8 @@ class PageSource:
             lines, after = self._new(trigger, page, state)
             if not lines:
                 return Found(state=after)
-            event = _event(trigger, page, page.title[:80] or _short(trigger["url"]), "Something new is on a page the user watches.",
-                           f"New on it:\n{_cut(lines, SHOWN_NEW)}")
+            event = _event(trigger, page, page.title[:80] or _short(trigger["url"]), "Something new is on a page the user watches. Only what is under “New on it” is new.",
+                           f"New on it:\n{_cut(lines, SHOWN_NEW)}", lines)
         else:
             price, before = self._price(page, state), state["amount"]
             after = self._priced(price)

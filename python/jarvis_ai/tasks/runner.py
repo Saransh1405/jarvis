@@ -173,7 +173,10 @@ def _not_asked(task: Task) -> set[str]:
     """Tools a run of a skill has no use for. Small models take "every day" for a new skill and "write down" for a note."""
     if task.skill_id is None:
         return set()
-    return {"save_skill"} if _NOTE.search(task.request) else {"save_skill", "save_note"}
+    if _NOTE.search(task.request):
+        return {"save_skill"}
+    # With something that started it, they look for it in the notes instead of reading it.
+    return {"save_skill", "save_note", *(["get_note"] if task.input else [])}
 
 
 class TaskRunner:
@@ -644,6 +647,8 @@ class TaskRunner:
         work = [s for s in task.steps if s.model_tier != "big"]
         number = next((i + 1 for i, s in enumerate(work) if s.id == step.id), 1)
         text = f"Do step {number}: {step.name}"
+        if task.input:
+            text += "\nWhat started this task is in the task above, in full. Work from that, and don’t look for it with a tool."
         if number == len(work):
             text += (
                 "\nThis is the last step, so write the final answer for the user. They see only this answer, so put in everything "
