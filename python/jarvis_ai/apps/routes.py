@@ -4,7 +4,8 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from jarvis_ai.apps.catalog import APPS, BY_ID, App
-from jarvis_ai.apps.service import AppError, AppsService, _view
+from jarvis_ai.apps.service import AppError, AppsService, view
+from jarvis_ai.bots.routes import RuleOut
 
 router = APIRouter(prefix="/api/v1/connections/apps")
 
@@ -21,6 +22,12 @@ class AppOut(BaseModel):
     status: str | None  # active | expired
     account: str | None
     manage_url: str | None  # where the user picks what Jarvis may see
+    manage_label: str
+    about: str
+    can: list[str]
+    wont: list[str]
+    lose: str
+    rules: list[RuleOut]  # for a bot made by hand
 
 
 def _user_id(x_user_id: str | None) -> str:
@@ -43,7 +50,7 @@ def _find(request: Request, app_id: str) -> tuple[AppsService, App]:
 async def list_apps(request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
     user_id = _user_id(x_user_id)
     apps = getattr(request.app.state, "apps", None)
-    return await apps.overview(user_id) if apps is not None else [_view(app, None, None) for app in APPS]
+    return await apps.overview(user_id) if apps is not None else [view(app) for app in APPS]
 
 
 @router.post("/{app_id}/start")

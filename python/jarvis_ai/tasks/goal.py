@@ -319,7 +319,7 @@ def describe(name: str, args: dict[str, Any]) -> str:
         return f"Email {short(', '.join(to) if isinstance(to, list) else to)}"
     if what := app_title(name):
         where = "/".join(short(args[k], 40) for k in ("owner", "repo") if args.get(k)) + (f"#{args['number']}" if args.get("number") else "")
-        about = where or short(args.get("query"))
+        about = where or short(args.get("query") or args.get("title"))
         return f"{what}: {about}" if about else what
     return name.replace("_", " ").capitalize()
 

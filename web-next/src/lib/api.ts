@@ -32,7 +32,7 @@ export type AuthMode = "signup" | "login";
 export type Conversation = { id: string; title: string; updatedAt: string };
 export type ChatMessage = {
   id: string; role: "user" | "assistant" | string; content: string; created_at?: string;
-  metadata?: { tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] };
+  metadata?: { tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[]; words?: AskWords };
 };
 
 export type PendingAction = {
@@ -40,7 +40,10 @@ export type PendingAction = {
   tool_call_id: string;
   tool_name: string;
   arguments: Record<string, unknown>;
+  /** How to ask, for tools of connected apps. */
+  words?: AskWords | null;
 };
+export type AskWords = { title: string; yes: string; no: string; done: string; declined: string };
 
 export type StreamResult = { conversationId: string | null; message: string; pendingAction: PendingAction | null };
 
@@ -352,10 +355,6 @@ export function toolLabel(toolName: string): string {
     read_email: "Read this email",
     wait_for_reply: "Wait for a reply",
     list_calendar_events: "Look at your calendar",
-    github_comment: "Post this comment on GitHub",
-    github_review: "Post this review on GitHub",
-    github_create_issue: "Create this GitHub issue",
-    github_change_issue: "Change this GitHub issue",
   };
   return names[toolName] ?? toolName.replace(/_/g, " ");
 }
@@ -369,7 +368,7 @@ export const REPLY = "email_reply";
 /** These ask every time; the server refuses to change that. */
 export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", HAND_OVER, REPLY].includes(toolName);
 
-export const actionLabel = (a: PendingAction): string => toolLabel(a.tool_name);
+export const askTitle = (a: Pick<PendingAction, "tool_name" | "words">): string => a.words?.title ?? `${toolLabel(a.tool_name)}?`;
 
 // ---------- memory ----------
 
@@ -406,7 +405,7 @@ export const finishGoogle = (code: string, state: string) =>
 export const disconnectGoogle = () =>
   request<{ revoked: boolean }>("DELETE", "/api/v1/connections/google", "Couldn’t disconnect Google.");
 
-/** Apps from python/jarvis_ai/apps/catalog.py, such as GitHub. Each comes back to /apps/<id> after signing in. */
+/** Apps from python/jarvis_ai/apps/catalog.py, such as GitHub. Everything shown about one comes from there. Each comes back to /apps/<id> after signing in. */
 export type AppStatus = {
   id: string;
   name: string;
@@ -414,12 +413,22 @@ export type AppStatus = {
   status: "active" | "expired" | null;
   account: string | null;
   manage_url: string | null; // where the user picks what Jarvis may see
+  manage_label: string;
+  about: string;
+  can: string[];
+  wont: string[];
+  lose: string; // what stops when it is disconnected
+  rules: BotRule[]; // for a bot made by hand
 };
 const appPath = (id: string) => `/api/v1/connections/apps/${encodeURIComponent(id)}`;
 export const fetchApps = () => request<AppStatus[]>("GET", "/api/v1/connections/apps", "Couldn’t check your apps.");
 export const startApp = (id: string) => request<{ url: string }>("POST", `${appPath(id)}/start`, "Couldn’t start connecting.", {});
 export const finishApp = (id: string, code: string, state: string) =>
   request<AppStatus>("POST", `${appPath(id)}/finish`, "Couldn’t finish connecting.", { code, state });
+/** The app sends people back to a new page, which only knows its id. Its name waits here. */
+const CONNECTING = "jarvis_connecting";
+export const rememberApp = (name: string) => sessionStorage.setItem(CONNECTING, name);
+export const appBeingConnected = () => sessionStorage.getItem(CONNECTING) || "The app";
 export const disconnectApp = (id: string) => request<{ revoked: boolean }>("DELETE", appPath(id), "Couldn’t disconnect.");
 
 export type ModelProvider = "openai" | "anthropic" | "gemini" | "openrouter";
@@ -594,7 +603,7 @@ export type TaskItem = {
   tokens: number;
   cost_usd: number | null;
   steps: TaskStepItem[];
-  pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown> } | null;
+  pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: AskWords | null } | null;
   /** Open-ended tasks only: what finished means, and why it stopped early. */
   goal: { done_when: string[]; limit_inr: number; stopped: "budget" | "actions" | "stuck" | null } | null;
   /** Set while the task sleeps until one of these people emails back. */

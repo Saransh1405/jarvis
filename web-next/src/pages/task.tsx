@@ -81,7 +81,7 @@ export default function TaskPage() {
         <div className="min-w-0 space-y-10">
           {t.pending_action && (
             <section className="rounded-2xl bg-attention-soft p-3 sm:p-4">
-              <h2 className="px-2 pt-1 pb-3.5 text-lg font-semibold tracking-[-0.012em]">{askWords(t.pending_action.tool_name).title}</h2>
+              <h2 className="px-2 pt-1 pb-3.5 text-lg font-semibold tracking-[-0.012em]">{askWords(t.pending_action).title}</h2>
               <TaskAsk task={t} botName={bot.name} />
             </section>
           )}

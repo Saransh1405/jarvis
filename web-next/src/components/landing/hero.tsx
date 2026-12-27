@@ -67,7 +67,7 @@ function Demo({ turn, setTurn }: Props) {
               {/* The next requests, waiting their turn. */}
               {[2, 1].map((n) => <div key={n} aria-hidden="true" className="absolute inset-0 -z-1 rounded-2xl border border-attention-line/60 bg-attention-soft" style={{ transform: `translateY(${n * 11}px) scaleX(${1 - n * 0.045})`, opacity: 1 - n * 0.3 }} />)}
               <div className="rounded-2xl bg-attention-soft p-3 shadow-lg sm:p-4">
-                <h2 className="px-2 pt-1 pb-3.5 text-lg font-semibold tracking-[-0.012em]">{askWords(d.action.tool_name).title}</h2>
+                <h2 className="px-2 pt-1 pb-3.5 text-lg font-semibold tracking-[-0.012em]">{askWords(d.action).title}</h2>
                 <AskCard action={d.action} onYes={() => setTurn("yes")} onNo={() => setTurn("no")} />
               </div>
             </motion.div>

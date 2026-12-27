@@ -1,32 +1,34 @@
-"""Accounts in other apps, such as GitHub, connected per user and used through MCP. See catalog.py to add one."""
+"""Accounts in other apps, such as GitHub, connected per user and used through MCP. See docs/Apps_Setup.md to add one."""
 
 import logging
 
 from jarvis_ai.apps.catalog import APPS
 from jarvis_ai.apps.service import AppError, AppLogin, AppsService
 from jarvis_ai.apps.store import AppsRepository, InMemoryAppsStore
+from jarvis_ai.config.settings import AppKeys
 
 logger = logging.getLogger(__name__)
 
 
 def build_apps(settings, pool=None) -> AppsService | None:
-    """None when no app is set up. Each app reads its own <ID>_CLIENT_ID, <ID>_CLIENT_SECRET and <ID>_REDIRECT_URI."""
+    """None when no app can be connected. Each app reads its own <ID>_CLIENT_ID and so on, unless Jarvis can register itself there."""
+    if not settings.token_encryption_key:
+        return None
+    base = settings.web_app_url.rstrip("/")
     logins = {}
     for app in APPS:
-        client_id, secret = getattr(settings, f"{app.id}_client_id"), getattr(settings, f"{app.id}_client_secret")
-        if client_id and secret:
-            logins[app.id] = AppLogin(
-                client_id, secret, getattr(settings, f"{app.id}_redirect_uri"), getattr(settings, f"{app.id}_app_slug", "")
-            )
-    if not logins:
-        return None
+        keys = AppKeys(_env_prefix=f"{app.id}_")
+        if keys.client_id and keys.client_secret:
+            logins[app.id] = AppLogin(keys.client_id, keys.client_secret, keys.redirect_uri or f"{base}/apps/{app.id}", keys.app_slug)
     try:
-        return AppsService(
-            AppsRepository(pool) if pool is not None else InMemoryAppsStore(), logins, encryption_key=settings.token_encryption_key
+        apps = AppsService(
+            AppsRepository(pool) if pool is not None else InMemoryAppsStore(), logins,
+            encryption_key=settings.token_encryption_key, web_app_url=base,
         )
     except ValueError:
         logger.error("Apps are off: TOKEN_ENCRYPTION_KEY must be 32 url-safe base64-encoded bytes")
         return None
+    return apps if apps.apps else None
 
 
 __all__ = ["AppError", "AppLogin", "AppsService", "build_apps"]

@@ -4,7 +4,7 @@ A tool is written out here, not read from the app's server, so an app can't chan
 add one the user never allowed. Only what is listed here can ever be called.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 
@@ -17,6 +17,17 @@ class AppAction:
     default: str
     can: str  # for the bot builder: what a bot with this can do
     warning: str = ""
+
+
+@dataclass(frozen=True)
+class Ask:
+    """The user's yes or no to a change. Both web apps show these words, so they need none of their own."""
+
+    title: str  # "Post this comment on GitHub?"
+    yes: str
+    no: str
+    done: str  # after yes
+    declined: str  # after no
 
 
 @dataclass(frozen=True)
@@ -33,6 +44,7 @@ class AppTool:
     rename: dict[str, str] = field(default_factory=dict)  # our argument name -> the server's
     then: str = ""  # said after the answer: small models forget what they were asked to do with it
     done: str = ""  # what the user is told when a change went through
+    ask: Ask | None = None  # every tool that changes something has one
 
     @property
     def parameters(self) -> dict[str, Any]:
@@ -54,9 +66,15 @@ class App:
     guide: str  # how to use the tools well
     cannot: str  # for the bot builder: what people ask for that we don't do
     mentioned: str  # pattern: the user is talking about this app
+    about: str  # the rest is for the Apps page: one line on what it is for
+    can: tuple[str, ...]
+    wont: tuple[str, ...]
+    lose: str  # what stops when it is disconnected
+    manage_label: str = ""  # the button for manage_url
     scope: str = ""
+    register_url: str = ""  # the app lets Jarvis register itself here, so no keys are needed
     headers: dict[str, str] = field(default_factory=dict)
-    revoke_url: str = ""  # DELETE with the app's own login and {"access_token": ...}. {client_id} is filled in
+    revoke_url: str = ""  # with {client_id} in it: GitHub's own way. Otherwise the standard one (RFC 7009)
     manage_url: str = ""  # where the user picks what we may see. {slug} is filled in
 
 
@@ -87,6 +105,11 @@ GITHUB = App(
     token_url="https://github.com/login/oauth/access_token",
     revoke_url="https://api.github.com/applications/{client_id}/grant",
     manage_url="https://github.com/apps/{slug}/installations/new",
+    manage_label="Choose repositories",
+    about="Review pull requests and keep up with issues",
+    can=("Read code, issues and pull requests in repositories you pick", "Post reviews, comments and issues, after you say yes"),
+    wont=("Approve or merge a pull request, or change your code",),
+    lose="Tasks and routines that use GitHub will stop until you connect it again. Reviews and comments it posted stay.",
     account_tool="get_me",
     account_field="login",
     cannot="merge or approve pull requests, or write, change or delete code on GitHub, even with permission",
@@ -149,21 +172,25 @@ GITHUB = App(
         AppTool("github_comment", "add_issue_comment", "Comment on GitHub", "github_review",
                 "Add a comment to an issue or a pull request, under the user's name.",
                 {**_REPO, "number": _number("The issue's or pull request's number"), "body": _text("The comment, in Markdown")},
-                ("owner", "repo", "number", "body"), reads=False, rename={"number": "issue_number"}, done="Commented on GitHub"),
+                ("owner", "repo", "number", "body"), reads=False, rename={"number": "issue_number"}, done="Commented on GitHub",
+                ask=Ask("Post this comment on GitHub?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
         AppTool("github_review", "pull_request_review_write", "Post a review on GitHub", "github_review",
                 "Post one finished review on a pull request, under the user's name.",
                 {**_REPO, "number": _number("The pull request's number"),
                  "verdict": _one_of("COMMENT, or REQUEST_CHANGES when it must not be merged as it is", "COMMENT", "REQUEST_CHANGES"),
                  "body": _text("The whole review, in Markdown, with file and line for each point")},
                 ("owner", "repo", "number", "verdict", "body"), reads=False, fixed={"method": "create"},
-                rename={"number": "pullNumber", "verdict": "event"}, done="Posted a review on GitHub"),
+                rename={"number": "pullNumber", "verdict": "event"}, done="Posted a review on GitHub",
+                ask=Ask("Post this review on GitHub?", "Post review", "Don’t post", "Review approved", "The review wasn’t posted")),
         AppTool("github_create_issue", "issue_write", "Create a GitHub issue", "github_issues", "Open a new issue, under the user's name.",
-                {**_REPO, **_ISSUE}, ("owner", "repo", "title"), reads=False, fixed={"method": "create"}, done="Created an issue on GitHub"),
+                {**_REPO, **_ISSUE}, ("owner", "repo", "title"), reads=False, fixed={"method": "create"}, done="Created an issue on GitHub",
+                ask=Ask("Create this GitHub issue?", "Create issue", "Don’t create", "Issue approved", "No issue was created")),
         AppTool("github_change_issue", "issue_write", "Change a GitHub issue", "github_issues",
                 "Edit, label, close or reopen an issue. Send only what changes. labels replaces all its labels.",
                 {**_REPO, "number": _number("The issue's number"), **_ISSUE, "state": _one_of("Close or reopen it", "open", "closed")},
                 ("owner", "repo", "number"), reads=False, fixed={"method": "update"}, rename={"number": "issue_number"},
-                done="Changed the issue on GitHub"),
+                done="Changed the issue on GitHub",
+                ask=Ask("Change this GitHub issue?", "Change issue", "Don’t change", "Change approved", "The issue wasn’t changed")),
     ),
 )
 
@@ -180,3 +207,9 @@ def title(name: str) -> str | None:
     """How to name this tool to the user, or None when it isn't an app's."""
     found = _TOOLS.get(name)
     return found[1].title if found else None
+
+
+def ask_words(name: str) -> dict[str, str] | None:
+    """What the web apps show when this tool needs a yes, or None when it isn't an app's."""
+    found = _TOOLS.get(name)
+    return asdict(found[1].ask) if found and found[1].ask else None

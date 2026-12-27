@@ -4,14 +4,14 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner";
 import { BareFrame } from "@/components/app/bare-frame";
 import { Button } from "@/components/ui/button";
-import { finishApp, finishGoogle } from "@/lib/api";
+import { appBeingConnected, finishApp, finishGoogle } from "@/lib/api";
 import { settingUp } from "@/lib/setup";
 import { useTitle } from "@/lib/screen";
 
 /** Google, and apps such as GitHub, send people back here with a one-time code. */
 export default function ConnectCallback() {
   const { app = "google" } = useParams();
-  const name = app === "google" ? "Google" : app === "github" ? "GitHub" : "The app";
+  const [name] = useState(() => (app === "google" ? "Google" : appBeingConnected()));
   useTitle(`Connecting ${name}`);
   const [params] = useSearchParams();
   const navigate = useNavigate();

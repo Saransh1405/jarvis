@@ -16,7 +16,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from jarvis_ai.apps.catalog import APPS, App, AppTool
 from jarvis_ai.apps.mcp import McpClient, McpError
-from jarvis_ai.apps.store import AppConnection, AppSignIn
+from jarvis_ai.apps.store import AppConnection, AppRegistration, AppSignIn
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,10 @@ class AppError(Exception):
     """A problem with a connected app, worded so it can be shown to the user."""
 
 
+class _RegistrationGone(Exception):
+    """The app no longer knows the registration we made there."""
+
+
 @dataclass(frozen=True)
 class AppLogin:
     """Jarvis's own registration with the app."""
@@ -38,17 +42,27 @@ class AppLogin:
     client_secret: str
     redirect_uri: str
     slug: str = ""
+    made: AppRegistration | None = None  # set when Jarvis registered itself
+
+    @property
+    def fields(self) -> dict[str, str]:
+        return {"client_id": self.client_id, **({"client_secret": self.client_secret} if self.client_secret else {})}
 
 
 class AppsService:
-    def __init__(self, store, logins: dict[str, AppLogin], *, encryption_key: str, http: httpx.AsyncClient | None = None) -> None:
-        """logins = app id -> registration, only for the apps this server has set up."""
+    def __init__(
+        self, store, logins: dict[str, AppLogin], *, encryption_key: str, web_app_url: str = "", catalog: tuple[App, ...] = APPS,
+        http: httpx.AsyncClient | None = None,
+    ) -> None:
+        """logins = app id -> registration, for the apps this server has keys for. web_app_url = where apps that need no keys send people back."""
         self._store = store
         self._logins = logins
         self._fernet = Fernet(encryption_key)
         self._http = http or httpx.AsyncClient(timeout=30)
         self._mcp = McpClient(self._http)
-        self.apps: tuple[App, ...] = tuple(a for a in APPS if a.id in logins)
+        self._web_app_url = web_app_url.rstrip("/")
+        self._catalog = catalog
+        self.apps: tuple[App, ...] = tuple(a for a in catalog if a.id in logins or (a.register_url and self._web_app_url))
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -60,7 +74,11 @@ class AppsService:
 
     async def overview(self, user_id: str) -> list[dict[str, Any]]:
         mine = {c.app: c for c in await self._store.list(user_id)}
-        return [_view(app, self._logins.get(app.id), mine.get(app.id)) for app in APPS]
+        return [self._view(app, mine.get(app.id)) for app in self._catalog]
+
+    def _view(self, app: App, conn: AppConnection | None) -> dict[str, Any]:
+        login = self._logins.get(app.id)
+        return view(app, configured=app in self.apps, slug=login.slug if login else "", conn=conn)
 
     async def missing(self, user_id: str) -> dict[str, str]:
         """Action id -> what the user must do before it works."""
@@ -89,15 +107,55 @@ class AppsService:
 
     # ---------- connecting ----------
 
-    def _login(self, app: App) -> AppLogin:
-        login = self._logins.get(app.id)
-        if login is None:
+    def _check(self, app: App) -> None:
+        if app not in self.apps:
             raise AppError(f"{app.name} isn’t set up on this server yet.")
-        return login
+
+    async def _login(self, app: App, *, register: bool = False) -> AppLogin | None:
+        """None when Jarvis has yet to register itself. register = do it now."""
+        self._check(app)
+        if (login := self._logins.get(app.id)) is not None:
+            return login
+        redirect = f"{self._web_app_url}/apps/{app.id}"
+        made = await self._store.registration(app.id, redirect)
+        if made is not None and (secret := self._secret(made)) is not None:
+            return AppLogin(made.client_id, secret, redirect, made=made)
+        if not register:
+            return None
+        if made is not None:  # TOKEN_ENCRYPTION_KEY was changed, so its secret can't be read
+            await self._store.forget_registration(made)
+        made = await self._store.add_registration(await self._register(app, redirect))
+        return AppLogin(made.client_id, self._secret(made) or "", redirect, made=made)
+
+    def _secret(self, made: AppRegistration) -> str | None:
+        try:
+            return self._fernet.decrypt(made.secret_enc.encode()).decode() if made.secret_enc else ""
+        except InvalidToken:
+            return None
+
+    async def _register(self, app: App, redirect: str) -> AppRegistration:
+        """Dynamic client registration (RFC 7591). Every sign-in uses PKCE, so we ask for no secret, but some apps give one."""
+        about = {
+            "client_name": "Jarvis", "redirect_uris": [redirect], "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"], "token_endpoint_auth_method": "none",
+        }
+        try:
+            resp = await self._http.post(app.register_url, json=about, headers={"Accept": "application/json"})
+        except httpx.HTTPError as exc:
+            raise AppError(f"Couldn’t reach {app.name}. Try again in a moment.") from exc
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        if not resp.is_success or not isinstance(body, dict) or not body.get("client_id"):
+            logger.warning("%s did not register Jarvis status=%s", app.id, resp.status_code)
+            raise AppError(f"{app.name} didn’t let Jarvis connect. Try again in a moment.")
+        secret = body.get("client_secret")
+        return AppRegistration(app.id, redirect, str(body["client_id"]), self._fernet.encrypt(str(secret).encode()).decode() if secret else "")
 
     async def start(self, user_id: str, app: App) -> str:
         """The app's own page, where the user says yes."""
-        login = self._login(app)
+        login = await self._login(app, register=True)
         state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
         await self._store.add_sign_in(
             AppSignIn(_sha256(state), user_id, app.id, verifier, datetime.now(timezone.utc) + SIGN_IN_TTL)
@@ -109,30 +167,35 @@ class AppsService:
         }
         if app.scope:
             params["scope"] = app.scope
+        params |= _resource(app)
         return f"{app.authorize_url}?{urlencode(params)}"
 
     async def finish(self, user_id: str, app: App, code: str, state: str) -> dict[str, Any]:
-        login = self._login(app)
+        login = await self._login(app)
         saved = await self._store.take_sign_in(_sha256(state), user_id, app.id)
-        if saved is None:
+        if saved is None or login is None:
             raise AppError("That sign-in link has expired. Start again from Apps.")
-        tokens = await self._ask_for_tokens(
-            app, {"grant_type": "authorization_code", "code": code, "code_verifier": saved.code_verifier, "redirect_uri": login.redirect_uri}
-        )
+        try:
+            tokens = await self._ask_for_tokens(app, login, {
+                "grant_type": "authorization_code", "code": code, "code_verifier": saved.code_verifier, "redirect_uri": login.redirect_uri,
+            })
+        except _RegistrationGone:
+            await self._store.forget_registration(login.made)
+            tokens = None
         if tokens is None:
             raise AppError(f"{app.name} didn’t accept that sign-in. Start again from Apps.")
         try:
             account = await self._account(app, tokens["access"])
         except AppError:
-            await self._revoke(app, tokens["access"])
+            await self._revoke(app, login, tokens)
             raise
         current = await self._store.get(user_id, app.id)
         if current is not None and current.status == "active" and current.account != account:
-            await self._revoke(app, tokens["access"])
+            await self._revoke(app, login, tokens)
             raise AppError(f"You’re already connected as {current.account}. Disconnect it first to switch accounts.")
         conn = AppConnection(user_id, app.id, account, self._lock_away(tokens))
         await self._store.save(conn)
-        return _view(app, login, conn)
+        return self._view(app, conn)
 
     async def _account(self, app: App, token: str) -> str:
         """Also proves the tools work before we say it is connected."""
@@ -156,9 +219,11 @@ class AppsService:
         if conn is None:
             return True
         revoked = conn.status == "expired"
-        if not revoked and app.id in self._logins:
+        if not revoked and app in self.apps:
             try:
-                revoked = await self._revoke(app, await self._token(user_id, app))
+                await self._token(user_id, app)  # GitHub needs one that still works
+                login, conn = await self._login(app), await self._store.get(user_id, app.id)
+                revoked = login is not None and conn is not None and await self._revoke(app, login, self._unlock(app, conn))
             except AppError:
                 pass
         await self._store.delete(user_id, app.id)
@@ -168,7 +233,7 @@ class AppsService:
 
     async def use(self, user_id: str, app: App, tool: AppTool, args: dict[str, Any]) -> str:
         """What the tool answered. Raises AppError."""
-        self._login(app)
+        self._check(app)
         sent = {**{tool.rename.get(k, k): v for k, v in args.items()}, **tool.fixed}
         stale = None
         for _attempt in range(2):
@@ -196,17 +261,26 @@ class AppsService:
             raise AppError(_reconnect(app))
         if (good := self._still_good(app, conn, stale)) is not None:
             return good
+        login = await self._login(app)
+        gone = False
         async with self._store.hold(user_id, app.id) as held:
             if held.conn is None or held.conn.status != "active":
                 raise AppError(_reconnect(app))
             if (good := self._still_good(app, held.conn, stale)) is not None:
                 return good  # someone else renewed it while we waited
             refresh = self._unlock(app, held.conn).get("refresh")
-            tokens = await self._ask_for_tokens(app, {"grant_type": "refresh_token", "refresh_token": refresh}) if refresh else None
+            tokens = None
+            if refresh and login is not None:
+                try:
+                    tokens = await self._ask_for_tokens(app, login, {"grant_type": "refresh_token", "refresh_token": refresh})
+                except _RegistrationGone:
+                    gone = True
             if tokens is None:
                 held.expired = True
             else:
                 held.tokens_enc = self._lock_away({**tokens, "refresh": tokens["refresh"] or refresh})
+        if gone:
+            await self._store.forget_registration(login.made)
         if tokens is None:
             raise AppError(_reconnect(app))
         return tokens["access"]
@@ -216,13 +290,12 @@ class AppsService:
         until = tokens.get("until")
         return tokens["access"] if tokens["access"] != stale and (until is None or until > time.time() + RENEW_EARLY) else None
 
-    async def _ask_for_tokens(self, app: App, data: dict[str, str]) -> dict[str, Any] | None:
-        """None means the app says this sign-in is no good any more."""
-        login = self._login(app)
+    async def _ask_for_tokens(self, app: App, login: AppLogin, data: dict[str, str]) -> dict[str, Any] | None:
+        """None means the app says this sign-in is no good any more. Raises _RegistrationGone when Jarvis must register again."""
         try:
             resp = await self._http.post(
                 app.token_url, headers={"Accept": "application/json"},
-                data={**data, "client_id": login.client_id, "client_secret": login.client_secret},
+                data={**data, **login.fields, **_resource(app)},
             )
         except httpx.HTTPError as exc:
             raise AppError(f"Couldn’t reach {app.name}. Try again in a moment.") from exc
@@ -242,19 +315,26 @@ class AppsService:
         logger.warning("%s token request failed status=%s error=%s", app.id, resp.status_code, error)
         if error in _ENDED:
             return None
+        if error == "invalid_client" and login.made is not None:
+            raise _RegistrationGone
         if resp.status_code >= 500 or resp.status_code == 429:
             raise AppError(f"{app.name} had a problem. Try again in a moment.")
         raise AppError(f"{app.name} rejected Jarvis’s app settings. Check its client ID, secret and redirect address.")
 
-    async def _revoke(self, app: App, token: str) -> bool:
-        login = self._logins[app.id]
+    async def _revoke(self, app: App, login: AppLogin, tokens: dict[str, Any]) -> bool:
         if not app.revoke_url:
             return False
+        headers = {"Accept": "application/json"}
         try:
-            resp = await self._http.request(
-                "DELETE", app.revoke_url.format(client_id=login.client_id), json={"access_token": token},
-                auth=(login.client_id, login.client_secret), headers={"Accept": "application/json"},
-            )
+            if "{client_id}" in app.revoke_url:
+                resp = await self._http.request(
+                    "DELETE", app.revoke_url.format(client_id=login.client_id), json={"access_token": tokens["access"]},
+                    auth=(login.client_id, login.client_secret), headers=headers,
+                )
+            else:  # the refresh token stands for the whole sign-in
+                resp = await self._http.post(
+                    app.revoke_url, data={"token": tokens.get("refresh") or tokens["access"], **login.fields}, headers=headers
+                )
         except httpx.HTTPError:
             return False
         return resp.is_success
@@ -270,14 +350,28 @@ class AppsService:
             raise AppError(f"I can’t read the saved {app.name} access. Disconnect it in Apps, then connect it again.") from exc
 
 
-def _view(app: App, login: AppLogin | None, conn: AppConnection | None) -> dict[str, Any]:
+def _resource(app: App) -> dict[str, str]:
+    """MCP servers with their own sign-in want to know which server the access is for (RFC 8707)."""
+    return {"resource": app.mcp_url} if app.register_url else {}
+
+
+def view(app: App, *, configured: bool = False, slug: str = "", conn: AppConnection | None = None) -> dict[str, Any]:
+    """Everything the web apps show about an app, so adding one changes nothing there."""
+    manage = configured and app.manage_url and (slug or "{slug}" not in app.manage_url)
     return {
         "id": app.id,
         "name": app.name,
-        "configured": login is not None,
+        "configured": configured,
         "status": conn.status if conn else None,
         "account": conn.account if conn else None,
-        "manage_url": app.manage_url.format(slug=login.slug) if login is not None and login.slug and app.manage_url else None,
+        "manage_url": app.manage_url.format(slug=slug) if manage else None,
+        "manage_label": app.manage_label,
+        "about": app.about,
+        "can": app.can,
+        "wont": app.wont,
+        "lose": app.lose,
+        # What a new bot starts with: nothing, until the user or its job says so.
+        "rules": [{"id": a.id, "label": a.label, "choice": "never", "locked": False, "warning": a.warning} for a in app.actions],
     }
 
 

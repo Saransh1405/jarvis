@@ -147,7 +147,7 @@ async def test_always_allow_from_a_task() -> None:
     await w.dispatch.drain()
     step = (await w.tasks.get("u", task.id)).waiting_step()
     await w.tasks.approve_action(step.action_id, "u", always=True)
-    assert (await w.bots.resolve("u", bot)).rules == {"save_notes": "allow"}
+    assert (await w.bots.resolve("u", bot)).rules["save_notes"] == "allow"
     assert (await w.bots.resolve("u", None)).rules == {}
 
 

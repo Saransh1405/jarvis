@@ -114,7 +114,7 @@ async def test_permissions_only_get_stricter() -> None:
     assert card["arguments"]["good_to_know"] == NO_LOOSER
     await w.yes(card)
     rules = (await w.bots.resolve("u", bot)).rules
-    assert rules == {"read_email": "never", "save_notes": "never"}
+    assert rules.items() >= {"read_email": "never", "save_notes": "never"}.items() and "web" not in rules
     # Nothing but looser wishes: there is nothing to approve at all.
     w.llm.turns, w.llm.replies = [tool("change_bot", wish="send freely")], ['{"permissions": {"send_email": "allow"}}']
     assert await w.ask(bot=bot) is None

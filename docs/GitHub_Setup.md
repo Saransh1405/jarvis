@@ -6,7 +6,7 @@ Bots can read repositories, issues and pull requests, and post reviews, comments
 
 1. On GitHub, open **Settings → Developer settings → GitHub Apps → New GitHub App**.
 2. Give it a name and your web address. The name becomes the end of its address, `github.com/apps/<slug>`.
-3. **Callback URL**, exactly: `http://localhost:5173/apps/github`. On the live server, use your own address with `/apps/github`.
+3. **Callback URL**, exactly: `http://localhost:5173/apps/github`. On the live server, use your own address with `/apps/github`. It must be `WEB_APP_URL` followed by `/apps/github`.
 4. Keep **Expire user authorization tokens** on. Leave **Request user authorization (OAuth) during installation** off: sign-in must start in Jarvis.
 5. Under **Webhook**, untick **Active**.
 6. Under **Repository permissions**, choose:
@@ -21,14 +21,14 @@ Bots can read repositories, issues and pull requests, and post reviews, comments
    ```
    GITHUB_CLIENT_ID=...        # the client ID, not the app ID
    GITHUB_CLIENT_SECRET=...
-   GITHUB_REDIRECT_URI=http://localhost:5173/apps/github
+   WEB_APP_URL=http://localhost:5173
    GITHUB_APP_SLUG=...         # from github.com/apps/<slug>
    TOKEN_ENCRYPTION_KEY=...    # the one you already have, if Google is set up
    ```
 
 10. Restart, open **Apps** and press **Connect**. Then follow the link to choose repositories. Without that step Jarvis sees only public ones.
 
-The new web app runs on port 5174. To connect from there, add its address as a second callback URL and use it in `GITHUB_REDIRECT_URI`.
+The new web app runs on port 5174. To connect from there, add its address as a second callback URL and set `GITHUB_REDIRECT_URI=http://localhost:5174/apps/github`, which is used instead of `WEB_APP_URL` for GitHub.
 
 ## How it works
 
@@ -47,14 +47,6 @@ Jarvis signs the user in to GitHub, then calls GitHub's own MCP server (`api.git
 
 A bot can't approve or merge a pull request, or change code: those tools are not in the catalog, and the GitHub App has no permission to write code.
 
-Bots made before GitHub was added start with all three set to never. Change it on the bot's page.
+Those are for the main bot, and for a bot whose job needs GitHub. Any other bot starts with all three set to never. Change it on the bot's page.
 
-## Add another app
-
-Describe it in `python/jarvis_ai/apps/catalog.py`: its MCP server, sign-in addresses, actions and tools. Then add:
-
-- `<id>_client_id`, `<id>_client_secret` and `<id>_redirect_uri` in `config/settings.py`
-- its actions to the sample rules in both web apps, its approval words in `lib/api.ts`, and its card text
-- a line like the one in `025_apps.sql`, so bots that exist already don't get it
-
-It must have an MCP server that accepts a user's OAuth access as a bearer token.
+To add another app, see `Apps_Setup.md`.

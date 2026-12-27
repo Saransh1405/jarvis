@@ -3,6 +3,8 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from jarvis_ai.policy.rules import APPS_OFF
+
 
 class BotUnavailable(Exception):
     """The bot can't work right now. Worded for the user."""
@@ -21,6 +23,10 @@ class Bot:
     run_limit_inr: int = 10  # the most one open-ended task may cost
     created_at: datetime | None = None
     rules: dict[str, str] = field(default_factory=dict)  # see policy/rules.py; missing = the default
+
+    def __post_init__(self) -> None:
+        if not self.is_main:
+            object.__setattr__(self, "rules", {**APPS_OFF, **self.rules})
 
     @property
     def scope(self) -> str | None:

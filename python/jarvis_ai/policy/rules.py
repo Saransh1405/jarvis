@@ -41,6 +41,8 @@ ACTIONS = (
     Action("change_bots", "Set up and change bots", ("create_bot", "change_bot"), ASK, locked=True),
 )
 BY_ID = {a.id: a for a in ACTIONS}
+# A bot the user made can't use an app until its rules say so. So a new app reaches no bot that was made before it.
+APPS_OFF = {a.id: NEVER for app in APPS for a in app.actions}
 _BY_TOOL = {tool: a for a in ACTIONS for tool in a.tools}
 
 

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+from dataclasses import replace
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -15,10 +16,11 @@ from jarvis_ai.actions.describe import describe_action
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.api.main import app as api
 from jarvis_ai.apps import AppError, AppLogin, AppsService, build_apps
-from jarvis_ai.apps.catalog import APPS, GITHUB
+from jarvis_ai.apps.catalog import APPS, GITHUB, App, AppAction, AppTool
 from jarvis_ai.apps.store import InMemoryAppsStore
 from jarvis_ai.builder.draft import Can, read_draft, system_for, what_it_can
 from jarvis_ai.builder.improve import read_improved
+from jarvis_ai.bots import Bot
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
 from jarvis_ai.observability.tool_log import redact
@@ -144,7 +146,6 @@ class World:
 
     async def make_old(self) -> None:
         conn, tokens = await self.store.get(USER, "github"), await self.saved()
-        from dataclasses import replace
         await self.store.save(replace(conn, tokens_enc=Fernet(self.key).encrypt(json.dumps(tokens | {"until": 1}).encode()).decode()))
 
 
@@ -281,7 +282,7 @@ def test_every_tool_belongs_to_an_action_and_asks_before_it_changes_anything() -
             assert tool.name.startswith(f"{app.id}_") and set(tool.required) <= set(tool.properties)
             assert set(tool.rename) <= set(tool.properties)
             assert actions[tool.action].default == ("allow" if tool.reads else "ask")
-            assert tool.reads or tool.done
+            assert tool.reads or (tool.done and tool.ask)
     remote = {t.remote for t in GITHUB.tools}
     assert not remote & {"merge_pull_request", "push_files", "delete_file", "create_or_update_file", "delete_repository"}
 
@@ -353,6 +354,7 @@ async def test_chat_reads_at_once_and_asks_before_posting(w) -> None:
     ])
     chat = Orchestrator(llm=llm, pending_actions=InMemoryPendingActionsStore(), apps=w.apps)
     asked = await chat.chat("review PR 7 in octo/site", user_id=USER)
+    assert asked["pending_action"]["words"]["title"] == "Post this review on GitHub?"
     assert asked["pending_action"]["tool_name"] == "github_review" and asked["pending_action"]["arguments"] == REVIEW
     assert [name for name, _ in w.hub.calls] == ["pull_request_read"]  # an approval that can't work is never shown
     done = await chat.approve_action(asked["pending_action"]["action_id"], USER)
@@ -373,7 +375,7 @@ async def test_the_builder_knows_what_is_set_up_and_connected(w) -> None:
     can = await what_it_can(USER, apps=w.apps, web=object())
     made = _read(can)
     assert made.setup == ["Connect GitHub in Apps first."] and made.limits == []
-    assert "github_read" not in made.rules and "github_review" not in made.rules  # its default: read by itself, ask before posting
+    assert (made.rules["github_read"], made.rules["github_review"]) == ("allow", "ask")
     assert made.rules["github_issues"] == "never"
     await w.connect()
     assert _read(await what_it_can(USER, apps=w.apps, web=object())).setup == []
@@ -417,12 +419,130 @@ def test_api(w) -> None:
         api.state.apps = None
 
 
-def test_off_until_it_is_set_up() -> None:
-    blank = {"github_client_id": "", "github_client_secret": "", "token_encryption_key": ""}
-    assert build_apps(Settings(**blank)) is None
-    on = {"github_client_id": "a", "github_client_secret": "b"}
-    assert build_apps(Settings(**blank | on)) is None  # no key to encrypt with
-    assert build_apps(Settings(**blank | on | {"token_encryption_key": Fernet.generate_key().decode()})).apps == (GITHUB,)
+def test_off_until_it_is_set_up(monkeypatch) -> None:
+    for name in ("CLIENT_ID", "CLIENT_SECRET", "REDIRECT_URI", "APP_SLUG"):
+        monkeypatch.setenv(f"GITHUB_{name}", "")
+    key = Fernet.generate_key().decode()
+    on = Settings(token_encryption_key=key, web_app_url="https://jarvis.example/")
+    assert GITHUB not in getattr(build_apps(on), "apps", ())
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "a")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "b")
+    assert build_apps(Settings(token_encryption_key="")) is None
+    assert build_apps(Settings(token_encryption_key="not a key")) is None
+    apps = build_apps(on)
+    assert GITHUB in apps.apps and apps._logins["github"].redirect_uri == "https://jarvis.example/apps/github"
+    monkeypatch.setenv("GITHUB_REDIRECT_URI", "https://other.example/apps/github")
+    assert build_apps(on)._logins["github"].redirect_uri == "https://other.example/apps/github"
+
+
+# ---------- an app that needs no keys and no code ----------
+
+ACME = App(
+    id="acme", name="Acme", mcp_url="https://mcp.acme.test/mcp", site="https://acme.test/", register_url="https://mcp.acme.test/register",
+    authorize_url="https://mcp.acme.test/authorize", token_url="https://mcp.acme.test/token", revoke_url="https://mcp.acme.test/revoke",
+    account_tool="whoami", account_field="name", guide="", cannot="", mentioned="acme", about="Notes", can=("Read notes",), wont=(), lose="",
+    actions=(AppAction("acme_read", "See your Acme", "allow", "read notes"),),
+    tools=(AppTool("acme_find", "find", "Find notes", "acme_read", "Find notes.", {}),),
+)
+
+
+class FakeAcme:
+    """Signs people in itself, as Notion and Linear do."""
+
+    def __init__(self, secret: str = "") -> None:
+        self.secret, self.clients, self.revoked, self.count = secret, set(), [], 0
+
+    async def __call__(self, req: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0)
+        step = req.url.path
+        if step == "/mcp":
+            msg = json.loads(req.content)
+            if "id" not in msg:
+                return httpx.Response(202)
+            text = json.dumps({"name": "ann"}) if msg["method"] == "tools/call" else ""
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": msg["id"], "result": {"content": [{"type": "text", "text": text}]}})
+        if step == "/register":
+            asked = json.loads(req.content)
+            assert asked["redirect_uris"] == ["https://jarvis.example/apps/acme"] and asked["token_endpoint_auth_method"] == "none"
+            self.count += 1
+            self.clients.add(client := f"c{self.count}")
+            return httpx.Response(201, json={"client_id": client, **({"client_secret": self.secret} if self.secret else {})})
+        form = {k: v[0] for k, v in parse_qs(req.content.decode()).items()}
+        assert form.get("client_secret", "") == self.secret
+        if form["client_id"] not in self.clients:
+            return httpx.Response(401, json={"error": "invalid_client"})
+        if step == "/revoke":
+            self.revoked.append(form["token"])
+            return httpx.Response(200)
+        assert form["resource"] == ACME.mcp_url
+        return httpx.Response(200, json={"access_token": "at", "refresh_token": "rt", "expires_in": 3600})
+
+
+def _acme(hub: FakeAcme, store: InMemoryAppsStore, key: str) -> AppsService:
+    return AppsService(store, {}, encryption_key=key, web_app_url="https://jarvis.example/", catalog=(GITHUB, ACME),
+                       http=httpx.AsyncClient(transport=httpx.MockTransport(hub)))
+
+
+async def _join(apps: AppsService, user: str = USER) -> dict:
+    asked = {k: v[0] for k, v in parse_qs(urlparse(await apps.start(user, ACME)).query).items()}
+    assert asked["resource"] == ACME.mcp_url and asked["redirect_uri"] == "https://jarvis.example/apps/acme"
+    return await apps.finish(user, ACME, "good", asked["state"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("secret", ["", "shh"])
+async def test_jarvis_registers_itself_once(secret) -> None:
+    hub, store, key = FakeAcme(secret), InMemoryAppsStore(), Fernet.generate_key().decode()
+    apps = _acme(hub, store, key)
+    assert [(a["id"], a["configured"]) for a in await apps.overview(USER)] == [("github", False), ("acme", True)]
+    seen = await _join(apps)
+    assert (seen["status"], seen["account"], seen["can"], seen["rules"][0]["choice"]) == ("active", "ann", ("Read notes",), "never")
+    await _join(_acme(hub, store, key), "bob")  # another process uses the same registration
+    assert hub.count == 1 and all("shh" not in r.secret_enc for r in store.registrations.values())
+    assert await apps.disconnect(USER, ACME) is True and hub.revoked == ["rt"]
+
+
+@pytest.mark.asyncio
+async def test_two_people_connecting_at_once_share_a_registration() -> None:
+    hub, store = FakeAcme(), InMemoryAppsStore()
+    apps = _acme(hub, store, Fernet.generate_key().decode())
+    links = await asyncio.gather(apps.start("a", ACME), apps.start("b", ACME))
+    assert len({parse_qs(urlparse(x).query)["client_id"][0] for x in links}) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_forgotten_registration_is_made_again() -> None:
+    hub, store, key = FakeAcme(), InMemoryAppsStore(), Fernet.generate_key().decode()
+    apps = _acme(hub, store, key)
+    await _join(apps)
+    hub.clients.clear()
+    conn = await store.get(USER, "acme")
+    old = json.loads(Fernet(key).decrypt(conn.tokens_enc)) | {"until": 1}
+    await store.save(replace(conn, tokens_enc=Fernet(key).encrypt(json.dumps(old).encode()).decode()))
+    with pytest.raises(AppError, match="Reconnect Acme"):
+        await apps.use(USER, ACME, ACME.tools[0], {})
+    assert not store.registrations and (await _join(apps))["status"] == "active" and hub.count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_changed_encryption_key_makes_a_new_registration() -> None:
+    hub, store = FakeAcme("shh"), InMemoryAppsStore()
+    await _join(_acme(hub, store, Fernet.generate_key().decode()))
+    assert (await _join(_acme(hub, store, Fernet.generate_key().decode()), "bob"))["status"] == "active" and hub.count == 2
+
+
+@pytest.mark.asyncio
+async def test_an_app_that_refuses_to_register_jarvis() -> None:
+    apps = AppsService(InMemoryAppsStore(), {}, encryption_key=Fernet.generate_key().decode(), web_app_url="https://j.example", catalog=(ACME,),
+                       http=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(403, text="no"))))
+    with pytest.raises(AppError, match="didn’t let Jarvis connect"):
+        await apps.start(USER, ACME)
+
+
+def test_a_bot_made_before_an_app_cannot_use_it() -> None:
+    assert Bot(id="b", user_id="u", name="Old", rules={"web": "ask"}).rules == {**policy_rules.APPS_OFF, "web": "ask"}
+    assert Bot(id="b", user_id="u", name="New", rules={"github_read": "allow"}).rules["github_read"] == "allow"
+    assert Bot(id="m", user_id="u", name="Jarvis", is_main=True).rules == {}
 
 
 # ---------- background tasks ----------
@@ -438,7 +558,7 @@ async def test_a_task_reviews_a_pull_request_with_no_code_of_its_own(w) -> None:
     w.hub.says = json.dumps({"number": 7, "title": "Add login", "html_url": link, "created_at": "2026-12-26T10:00:00Z"})
     llm = LLM([act("github_list_pull_requests", owner="octo", repo="site"), act("github_review", **{**REVIEW, "verdict": "APPROVE"}),
                act("github_review", **REVIEW), finish("Reviewed one.", ("Add login was opened", "2026-12-26", link))])
-    t = Tasks(llm, Bots(rules={"github_issues": "never"}))
+    t = Tasks(llm, Bots(rules={"github_read": "allow", "github_review": "ask"}))
     t.runner._registry, t.runner._apps = build_default_registry(web=True, apps=w.apps.apps), w.apps
     task = await t.start("review new pull requests in octo/site")
     assert task.status == "waiting" and task.sources == ["Your GitHub"]

@@ -42,13 +42,8 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     # A page of the web app. Must match the redirect URI in Google Cloud exactly.
     google_redirect_uri: str = "http://localhost:5173/apps/google"
-    # GitHub, through a GitHub App. Off until the client id, secret and encryption key are set; see docs/GitHub_Setup.md.
-    github_client_id: str = ""
-    github_client_secret: str = ""
-    # A page of the web app. Must match the callback URL in the GitHub App exactly.
-    github_redirect_uri: str = "http://localhost:5173/apps/github"
-    # The end of the app's address, github.com/apps/<slug>, for the link where users pick repositories.
-    github_app_slug: str = ""
+    # Where the web app is. Connected apps such as GitHub send people back to <this>/apps/<app>. Their keys are in AppKeys below.
+    web_app_url: str = "http://localhost:5173"
 
     # Encrypts saved Google and app access and users' own AI keys. Changing it makes them unreadable.
     token_encryption_key: str = ""
@@ -91,3 +86,14 @@ class Settings(BaseSettings):
     @property
     def bind_addr(self) -> str:
         return f"{self.python_api_host}:{self.python_api_port}"
+
+
+class AppKeys(BaseSettings):
+    """One connected app's own keys, read as AppKeys(_env_prefix="github_"): GITHUB_CLIENT_ID and so on. See docs/Apps_Setup.md."""
+
+    model_config = Settings.model_config
+
+    client_id: str = ""
+    client_secret: str = ""
+    redirect_uri: str = ""  # only when it isn't <web_app_url>/apps/<app>
+    app_slug: str = ""  # GitHub: the end of github.com/apps/<slug>, for the link where users pick repositories

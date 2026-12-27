@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { finishApp, UnauthorizedError } from "../lib/api";
+import { appBeingConnected, finishApp, UnauthorizedError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { ErrorNote, Loading } from "../components/ui";
-
-const NAMES: Record<string, string> = { github: "GitHub" };
 
 /** An app such as GitHub sends the browser back here with a one-time code, which the signed-in user hands to the backend. */
 export default function AppCallback() {
   const { app = "" } = useParams();
-  const name = NAMES[app] ?? "The app";
+  const [name] = useState(appBeingConnected);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { signOut } = useAuth();

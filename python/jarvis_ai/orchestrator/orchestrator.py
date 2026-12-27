@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Protocol
 
-from jarvis_ai.apps.catalog import title as app_title
+from jarvis_ai.apps.catalog import ask_words, title as app_title
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
 from jarvis_ai.config.settings import Settings
@@ -355,6 +355,7 @@ class Orchestrator:
             "tool_call_id": pending.tool_call_id,
             "tool_name": pending.tool_name,
             "arguments": pending.arguments,
+            "words": ask_words(pending.tool_name),
         }
 
     async def _persist_llm_slice(

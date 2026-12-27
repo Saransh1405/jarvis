@@ -28,6 +28,16 @@ class AppSignIn:
     expires_at: datetime
 
 
+@dataclass(frozen=True)
+class AppRegistration:
+    """Jarvis's own registration with an app that lets it register itself. One per web address."""
+
+    app: str
+    redirect_uri: str
+    client_id: str
+    secret_enc: str = ""
+
+
 class Held:
     """A connection nobody else can change until we let go. Set tokens_enc or expired to change it."""
 
@@ -46,6 +56,7 @@ class InMemoryAppsStore:
     def __init__(self) -> None:
         self.connections: dict[tuple[str, str], AppConnection] = {}
         self.sign_ins: dict[str, AppSignIn] = {}
+        self.registrations: dict[tuple[str, str], AppRegistration] = {}
         self._locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def get(self, user_id: str, app: str) -> AppConnection | None:
@@ -77,6 +88,16 @@ class InMemoryAppsStore:
             return None
         del self.sign_ins[state_hash]
         return found if found.expires_at > datetime.now(timezone.utc) else None
+
+    async def registration(self, app: str, redirect_uri: str) -> AppRegistration | None:
+        return self.registrations.get((app, redirect_uri))
+
+    async def add_registration(self, new: AppRegistration) -> AppRegistration:
+        return self.registrations.setdefault((new.app, new.redirect_uri), new)
+
+    async def forget_registration(self, old: AppRegistration) -> None:
+        if self.registrations.get((old.app, old.redirect_uri)) == old:
+            del self.registrations[(old.app, old.redirect_uri)]
 
 
 _COLUMNS = "user_id, app, account, tokens_enc, status"
@@ -140,3 +161,22 @@ class AppsRepository:
         if row is None or row["expires_at"] <= datetime.now(timezone.utc):
             return None
         return AppSignIn(**dict(row))
+
+    async def registration(self, app: str, redirect_uri: str) -> AppRegistration | None:
+        row = await self._pool.fetchrow(
+            "SELECT app, redirect_uri, client_id, secret_enc FROM app_registrations WHERE app = $1 AND redirect_uri = $2", app, redirect_uri
+        )
+        return AppRegistration(**dict(row)) if row is not None else None
+
+    async def add_registration(self, new: AppRegistration) -> AppRegistration:
+        """The one to use: two people can press Connect at once, and the first one saved wins."""
+        await self._pool.execute(
+            "INSERT INTO app_registrations (app, redirect_uri, client_id, secret_enc) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+            new.app, new.redirect_uri, new.client_id, new.secret_enc,
+        )
+        return await self.registration(new.app, new.redirect_uri) or new
+
+    async def forget_registration(self, old: AppRegistration) -> None:
+        await self._pool.execute(
+            "DELETE FROM app_registrations WHERE app = $1 AND redirect_uri = $2 AND client_id = $3", old.app, old.redirect_uri, old.client_id
+        )

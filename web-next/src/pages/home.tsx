@@ -32,7 +32,7 @@ function NeedsYou({ waiting }: { waiting: Task[] }) {
     <section aria-label="Needs you" className="rounded-2xl bg-attention-soft p-3 sm:p-4">
       <div className="flex items-start justify-between gap-3 px-2 pt-1 pb-3.5">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold tracking-[-0.012em]">{t.pending_action && askWords(t.pending_action.tool_name).title}</h2>
+          <h2 className="text-lg font-semibold tracking-[-0.012em]">{t.pending_action && askWords(t.pending_action).title}</h2>
           <p className="text-attention-foreground">For <Link to={`/tasks/${t.id}`} className="font-medium underline underline-offset-3 hover:no-underline">{t.title}</Link></p>
         </div>
         {waiting.length > 1 && (

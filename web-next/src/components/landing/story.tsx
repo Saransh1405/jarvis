@@ -68,7 +68,7 @@ function TaskCard({ done, answer, live = true, result = true }: { done: number; 
 
 const Ask = ({ onAnswer }: { onAnswer: (a: Answer) => void }) => (
   <div className="rounded-2xl bg-attention-soft p-3 shadow-lg sm:p-4">
-    <p className="px-2 pt-1 pb-3.5 text-lg font-semibold tracking-[-0.012em]">{askWords(ASK.tool_name).title}</p>
+    <p className="px-2 pt-1 pb-3.5 text-lg font-semibold tracking-[-0.012em]">{askWords(ASK).title}</p>
     <AskCard action={ASK} onYes={() => onAnswer("yes")} onNo={() => onAnswer("no")} />
   </div>
 );

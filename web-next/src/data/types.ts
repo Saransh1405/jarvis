@@ -8,7 +8,7 @@ export type PlanId = api.Plan["id"];
 /** The main bot is always MAIN here. On the server its chats, tasks and memories have no bot id. */
 export type Bot = api.Bot;
 
-export type PendingAction = { action_id: string; tool_name: string; arguments: Record<string, unknown> };
+export type PendingAction = { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: api.AskWords | null };
 export type StepStatus = api.TaskStepItem["status"];
 export type TaskStep = { id: string; name: string; status: StepStatus; cost_inr: number };
 export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "goal" | "watching" | "created_at" | "updated_at"> & {
@@ -32,13 +32,19 @@ export type Memory = Pick<api.MemoryItem, "id" | "kind" | "content" | "source" |
 export type Reminder = Pick<api.ReminderItem, "id" | "message" | "due_at" | "recurring">;
 export type Notice = { id: string; kind: string; body: string; link: string; at: string };
 
-export type AppId = "calendar" | "gmail" | "telegram" | "github";
-export type Connection = {
-  id: AppId; connected: boolean; account: string | null; expired: boolean;
-  /** False when this server has no Google, Telegram or GitHub set up. */
+/** What the screens say about an app. The server says it for apps in python/jarvis_ai/apps/catalog.py, and constants.ts for the rest. */
+export type AppInfo = { name: string; about: string; can: string[]; wont: string[]; lose: string };
+export type Connection = AppInfo & {
+  id: string;
+  /** Whose page signs you in, such as Google. */
+  owner: string;
+  connected: boolean; account: string | null; expired: boolean;
+  /** False when this server isn't set up for it. */
   available: boolean;
   /** Where the user picks what Jarvis may see, for apps that have that. */
-  manage_url?: string | null;
+  manage_url?: string | null; manage_label?: string;
+  /** What a bot made by hand may do with it, to begin with. */
+  rules?: api.BotRule[];
   /** Gmail can be connected for reading only. */
   read_only?: boolean;
 };

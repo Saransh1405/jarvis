@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { fetchConversations, fetchReminders, fetchSettings, fetchTasks, fetchTelegram, fetchUsage, toolLabel, REPLY } from "../lib/api";
+import { fetchConversations, fetchReminders, fetchSettings, fetchTasks, fetchTelegram, fetchUsage, askTitle, REPLY } from "../lib/api";
 import { compact, greeting, inr, when } from "../lib/format";
 import { useLoad } from "../lib/hooks";
 import { Bar, ErrorNote, Loading } from "../components/ui";
@@ -73,7 +73,7 @@ export default function Home() {
             {waiting.map((t) => (
               <Link key={t.id} to={`/tasks/${t.id}`} className="card" style={{ color: "inherit", textDecoration: "none", padding: 22, outline: "3px solid var(--coral)" }}>
                 <span className="chip wait">Needs you</span>
-                <h3 style={{ marginTop: 10 }}>{t.pending_action?.tool_name === REPLY ? `${t.pending_action.arguments.from} replied` : t.pending_action ? `${toolLabel(t.pending_action.tool_name)}?` : t.title}</h3>
+                <h3 style={{ marginTop: 10 }}>{t.pending_action?.tool_name === REPLY ? `${t.pending_action.arguments.from} replied` : t.pending_action ? askTitle(t.pending_action) : t.title}</h3>
                 <p className="muted small">{t.title}</p>
               </Link>
             ))}

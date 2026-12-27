@@ -11,7 +11,7 @@ from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.outside import outside_text
 
 RESULT_LIMIT = 24_000
-_KINDS = {"string": str, "integer": int, "array": list}
+_KINDS = {"string": str, "integer": int, "array": list, "object": dict, "boolean": bool}
 
 
 def checked(tool: AppTool, args: dict[str, Any]) -> dict[str, Any]:
@@ -26,7 +26,7 @@ def checked(tool: AppTool, args: dict[str, Any]) -> dict[str, Any]:
         if about["type"] == "integer" and not isinstance(value, bool):
             if isinstance(value, float) and value.is_integer() or isinstance(value, str) and value.strip().isdecimal():
                 value = int(value)
-        if not isinstance(value, _KINDS[about["type"]]) or isinstance(value, bool):
+        if not isinstance(value, _KINDS[about["type"]]) or isinstance(value, bool) != (about["type"] == "boolean"):
             raise ValueError(f"{name} must be a {about['type']}.")
         if "enum" in about and value not in about["enum"]:
             raise ValueError(f"{name} must be one of: {', '.join(about['enum'])}.")

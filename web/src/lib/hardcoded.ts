@@ -204,7 +204,13 @@ let skills: Skill[] = [
 
 let telegram: TelegramStatus = { linked: false, status: null, username: null };
 let telegramOpened = false;
-let github: AppStatus = { id: "github", name: "GitHub", configured: true, status: null, account: null, manage_url: null };
+// One sample app. The real list comes from python/jarvis_ai/apps/catalog.py.
+let github: AppStatus = {
+  id: "github", name: "GitHub", configured: true, status: null, account: null, manage_url: null, manage_label: "Choose repositories",
+  about: "Review pull requests and keep up with issues", can: ["Read code, issues and pull requests in repositories you pick", "Post reviews, comments and issues, after you say yes"],
+  wont: ["Approve or merge a pull request, or change your code"], lose: "Tasks and routines that use GitHub will stop until you connect it again. Reviews and comments it posted stay.",
+  rules: RULES.filter((r) => r.id.startsWith("github_")).map((r) => ({ ...r, choice: "never" })),
+};
 let google: GoogleStatus = { configured: true, status: "active", email: "you@example.com", calendar: true, gmail: false, gmail_send: false };
 let models: ModelKeys = {
   configured: true, default: { provider: "openai", model: "Jarvis standard model" },

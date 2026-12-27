@@ -21,7 +21,7 @@ A built app calls `/api` on its own address, so serve `dist` behind the same pro
 
 Google sends people back to `GOOGLE_REDIRECT_URI`, which points at the live app's port 5173. To connect Google from here, set it to `http://localhost:5174/apps/google` (or this app's real address) and add that address in Google Cloud too.
 
-GitHub works the same way with `GITHUB_REDIRECT_URI` and `/apps/github`. See `../docs/GitHub_Setup.md`.
+GitHub works the same way with `GITHUB_REDIRECT_URI` and `/apps/github` (see `../docs/GitHub_Setup.md`). Apps that need no keys use `WEB_APP_URL`, so set that to `http://localhost:5174`.
 
 ## Where things are
 

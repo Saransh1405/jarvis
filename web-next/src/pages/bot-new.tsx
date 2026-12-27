@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { BOT_COLORS, RULES } from "@/data/constants";
-import { buildBot, draftBot, useStore, type BotFields } from "@/data/store";
+import { buildBot, draftBot, useNeed, useStore, type BotFields } from "@/data/store";
 import type { BotRule, BotSetup, Resource } from "@/data/types";
 import { scheduleText } from "@/lib/format";
 
@@ -29,6 +29,7 @@ type Draft = Pick<BotSetup, "limits" | "setup"> & { fields: BotFields; rules: Bo
 const blankRoutine = (key: number): RoutineDraft => ({ key, name: "", instructions: "", schedule: { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] }, holidays: "" });
 
 const NEED: Resource[] = ["bots"];
+const APPS: Resource[] = ["connections"]; // not waited for: without them the bot starts with no apps
 export default function BotNew() {
   const count = useStore((s) => s.bots).length;
   const navigate = useNavigate();
@@ -61,7 +62,9 @@ export default function BotNew() {
     } else if (got.questions.length) setAsked(got.questions.map((question) => ({ question, answer: "" })));
     else setRefusal(got);
   }
-  const byHand = () => setD({ fields: { name: "", job: text.trim().slice(0, 500), color, daily_limit_inr: 50, run_limit_inr: 10 }, rules: RULES, routines: [], limits: [], setup: [], byHand: true });
+  useNeed(APPS);
+  const apps = useStore((s) => s.connections);
+  const byHand = () => setD({ fields: { name: "", job: text.trim().slice(0, 500), color, daily_limit_inr: 50, run_limit_inr: 10 }, rules: [...RULES, ...apps.flatMap((c) => (c.available && c.rules) || [])], routines: [], limits: [], setup: [], byHand: true });
 
   return (
     <Page title="New bot" width="narrow" need={NEED} back={{ to: "/bots", label: "Bots" }} description={d ? (d.byHand ? "Give it one job. Nothing is created until you say so." : "A first draft from your words. Change anything that isn’t right.") : "Describe the job in your own words. You’ll check everything before it starts."} skeleton={<></>}>
@@ -154,7 +157,7 @@ function Review({ d, setD, back, done }: { d: Draft; setD: (d: Draft) => void; b
           {d.routines.length < MAX_ROUTINES && <Button type="button" variant="outline" onClick={() => setD({ ...d, routines: [...d.routines, blankRoutine(Math.max(-1, ...d.routines.map((r) => r.key)) + 1)] })}><Plus />{d.routines.length ? "Add another" : "Add a routine"}</Button>}
         </div>
       </Section>
-      <Section title="What it may do" note={d.byHand ? undefined : "Email, calendar and browser start off unless the job needs them."}><RuleList name="new" rules={d.rules} onChange={(id, choice) => setD({ ...d, rules: d.rules.map((r) => (r.id === id ? { ...r, choice } : r)) })} /></Section>
+      <Section title="What it may do" note={d.byHand ? "Connected apps start off. Turn on the ones its job needs." : "Email, calendar, browser and connected apps start off unless the job needs them."}><RuleList name="new" rules={d.rules} onChange={(id, choice) => setD({ ...d, rules: d.rules.map((r) => (r.id === id ? { ...r, choice } : r)) })} /></Section>
       <div className="flex justify-end gap-2 border-t pt-5"><Button type="button" variant="outline" onClick={() => navigate("/bots")}>Cancel</Button><Button type="submit" disabled={busy}>{busy && <Loader className="animate-spin" />}Create bot</Button></div>
     </form>
   );

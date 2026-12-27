@@ -5,7 +5,8 @@ import { toast } from "sonner";
 import * as api from "@/lib/api";
 import { onAuthChange, savedEmail } from "@/lib/auth";
 import { RATE } from "@/lib/format";
-import type { AppId, Bot, Chat, Connection, Memory, Message, PendingAction, Provider, Resource, Routine, RuleChoice, Settings, State, Task } from "./types";
+import { OWN_APPS } from "./constants";
+import type { Bot, Chat, Connection, Memory, Message, PendingAction, Provider, Resource, Routine, RuleChoice, Settings, State, Task } from "./types";
 
 /** The main bot's id in this app. The server files its things under no bot at all. */
 export const MAIN = "jarvis";
@@ -71,10 +72,10 @@ function connections(g: api.GoogleStatus, t: (api.TelegramStatus & { available: 
   const expired = g.status === "expired";
   const google = { account: g.email, expired, available: g.configured };
   return [
-    { ...google, id: "calendar", connected: g.calendar && g.status !== null },
-    { ...google, id: "gmail", connected: g.gmail && g.status !== null, read_only: g.gmail && !g.gmail_send },
-    { id: "telegram", connected: t.linked, account: t.username ? `@${t.username}` : null, expired: false, available: t.available },
-    ...apps.filter((a) => a.id === "github").map((a) => ({ id: "github" as const, connected: a.status !== null, account: a.account, expired: a.status === "expired", available: a.configured, manage_url: a.manage_url })),
+    { ...google, ...OWN_APPS.calendar, id: "calendar", owner: "Google", connected: g.calendar && g.status !== null },
+    { ...google, ...OWN_APPS.gmail, id: "gmail", owner: "Google", connected: g.gmail && g.status !== null, read_only: g.gmail && !g.gmail_send },
+    { ...OWN_APPS.telegram, id: "telegram", owner: "Telegram", connected: t.linked, account: t.username ? `@${t.username}` : null, expired: false, available: t.available },
+    ...apps.map((a) => ({ ...a, owner: a.name, connected: a.status !== null, expired: a.status === "expired", available: a.configured })),
   ];
 }
 /** The question left open at the end of a chat, so it can still be answered after a reload. */
@@ -83,7 +84,7 @@ function openQuestion(m: api.ChatMessage): PendingAction | null {
   if (!call?.function?.name) return null;
   try {
     const args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
-    return api.withActionId({ action_id: null, tool_call_id: call.id ?? "", tool_name: call.function.name, arguments: args }, m.content) as PendingAction | null;
+    return api.withActionId({ action_id: null, tool_call_id: call.id ?? "", tool_name: call.function.name, arguments: args, words: m.metadata?.words }, m.content) as PendingAction | null;
   } catch {
     return null;
   }
@@ -550,9 +551,11 @@ export function readNotices() {
 
 // ---------- apps ----------
 
-/** Google and GitHub sign you in on their own page, so this leaves the app. */
-export async function connectApp(id: api.GoogleService | "github"): Promise<boolean> {
-  const r = await (id === "github" ? change("GitHub didn’t open", () => api.startApp(id)) : change("Google didn’t open", () => api.startGoogle(id)));
+const isGoogle = (id: string): id is api.GoogleService => id === "calendar" || id === "gmail";
+/** The app signs you in on its own page, so this leaves Jarvis. */
+export async function connectApp({ id, owner }: Connection): Promise<boolean> {
+  api.rememberApp(owner);
+  const r = await change(`${owner} didn’t open`, () => (isGoogle(id) ? api.startGoogle(id) : api.startApp(id)));
   if (r.ok) location.assign(r.value.url);
   return r.ok;
 }
@@ -560,8 +563,8 @@ export async function linkTelegram(): Promise<string | null> {
   const r = await change("Telegram didn’t open", () => api.linkTelegram());
   return r.ok ? r.value.url : null;
 }
-export async function disconnect(id: AppId): Promise<{ revoked: boolean } | null> {
-  const r = await change("That wasn’t disconnected", async () => (id === "telegram" ? (await api.unlinkTelegram(), { revoked: true }) : id === "github" ? api.disconnectApp(id) : api.disconnectGoogle()));
+export async function disconnect(id: string): Promise<{ revoked: boolean } | null> {
+  const r = await change("That wasn’t disconnected", async () => (id === "telegram" ? (await api.unlinkTelegram(), { revoked: true }) : isGoogle(id) ? api.disconnectGoogle() : api.disconnectApp(id)));
   await refresh("connections", "settings");
   return r.ok ? r.value : null;
 }

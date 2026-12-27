@@ -106,12 +106,12 @@ export default function Browser() {
         <div className="min-w-0 space-y-9">
           {ask && (yourTurn ? (
             <section aria-label="Needs you" className="rounded-2xl bg-attention-soft p-5">
-              <h2 className="text-lg font-semibold tracking-[-0.012em]">{askWords(HAND_OVER).title}</h2>
+              <h2 className="text-lg font-semibold tracking-[-0.012em]">{askWords({ tool_name: HAND_OVER }).title}</h2>
               {site && <p className="mt-1 font-medium [overflow-wrap:anywhere]">{site}</p>}
               <p className="mt-1.5 text-base [overflow-wrap:anywhere]">{text(ask.arguments.bot_says) || "Do your part on the page, then hand it back."}</p>
               {task?.pending_action && <Button size="sm" variant="ghost" className="mt-3 -ml-2.5" disabled={busy} onClick={() => confirm.ask({ title: "Stop this task?", body: "It keeps what it finished so far, but won’t do the rest.", yes: "Stop task", no: "Keep it", onYes: () => void act(() => answerTask(task, false)).then((ok) => { if (ok) { toast.success("The task is stopped"); void refresh("browser"); } }) })}>Stop this task</Button>}
             </section>
-          ) : task && <section aria-label="Needs you" className="rounded-2xl bg-attention-soft p-3"><h2 className="px-2 pt-0.5 pb-3 text-base font-semibold">{askWords(ask.tool_name).title}</h2><TaskAsk task={task} /></section>)}
+          ) : task && <section aria-label="Needs you" className="rounded-2xl bg-attention-soft p-3"><h2 className="px-2 pt-0.5 pb-3 text-base font-semibold">{askWords(ask).title}</h2><TaskAsk task={task} /></section>)}
           <Section title={open ? "What it’s doing" : "What it did last"}>{b.log.length === 0 ? <p className="text-muted-foreground">Nothing yet.</p> : <ol className="space-y-2.5">{b.log.slice(0, 8).map((l, i) => <li key={l.at + i} className="flex gap-3"><time dateTime={l.at} className="tnum w-17 shrink-0 text-muted-foreground">{clock(l.at)}</time><span className="min-w-0 [overflow-wrap:anywhere]">{l.text}</span></li>)}</ol>}</Section>
           <Section title="Saved logins">
             {b.saved_logins ? <><p className="mb-4 text-muted-foreground">Sites you signed in to here stay signed in, for all your bots and nobody else. They never see your passwords.</p><Button size="sm" variant="outline" disabled={open || busy} onClick={() => confirm.ask({ title: "Sign out of every site?", body: "Your bots can’t use these sites until you sign in to them again.", yes: "Sign out everywhere", no: "Keep them", onYes: () => void act(clearLogins).then((ok) => ok && toast.success("Signed out everywhere")) })}>Sign out everywhere</Button>{open && <p className="mt-2 text-xs text-muted-foreground">You can do this once the browser is closed.</p>}</> : <p className="text-muted-foreground">None. When you sign in to a site here, it stays signed in for your bots and nobody else.</p>}

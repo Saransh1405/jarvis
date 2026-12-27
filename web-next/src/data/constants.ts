@@ -1,4 +1,4 @@
-import type { BotRule, Plan, PlanId } from "./types";
+import type { AppInfo, BotRule, Plan, PlanId } from "./types";
 
 /** Stored colour, its name, and the shade dark mode shows. */
 export const BOT_COLORS = [
@@ -17,7 +17,7 @@ export const PLANS: Plan[] = [
   { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5 },
 ];
 
-/** What a new bot starts with. Same list as python/jarvis_ai/policy/rules.py; saved bots bring their own. */
+/** What a new bot starts with. Same list as python/jarvis_ai/policy/rules.py, where connected apps add their own; saved bots bring theirs. */
 export const RULES: BotRule[] = (
   [
     ["send_email", "Send emails", "ask", false, "An email or web page it reads could trick it into sending something."],
@@ -27,9 +27,6 @@ export const RULES: BotRule[] = (
     ["web", "Search the web and read pages", "allow"],
     ["browser", "Use its browser", "allow", false, "A website could trick it into typing something private. Before it sends or books, it asks."],
     ["browser_submit", "Send, buy or book on websites", "ask", true],
-    ["github_read", "See your GitHub", "allow"],
-    ["github_review", "Comment and review on GitHub", "ask", false, "Something it reads on GitHub could trick it into posting under your name."],
-    ["github_issues", "Create and change GitHub issues", "ask", false, "Something it reads on GitHub could trick it into changing an issue."],
     ["set_reminders", "Set reminders", "ask"],
     ["cancel_reminders", "Cancel reminders", "ask"],
     ["save_notes", "Save notes", "ask"],
@@ -39,3 +36,10 @@ export const RULES: BotRule[] = (
     ["change_bots", "Set up and change bots", "ask", true],
   ] as const
 ).map(([id, label, choice, locked = false, warning = ""]) => ({ id, label, choice, locked, warning }));
+
+/** The apps built in here. Every other one is described by the server. */
+export const OWN_APPS: Record<"calendar" | "gmail" | "telegram", AppInfo> = {
+  calendar: { name: "Google Calendar", about: "Find free times and add events", can: ["See your events and when you’re free", "Add events, after you say yes"], wont: ["Invite anyone without asking you"], lose: "Jarvis can’t see your events or find free times until you connect it again. Events it added stay." },
+  gmail: { name: "Gmail", about: "Find bills, sum up threads and write replies", can: ["Read and search your email when a task needs it", "Send an email, after you say yes"], wont: ["Send anything without asking you"], lose: "Tasks and routines that read your email will stop until you connect it again." },
+  telegram: { name: "Telegram", about: "Get reminders and results on your phone", can: ["Send your reminders, morning brief and routine results", "Take new requests from you"], wont: ["See your other Telegram chats"], lose: "Reminders and results will only show up here." },
+};

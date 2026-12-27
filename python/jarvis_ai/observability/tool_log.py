@@ -38,11 +38,12 @@ _PRIVATE_ARGS = {"body", "description", "fields", "filled_in", "left_empty", "bo
 
 def redact(tool_name: str, arguments: dict[str, Any], result: str) -> tuple[dict[str, Any], str]:
     """Keep mail, calendar, connected app and web page content out of the logs; who, when and errors stay."""
-    private = tool_name in _PRIVATE_RESULTS or app_tool(tool_name) is not None
+    from_app = app_tool(tool_name) is not None
+    private = tool_name in _PRIVATE_RESULTS or from_app
     if not private and tool_name != "send_email":
         return arguments, result
     args = {
-        k: f"[{len(str(v))} characters]" if k in _PRIVATE_ARGS else v for k, v in arguments.items()
+        k: f"[{len(str(v))} characters]" if k in _PRIVATE_ARGS or (from_app and len(str(v)) > 100) else v for k, v in arguments.items()
     }
     if private and not result.startswith("Error:"):
         result = f"[{len(result)} characters, not logged]"

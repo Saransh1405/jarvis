@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.actions.repository import PendingActionsRepository
 from jarvis_ai.apps import build_apps
+from jarvis_ai.apps.catalog import ask_words
 from jarvis_ai.apps.routes import router as apps_router
 from jarvis_ai.billing import build_billing
 from jarvis_ai.browser import build_browsers
@@ -264,6 +265,7 @@ class PendingActionResponse(BaseModel):
     tool_call_id: str
     tool_name: str
     arguments: dict
+    words: dict[str, str] | None = None  # how to ask, for tools of connected apps
 
 
 class ChatResponse(BaseModel):
@@ -416,7 +418,11 @@ async def list_conversation_messages(
     rows = await orchestrator.list_messages_for_user(user_id, conversation_id)
     if rows is None:
         raise HTTPException(status_code=404, detail="conversation not found")
-    return [MessageItem(**row) for row in rows]
+    items = [MessageItem(**row) for row in rows]
+    calls = (items[-1].metadata or {}).get("tool_calls") if items else None
+    if calls and (words := ask_words(calls[0].get("function", {}).get("name", ""))):  # a question still open at the end
+        items[-1].metadata = {**items[-1].metadata, "words": words}
+    return items
 
 
 @app.post("/api/v1/chat", response_model=ChatResponse)

@@ -6,26 +6,21 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { answerTask } from "@/data/store";
 import type { PendingAction, Task } from "@/data/types";
-import { canAlwaysAllow, HAND_OVER, REPLY, toolLabel } from "@/lib/api";
+import { askTitle, canAlwaysAllow, HAND_OVER, REPLY, type AskWords } from "@/lib/api";
 import { argRows, clock, dayName, text } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-type Words = { title: string; yes: string; no: string; done: string; not: string };
-const KNOWN: Record<string, Words> = {
-  send_email: { title: "Send this email?", yes: "Send email", no: "Don’t send", done: "Email approved", not: "The email wasn’t sent" },
-  create_calendar_event: { title: "Add this to your calendar?", yes: "Add to calendar", no: "Don’t add", done: "Event approved", not: "Nothing was added to your calendar" },
-  [HAND_OVER]: { title: "Your turn on this website", yes: "Open the browser", no: "Stop this task", done: "", not: "The task is stopped" },
-  [REPLY]: { title: "The reply is here", yes: "Mark as done", no: "", done: "Marked as done", not: "" },
-  create_bot: { title: "Create this bot?", yes: "Create bot", no: "Don’t create", done: "Bot created", not: "No bot was created" },
-  change_bot: { title: "Save these changes?", yes: "Save changes", no: "Don’t save", done: "Changes saved", not: "Nothing was changed" },
-  github_comment: { title: "Post this comment on GitHub?", yes: "Post comment", no: "Don’t post", done: "Comment approved", not: "The comment wasn’t posted" },
-  github_review: { title: "Post this review on GitHub?", yes: "Post review", no: "Don’t post", done: "Review approved", not: "The review wasn’t posted" },
-  github_create_issue: { title: "Create this GitHub issue?", yes: "Create issue", no: "Don’t create", done: "Issue approved", not: "No issue was created" },
-  github_change_issue: { title: "Change this GitHub issue?", yes: "Change issue", no: "Don’t change", done: "Change approved", not: "The issue wasn’t changed" },
-  browser_submit: { title: "Press this button on the website?", yes: "Press it", no: "Don’t press it", done: "Approved. Carrying on", not: "Nothing was pressed" },
+const KNOWN: Record<string, AskWords> = {
+  send_email: { title: "Send this email?", yes: "Send email", no: "Don’t send", done: "Email approved", declined: "The email wasn’t sent" },
+  create_calendar_event: { title: "Add this to your calendar?", yes: "Add to calendar", no: "Don’t add", done: "Event approved", declined: "Nothing was added to your calendar" },
+  [HAND_OVER]: { title: "Your turn on this website", yes: "Open the browser", no: "Stop this task", done: "", declined: "The task is stopped" },
+  [REPLY]: { title: "The reply is here", yes: "Mark as done", no: "", done: "Marked as done", declined: "" },
+  create_bot: { title: "Create this bot?", yes: "Create bot", no: "Don’t create", done: "Bot created", declined: "No bot was created" },
+  change_bot: { title: "Save these changes?", yes: "Save changes", no: "Don’t save", done: "Changes saved", declined: "Nothing was changed" },
+  browser_submit: { title: "Press this button on the website?", yes: "Press it", no: "Don’t press it", done: "Approved. Carrying on", declined: "Nothing was pressed" },
 };
-/** The words for a request. The button always says what will happen. */
-export const askWords = (tool: string): Words => KNOWN[tool] ?? { title: `${toolLabel(tool)}?`, yes: "Yes, go ahead", no: "No", done: "Approved. Carrying on", not: "Nothing was done" };
+/** The words for a request. The button always says what will happen. A connected app brings its own. */
+export const askWords = (a: Pick<PendingAction, "tool_name" | "words">): AskWords => a.words ?? KNOWN[a.tool_name] ?? { title: askTitle(a), yes: "Yes, go ahead", no: "No", done: "Approved. Carrying on", declined: "Nothing was done" };
 
 const Details = ({ rows, className }: { rows: [string, string][]; className?: string }) => rows.length > 0 && (
   <dl className={cn("grid grid-cols-[minmax(4.5rem,auto)_1fr] gap-x-4 gap-y-1.5", className)}>
@@ -89,7 +84,7 @@ export function AskPreview({ action: { tool_name: tool, arguments: a } }: { acti
 type AskActions = { action: PendingAction; onYes: (always?: boolean) => void; onNo: () => void; busy?: boolean; botName?: string; className?: string };
 /** The request with its buttons. Used on Home, on a task and in a chat. */
 export function AskCard({ action, onYes, onNo, busy, botName = "Jarvis", className }: AskActions) {
-  const words = askWords(action.tool_name);
+  const words = askWords(action);
   return (
     <div className={cn("overflow-hidden rounded-lg border bg-card shadow-sm", className)}>
       <div className="p-5 sm:p-6"><AskPreview action={action} /></div>
@@ -117,12 +112,12 @@ export function TaskAsk({ task, botName = "Jarvis", className }: { task: Task; b
   const [busy, setBusy] = useState(false);
   const action = task.pending_action;
   if (!action) return null;
-  const words = askWords(action.tool_name);
+  const words = askWords(action);
   const answer = async (yes: boolean, always = false) => {
     setBusy(true);
     const ok = await answerTask(task, yes, always);
     setBusy(false);
-    if (ok) toast.success(yes ? words.done : words.not, always ? { description: `${botName} won’t ask about this again.` } : undefined);
+    if (ok) toast.success(yes ? words.done : words.declined, always ? { description: `${botName} won’t ask about this again.` } : undefined);
   };
   return <AskCard key={action.action_id} action={action} busy={busy} botName={botName} className={className} onYes={(always) => (action.tool_name === HAND_OVER ? navigate("/browser") : void answer(true, always))} onNo={() => void answer(false)} />;
 }

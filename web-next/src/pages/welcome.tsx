@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { BareFrame } from "@/components/app/bare-frame";
-import { APPS, ConnectButton, useConnect } from "@/components/app/connect";
+import { appIcon, ConnectButton, useConnect } from "@/components/app/connect";
 import { Field, SwitchRow, TimeInput } from "@/components/app/field";
 import { TimeZoneSelect } from "@/components/app/time-zone";
 import { Button } from "@/components/ui/button";
@@ -55,7 +55,7 @@ export default function Welcome() {
               <><h1 className="text-2xl font-semibold tracking-[-0.022em]">Start the day with a short brief?</h1><p className="mt-1.5 text-muted-foreground">Your reminders, meetings and anything waiting for you, in one message.</p><div className="mt-6 divide-y rounded-lg border"><SwitchRow label="Send me a morning brief" checked={s.brief_enabled} onChange={(brief_enabled) => void updateSettings({ brief_enabled })} />{s.brief_enabled && <div className="p-4"><Field label="Time">{(p) => <TimeInput {...p} value={s.brief_time} onSave={(brief_time) => void updateSettings({ brief_time })} />}</Field></div>}</div></>
             )}
             {step === 2 && (
-              <><h1 className="text-2xl font-semibold tracking-[-0.022em]">Connect what you use</h1><p className="mt-1.5 text-muted-foreground">Optional. Jarvis asks before it sends or books anything, and you can disconnect at any time.</p><ul className="mt-6 divide-y rounded-lg border">{apps.map((c) => { const a = APPS[c.id]; return <li key={c.id} className="flex items-center gap-3.5 p-4"><a.icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1"><span className="block font-medium">{a.name}</span><span className="block text-xs text-muted-foreground">{a.about}</span></span>{c.connected && !c.expired ? <span className="flex items-center gap-1.5 text-success"><Check className="size-4" aria-hidden="true" />Connected</span> : <ConnectButton c={c} onClick={() => connect.ask(c.id)} />}</li>; })}</ul></>
+              <><h1 className="text-2xl font-semibold tracking-[-0.022em]">Connect what you use</h1><p className="mt-1.5 text-muted-foreground">Optional. Jarvis asks before it sends or books anything, and you can disconnect at any time.</p><ul className="mt-6 divide-y rounded-lg border">{apps.map((c) => { const Icon = appIcon(c.id); return <li key={c.id} className="flex items-center gap-3.5 p-4"><Icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1"><span className="block font-medium">{c.name}</span><span className="block text-xs text-muted-foreground">{c.about}</span></span>{c.connected && !c.expired ? <span className="flex items-center gap-1.5 text-success"><Check className="size-4" aria-hidden="true" />Connected</span> : <ConnectButton c={c} onClick={() => connect.ask(c.id)} />}</li>; })}</ul></>
             )}
           </motion.div>
         </AnimatePresence>

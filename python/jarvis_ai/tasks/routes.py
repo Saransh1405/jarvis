@@ -8,8 +8,9 @@ from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
+from jarvis_ai.apps.catalog import ask_words
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import BotUnavailable
 from jarvis_ai.tasks.models import FINAL_STATUSES, Task, TaskStep
@@ -48,6 +49,10 @@ class TaskAsk(BaseModel):
     action_id: str
     tool_name: str
     arguments: dict[str, Any]
+
+    @computed_field  # how to ask, for tools of connected apps
+    def words(self) -> dict[str, str] | None:
+        return ask_words(self.tool_name)
 
 
 class Watching(BaseModel):

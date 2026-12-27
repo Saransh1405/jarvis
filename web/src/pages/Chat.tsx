@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   PlanLimitError,
   UnauthorizedError,
-  actionLabel,
+  askTitle,
   approveAction,
   canAlwaysAllow,
   fetchBots,
@@ -125,7 +125,7 @@ export default function Chat({ botId }: { botId: string }) {
   async function decide(line: Line, yes: boolean, always = false) {
     const a = line.pending;
     if (!a?.action_id) return;
-    setLines((l) => l.map((x) => (x.id === line.id ? { ...x, content: `${actionLabel(a)}: you said ${yes ? "yes" : "no"}.`, pending: null } : x)));
+    setLines((l) => l.map((x) => (x.id === line.id ? { ...x, content: `${askTitle(a)} You said ${yes ? "yes" : "no"}.`, pending: null } : x)));
     try {
       const res: { message?: string; bot_id?: string | null; pending_action?: PendingAction | null } = yes ? await approveAction(a.action_id, always) : await rejectAction(a.action_id);
       const reply = res.message ?? (yes ? "Done." : "Okay, I won’t do that.");
@@ -209,7 +209,7 @@ export default function Chat({ botId }: { botId: string }) {
                 {m.madeBot && <Link to={`/bots/${encodeURIComponent(m.madeBot)}`} className="btn quiet" style={{ alignSelf: "flex-start" }}>Open the bot’s page</Link>}
                 {m.pending && (
                   <div className="card alert page" style={{ alignSelf: "flex-start", maxWidth: 520, padding: 22 }}>
-                    <h3>{actionLabel(m.pending)}?</h3>
+                    <h3>{askTitle(m.pending)}</h3>
                     {BOT_YES[m.pending.tool_name] ? (
                       <dl style={{ margin: "10px 0 16px", display: "grid", gap: 12 }}>
                         {argRows(m.pending.arguments ?? {}).map(([label, text]) => (

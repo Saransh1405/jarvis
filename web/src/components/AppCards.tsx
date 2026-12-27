@@ -1,11 +1,7 @@
 import { useState } from "react";
-import { disconnectApp, fetchApps, startApp, type AppStatus } from "../lib/api";
+import { disconnectApp, fetchApps, rememberApp, startApp, type AppStatus } from "../lib/api";
 import { useLoad } from "../lib/hooks";
 import { ErrorNote, Loading } from "./ui";
-
-const ABOUT: Record<string, string> = {
-  github: "Read your code, issues and pull requests, and post reviews and comments you approve. It can’t merge or change code.",
-};
 
 type Props = { app: AppStatus; show: (text: string) => void; reload: () => Promise<void> | void };
 
@@ -17,6 +13,7 @@ function AppCard({ app, show, reload }: Props) {
   async function connect() {
     setBusy(true);
     try {
+      rememberApp(app.name);
       window.location.assign((await startApp(app.id)).url);
     } catch (e) {
       show(e instanceof Error ? e.message : `Couldn’t start connecting ${app.name}.`);
@@ -46,7 +43,13 @@ function AppCard({ app, show, reload }: Props) {
           {expired ? "Needs reconnecting" : app.status ? "Connected" : "Not connected"}
         </span>
       </div>
-      <p className="muted">{ABOUT[app.id]}</p>
+      <p className="muted">{app.about}.</p>
+      {!app.status && (
+        <ul className="muted small" style={{ margin: 0, paddingLeft: 18 }}>
+          {app.can.map((x) => <li key={x}>{x}</li>)}
+          {app.wont.map((x) => <li key={x}>It won’t: {x.charAt(0).toLowerCase() + x.slice(1)}</li>)}
+        </ul>
+      )}
       {app.account && <p className="muted">{expired ? `Access to ${app.account} has ended.` : `Signed in as ${app.account}.`}</p>}
       {!app.configured && <p className="muted">{app.name} isn’t set up on this server yet.</p>}
       {app.configured && (!app.status || expired) && (
@@ -56,8 +59,7 @@ function AppCard({ app, show, reload }: Props) {
       )}
       {app.status === "active" && app.manage_url && (
         <p className="small">
-          To let Jarvis see private repositories,{" "}
-          <a href={app.manage_url} target="_blank" rel="noopener noreferrer">choose them on {app.name}</a>.
+          <a href={app.manage_url} target="_blank" rel="noopener noreferrer">{app.manage_label}</a> on {app.name}, to pick what Jarvis sees.
         </p>
       )}
       {app.status && !confirm && (

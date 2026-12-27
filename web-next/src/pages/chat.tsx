@@ -86,7 +86,7 @@ function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot
           <p className="mt-3 flex items-center gap-2 text-muted-foreground">{m.answer === "approved" ? <Check className="size-4 text-success" aria-hidden="true" /> : <X className="size-4" aria-hidden="true" />}{m.answer === "approved" ? "You said yes" : "You said no"}{about && `: ${about}`}</p>
         ) : (
           <div className="mt-4 rounded-2xl bg-attention-soft p-3">
-            <h3 className="px-2 pt-0.5 pb-3 text-base font-semibold">{askWords(m.pending.tool_name).title}</h3>
+            <h3 className="px-2 pt-0.5 pb-3 text-base font-semibold">{askWords(m.pending).title}</h3>
             <AskCard action={m.pending} busy={busy} botName={bot.name} onYes={(always) => (m.pending!.tool_name === HAND_OVER ? navigate("/browser") : void answer(true, always))} onNo={() => void answer(false)} />
           </div>
         ))}

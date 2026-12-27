@@ -235,11 +235,12 @@ def _routines(raw: object) -> list[RoutineDraft]:
 
 
 def rules_for(needs: set[str]) -> dict[str, str]:
-    """Never for what the job doesn't use. What it does use keeps its default, so only the user can stop it asking."""
+    """Never for what the job doesn't use. What it does use gets its default, so only the user can stop it asking."""
     if "browser_submit" in needs:
         needs = needs | {"browser"}
     needs = needs | {app.actions[0].id for app in APPS for a in app.actions if a.id in needs}  # it can't comment on what it can't see
-    return {action: policy_rules.NEVER for action in GUARDED if action not in needs}
+    apps = {a: policy_rules.BY_ID[a].default for a in policy_rules.APPS_OFF if a in needs}  # said out loud, because apps are off without it
+    return {action: policy_rules.NEVER for action in GUARDED if action not in needs} | apps
 
 
 def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None:
