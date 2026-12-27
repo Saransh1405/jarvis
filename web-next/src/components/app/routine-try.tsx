@@ -11,6 +11,7 @@ import { agoInline, startText, when } from "@/lib/format";
 import { askWords, TaskAsk } from "./ask-card";
 import { Field } from "./field";
 import { RichText } from "./rich-text";
+import { RoutineAddress } from "./routine-address";
 
 /** One of a bot's routines: try it, say what to change, try again, and turn it on. lead = this card has the screen's main button. */
 export function RoutineTry({ routine: r, bot, lead, onEdit }: { routine: Routine; bot: Bot; lead: boolean; onEdit: () => void }) {
@@ -71,7 +72,9 @@ export function RoutineTry({ routine: r, bot, lead, onEdit }: { routine: Routine
         <details className="group"><summary className="w-fit cursor-pointer rounded-sm font-medium text-link hover:underline">What it does each time</summary><p className="mt-2 whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{r.instructions}</p></details>
         {r.last_error && !working && <p className="text-muted-foreground [overflow-wrap:anywhere]">{r.last_error}</p>}
 
-        {!task && (looking ? <p className="text-muted-foreground" role="status">Loading the last result</p> : <p>{r.trigger?.kind === "page" ? "Try it on the page as it is now. The result shows up here." : r.trigger ? "Try it on the newest email that fits. The result shows up here." : r.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>)}
+        {r.trigger?.kind === "webhook" && <RoutineAddress routine={r} />}
+
+        {!task && (looking ? <p className="text-muted-foreground" role="status">Loading the last result</p> : <p>{r.trigger?.kind === "webhook" ? "Send a test from your other app, then try it on what was sent. The result shows up here." : r.trigger?.kind === "page" ? "Try it on the page as it is now. The result shows up here." : r.trigger ? "Try it on the newest email that fits. The result shows up here." : r.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>)}
         {task && working && <div className="flex flex-wrap items-center gap-3"><AnimatedShinyText role="status" className="min-w-0 flex-1 basis-48 font-medium [overflow-wrap:anywhere]">{running?.name ?? "Getting started"}</AnimatedShinyText><Button size="sm" variant="outline" onClick={() => void stopTask(task.id).then((ok) => ok && toast.success("Stopped"))}><Square />Stop</Button></div>}
         {task?.pending_action && <div className="rounded-xl bg-attention-soft p-3"><h4 className="px-2 pt-1 pb-3 text-base font-semibold">{askWords(task.pending_action).title}</h4><TaskAsk task={task} botName={bot.name} /></div>}
         {task?.status === "watching" && <p>It’s waiting for an email reply. <Link to={`/tasks/${task.id}`} className="font-medium text-link hover:underline">See the task</Link></p>}

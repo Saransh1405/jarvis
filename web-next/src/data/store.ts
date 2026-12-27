@@ -399,11 +399,17 @@ export const deleteFinding = async (botId: string, id: string) =>
 
 export type RoutineFields = api.SkillFields & { bot_id: string };
 const putRoutine = (k: api.Skill) => setState((s) => { const v = toRoutine(k); return { routines: s.routines.some((x) => x.id === v.id) ? s.routines.map((x) => (x.id === v.id ? v : x)) : [v, ...s.routines] }; });
-/** A saved routine stays with its bot, so bot_id only counts for a new one. */
-export async function saveRoutine({ bot_id, ...fields }: RoutineFields, id?: string): Promise<boolean> {
+/** Its id, or "" when it wasn't saved. A saved routine stays with its bot, so bot_id only counts for a new one. */
+export async function saveRoutine({ bot_id, ...fields }: RoutineFields, id?: string): Promise<string> {
   const r = await change("The routine wasn’t saved", () => (id ? api.updateSkill(id, fields) : api.createSkill({ ...fields, bot_id: apiBot(bot_id) || null })));
   if (r.ok) putRoutine(r.value);
-  return r.ok;
+  return r.ok ? r.value.id : "";
+}
+/** Its new private address, or "". It can only be seen now. */
+export async function newAddress(id: string): Promise<string> {
+  const r = await change("No address was made", () => api.makeAddress(id));
+  if (r.ok) setState((s) => ({ routines: s.routines.map((x) => (x.id === id ? { ...x, has_address: true } : x)) }));
+  return r.ok ? r.value : "";
 }
 export async function pauseRoutine(id: string, paused: boolean): Promise<boolean> {
   const r = await change(paused ? "The routine wasn’t paused" : "The routine didn’t start again", () => api.updateSkill(id, { paused }), () => ({ routines: state.routines.map((x) => (x.id === id ? { ...x, paused } : x)) }));

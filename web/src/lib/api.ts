@@ -491,7 +491,9 @@ export type Schedule = { days: number[]; time: string; skip: string[] };
 export type EmailTrigger = { kind: "email"; from: string[]; subject: string[]; words: string[] };
 /** Starts a routine when a web page changes. new = something not seen on it before, with any of the words. drop = a lower price, or one of at most `below`. */
 export type PageTrigger = { kind: "page"; url: string; watch: "new" | "price" | "drop"; words: string[]; below: number | null };
-export type Trigger = EmailTrigger | PageTrigger;
+/** Starts a routine when another app calls its private address. See makeAddress. */
+export type WebhookTrigger = { kind: "webhook" };
+export type Trigger = EmailTrigger | PageTrigger | WebhookTrigger;
 export type Skill = {
   id: string;
   bot_id: string | null;
@@ -503,6 +505,8 @@ export type Skill = {
   trigger: Trigger | null;
   /** What the trigger saw last, such as a price. */
   trigger_now?: string | null;
+  /** A private address was made. It can't be shown again. */
+  has_address?: boolean;
   paused: boolean;
   next_run_at: string | null;
   last_run_at: string | null;
@@ -540,6 +544,11 @@ export const improveSkill = (id: string, feedback: string) =>
 
 /** A list of holidays to approve; nothing is saved by this. */
 export const findDaysOff = (about: string) => request<{ days: string[]; url: string }>("POST", "/api/v1/skills/days-off", "Couldn’t look up those days.", { about });
+/** A new private address that starts the routine. This is the only time it can be seen, and an older one stops working. */
+export async function makeAddress(id: string): Promise<string> {
+  const { path } = await request<{ path: string }>("POST", `/api/v1/skills/${encodeURIComponent(id)}/address`, "Couldn’t make an address.", {});
+  return `${API_URL || window.location.origin}${path}`;
+}
 export const runSkill = (id: string) => request<TaskItem>("POST", `/api/v1/skills/${encodeURIComponent(id)}/run`, "Couldn’t start that skill.", {});
 
 // ---------- findings ----------

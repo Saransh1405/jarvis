@@ -19,6 +19,11 @@ func RequestValidation(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
 
+		if strings.HasPrefix(c.Request.URL.Path, config.HooksPrefix) { // other apps send what they like
+			c.Next()
+			return
+		}
+
 		method := c.Request.Method
 		if method != http.MethodPost && method != http.MethodPut && method != http.MethodPatch {
 			c.Next()

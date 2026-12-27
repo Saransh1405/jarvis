@@ -164,7 +164,7 @@ class PageSource:
     async def read(self, user_id: str, key: str) -> Event:
         raise TriggerError("That change isn’t kept any more.")
 
-    async def latest(self, user_id: str, trigger: dict[str, Any]) -> Event:
+    async def latest(self, user_id: str, trigger: dict[str, Any], skill_id: str) -> Event:
         """How the page is now."""
         page = await self._open(user_id, trigger)
         if trigger["watch"] == "new":

@@ -28,6 +28,7 @@ function pageText({ url, watch, words, below }: PageTrigger): string {
 /** Such as: When an email arrives from acme.com, with “invoice” in the subject */
 function triggerText(t: Trigger): string {
   if (t.kind === "page") return pageText(t);
+  if (t.kind === "webhook") return "When another app calls its address";
   const { from, subject, words } = t;
   const any = (list: string[]) => list.map((w) => `“${w}”`).join(" or ");
   return ["When an email arrives", from.length && ` from ${from.join(" or ")}`, subject.length && ` with ${any(subject)} in the subject`, words.length && `${subject.length ? " and" : ""} with ${any(words)} in it`].filter(Boolean).join("");
@@ -39,7 +40,7 @@ export const byItself = ({ schedule, trigger }: When) => schedule !== null || tr
 /** Whether there is something left to fill in. */
 export const unfinished = ({ schedule, trigger }: When) => schedule?.days.length === 0 || (trigger?.kind === "page" && !trigger.url.trim()) || (trigger?.kind === "email" && !(trigger.from.length || trigger.subject.length || trigger.words.length));
 
-/** What starts it: only the user, chosen days at one time, an email or a web page. holidays = whose days off to offer looking up. */
+/** What starts it: only the user, chosen days at one time, an email, a web page or another app. holidays = whose days off to offer looking up. */
 export function ScheduleFields({ value: { schedule: value, trigger }, onChange: change, holidays = "" }: { value: When; onChange: (w: When) => void; holidays?: string }) {
   const onChange = (schedule: Schedule) => change({ schedule, trigger: null });
   const email = trigger?.kind === "email" ? trigger : null;
@@ -50,11 +51,12 @@ export function ScheduleFields({ value: { schedule: value, trigger }, onChange: 
     <>
       <label>
         <span className="lbl">When</span>
-        <select className="field" value={value ? "yes" : (trigger?.kind ?? "no")} onChange={(e) => (e.target.value === "email" ? listen({}) : e.target.value === "page" ? watch({}) : change({ schedule: e.target.value === "yes" ? { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] } : null, trigger: null }))}>
+        <select className="field" value={value ? "yes" : (trigger?.kind ?? "no")} onChange={(e) => (e.target.value === "email" ? listen({}) : e.target.value === "page" ? watch({}) : e.target.value === "webhook" ? change({ schedule: null, trigger: { kind: "webhook" } }) : change({ schedule: e.target.value === "yes" ? { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] } : null, trigger: null }))}>
           <option value="no">Only when I ask</option>
           <option value="yes">On a schedule</option>
           <option value="email">When an email arrives</option>
           <option value="page">When a web page or price changes</option>
+          <option value="webhook">When another app calls it</option>
         </select>
       </label>
       {value && (
@@ -71,6 +73,7 @@ export function ScheduleFields({ value: { schedule: value, trigger }, onChange: 
           <DaysOff skip={value.skip} setSkip={(skip) => onChange({ ...value, skip })} holidays={holidays} />
         </>
       )}
+      {trigger?.kind === "webhook" && <p className="muted small">For any app or website that can send a webhook, such as a shop, a form, Sentry or Zapier. You get the address to give it after you save. The bot is shown what was sent, and works on up to 10 an hour. Each counts as one of your tasks for the day.</p>}
       {page && (
         <>
           <label>

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
+import secrets
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
+
+from uuid import uuid4
 
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots.models import Bot, BotUnavailable
@@ -15,6 +18,7 @@ from jarvis_ai.web.dates import parse_day
 from jarvis_ai.tasks.models import ACTIVE_STATUSES, StepSpec, Task
 from jarvis_ai.tasks.planner import short_title
 from jarvis_ai.triggers import Event, NotConnected, Source, TriggerError, build_sources, tidy
+from jarvis_ai.triggers.webhook import MAX_WAITING, event_of, hashed
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +30,10 @@ RESULT_LIMIT = 3000
 
 class SkillError(Exception):
     """Worded for the user."""
+
+
+class TooManyCalls(Exception):
+    pass
 
 
 def tidy_days(skip: list[str]) -> list[str]:
@@ -50,7 +58,7 @@ class Skills:
         self._billing = billing
         self._settings = user_settings
         self._notifier = notifier
-        self._sources = build_sources(google, web)  # what can start a routine besides the clock
+        self._sources = build_sources(google, web, store)  # what can start a routine besides the clock
         self.tasks = None  # TaskService; set after both exist, since tasks can use skills too
 
     # ---------- managing ----------
@@ -127,6 +135,8 @@ class Skills:
         fields["trigger"] = new_trigger
         if new_trigger != skill.trigger:
             fields["trigger_state"] = None
+        if skill.has_address and (new_trigger or {}).get("kind") != "webhook":
+            fields |= {"hook_hash": None, "hook_last": None}
         scheduled, listening = bool(days and at_time), False
         if new_trigger is not None and (new_trigger != skill.trigger or (skill.paused and not paused)):
             self._allowed(await self._bots.resolve(user_id, skill.bot_id), new_trigger)
@@ -152,6 +162,32 @@ class Skills:
 
     async def delete(self, user_id: str, skill_id: str) -> None:
         await self._store.delete(user_id, (await self._require(user_id, skill_id)).id)
+
+    async def new_address(self, user_id: str, skill_id: str) -> str:
+        """The key of a private address that starts the routine. Shown only now; an older one stops working."""
+        skill = await self._require(user_id, skill_id)
+        if skill.trigger is None or skill.trigger["kind"] != "webhook":
+            raise SkillError("Only a routine that another app starts has an address. Change what starts it first.")
+        key = secrets.token_urlsafe(32)
+        await self._store.update(skill.id, hook_hash=hashed(key))
+        return key
+
+    async def received(self, key: str, body: bytes, content_type: str = "", delivery: str = "") -> bool:
+        """Another app called an address. True when that starts the routine, which happens in the worker.
+        delivery = the caller's own id of this call: the same one twice counts once. Raises LookupError or TooManyCalls."""
+        skill = await self._store.by_address(hashed(key))
+        if skill is None:
+            raise LookupError("no such address")
+        event = event_of(body, content_type)
+        if skill.paused or (await self._bots.resolve(skill.user_id, skill.bot_id)).paused:
+            await self._store.update(skill.id, hook_last=asdict(event))  # to try the routine on
+            return False
+        if len(await self._store.waiting_events(skill.id, MAX_WAITING)) >= MAX_WAITING:
+            raise TooManyCalls
+        now, event_key = _now(), hashed(delivery) if delivery else uuid4().hex
+        await self._store.add_events(skill.id, [event_key], [], now, {event_key: event})
+        await self._store.update(skill.id, hook_last=asdict(event), trigger_check_at=now)
+        return True
 
     async def _require(self, user_id: str, skill_id: str) -> Skill:
         skill = await self._store.get(user_id, skill_id)
@@ -189,7 +225,7 @@ class Skills:
     def check_allowed(self, bot: Bot, trigger: dict) -> None:
         """What starts a bot is shown to it, so it must be something the bot may see. Raises NotConnected."""
         source = self._sources[trigger["kind"]]
-        if policy_rules.choice(bot.rules, source.tool) == policy_rules.NEVER:
+        if source.tool and policy_rules.choice(bot.rules, source.tool) == policy_rules.NEVER:
             raise NotConnected(f"{bot.name} {source.denied}")
 
     def _allowed(self, bot: Bot, trigger: dict) -> None:
@@ -241,7 +277,7 @@ class Skills:
         source = self._sources[skill.trigger["kind"]]
         self._allowed(await self._bots.resolve(skill.user_id, skill.bot_id), skill.trigger)
         try:
-            event = await source.latest(skill.user_id, skill.trigger)
+            event = await source.latest(skill.user_id, skill.trigger, skill.id)
         except TriggerError as exc:
             raise SkillError(str(exc)) from None
         if event is None:

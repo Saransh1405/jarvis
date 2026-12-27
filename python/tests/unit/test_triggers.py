@@ -438,6 +438,14 @@ async def test_both_stores_keep_events_the_same_way(store) -> None:
     assert (await store.get("store-user", skill.id)).trigger_now == "₹5"
     [claimed] = [s for s in await store.claim_triggers(now, minute, 10) if s.id == skill.id]
     assert claimed.trigger_state == {"now": "₹5", "seen": ["é"]}
+    # The hash of an address is only ever compared, and what was sent last is only loaded when asked for.
+    assert await store.last_call(skill.id) is None and not (await store.get("store-user", skill.id)).has_address
+    await store.update(skill.id, hook_hash="h1", hook_last={"title": "é", "text": "t"})
+    found = await store.by_address("h1")
+    assert found.id == skill.id and found.has_address and await store.by_address("h2") is None
+    assert await store.last_call(skill.id) == Event("é", "t")
+    await store.update(skill.id, hook_hash=None, hook_last=None)
+    assert await store.by_address("h1") is None
     skill = await store.get("store-user", skill.id)
     await store.update(skill.id, trigger=ACME | {"from": ["x.com"]}, trigger_state=None)
     assert (await store.get("store-user", skill.id)).trigger_now is None

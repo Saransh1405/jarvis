@@ -167,6 +167,11 @@ func RegisterRoutes(
 		api.POST("/skills/:id/improve", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id"))+"/improve")
 		})
+		api.POST("/skills/:id/address", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id"))+"/address")
+		})
+		// Public: the address itself is the secret, and the Python service checks it.
+		api.POST("/hooks/:key", receiveHook(chatProxy))
 		api.POST("/skills/:id/run", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id"))+"/run")
 		})

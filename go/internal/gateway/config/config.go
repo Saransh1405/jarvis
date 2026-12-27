@@ -61,6 +61,17 @@ type Config struct {
 // Webhooks carry no JWT; each one is checked by its own secret or signature.
 var webhookPaths = []string{"/api/v1/channels/telegram/webhook", "/api/v1/billing/webhook"}
 
+// HooksPrefix starts the private addresses that other apps call to start a routine. What follows is a secret.
+const HooksPrefix = "/api/v1/hooks/"
+
+// SafePath is a request path that may be logged.
+func SafePath(path string) string {
+	if strings.HasPrefix(path, HooksPrefix) {
+		return HooksPrefix + "***"
+	}
+	return path
+}
+
 // IsPublicPath reports whether a request path skips JWT authentication.
 func (c *Config) IsPublicPath(path string) bool {
 	for _, p := range c.PublicPaths {
@@ -158,6 +169,7 @@ func Load() (*Config, error) {
 		TelegramWebhookSecret: envString("TELEGRAM_WEBHOOK_SECRET", ""),
 		InternalAPIToken:      envString("INTERNAL_API_TOKEN", ""),
 	}
+	cfg.PublicPathPrefixes = append(cfg.PublicPathPrefixes, HooksPrefix)
 	for _, path := range webhookPaths {
 		if !containsPath(cfg.PublicPaths, path) {
 			cfg.PublicPaths = append(cfg.PublicPaths, path)

@@ -118,7 +118,7 @@ class EmailSource:
             + outside_text("\n".join(lines) + f"\n\n{body}"),
         )
 
-    async def latest(self, user_id: str, trigger: dict[str, Any]) -> Event | None:
+    async def latest(self, user_id: str, trigger: dict[str, Any], skill_id: str) -> Event | None:
         since = datetime.now(timezone.utc) - timedelta(days=TRY_DAYS)
         for key in await self._list(user_id, f"{_query(trigger)} after:{int(since.timestamp())}", 10):
             if await self._fits(user_id, key, trigger):

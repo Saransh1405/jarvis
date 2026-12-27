@@ -8,6 +8,7 @@ import { useAuth } from "../lib/auth";
 import { when } from "../lib/format";
 import { SkillForm } from "../pages/Skills";
 import { byItself, startText } from "./Schedule";
+import RoutineAddress from "./RoutineAddress";
 import TaskAsk from "./TaskAsk";
 import { Chip, Loading, Report } from "./ui";
 
@@ -116,6 +117,7 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
       )}
       {skill.last_error && !working && <p className="small" style={{ overflowWrap: "anywhere" }}>{skill.last_error}</p>}
 
+      {skill.trigger?.kind === "webhook" && !editing && <RoutineAddress skill={skill} onMade={onChange} />}
       {loading && <Loading label="Loading the last result" />}
       {working && (
         <div role="status" style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
@@ -145,7 +147,7 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
           </div>
         </div>
       )}
-      {!task && !loading && <p>{skill.trigger?.kind === "page" ? "Try it on the page as it is now. The result shows up here." : skill.trigger ? "Try it on the newest email that fits. The result shows up here." : skill.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>}
+      {!task && !loading && <p>{skill.trigger?.kind === "webhook" ? "Send a test from your other app, then try it on what was sent. The result shows up here." : skill.trigger?.kind === "page" ? "Try it on the page as it is now. The result shows up here." : skill.trigger ? "Try it on the newest email that fits. The result shows up here." : skill.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>}
 
       {tried && !working && !offer && !editing && (
         <form onSubmit={ask} style={{ display: "grid", gap: 10 }}>

@@ -16,15 +16,18 @@ from jarvis_ai.triggers.base import Event
 
 FIELDS = frozenset(
     {"name", "instructions", "steps", "days", "at_time", "skip", "paused", "next_run_at", "last_run_at", "last_task_id",
-     "last_error", "failures", "runs", "trigger", "trigger_from", "trigger_check_at", "trigger_state"}
+     "last_error", "failures", "runs", "trigger", "trigger_from", "trigger_check_at", "trigger_state",
+     "hook_hash", "hook_last"}
 )
 
 
-_JSON = ("trigger", "trigger_state")
+_JSON = ("trigger", "trigger_state", "hook_last")
 
 
 def _with_now(fields: dict[str, Any]) -> dict[str, Any]:
-    return {**fields, "trigger_now": (fields["trigger_state"] or {}).get("now")} if "trigger_state" in fields else fields
+    """With what Postgres works out for itself."""
+    now = {"trigger_now": (fields["trigger_state"] or {}).get("now")} if "trigger_state" in fields else {}
+    return {**fields, **now, **({"has_address": fields["hook_hash"] is not None} if "hook_hash" in fields else {})}
 
 
 def _check(fields: dict[str, Any]) -> None:
@@ -51,6 +54,13 @@ class InMemorySkillsStore:
     async def get(self, user_id: str, skill_id: str) -> Skill | None:
         skill = self._skills.get(skill_id)
         return skill if skill is not None and skill.user_id == user_id else None
+
+    async def by_address(self, hook_hash: str) -> Skill | None:
+        return next((s for s in self._skills.values() if s.hook_hash == hook_hash), None)
+
+    async def last_call(self, skill_id: str) -> Event | None:
+        last = self._skills[skill_id].hook_last
+        return Event(**last) if last is not None else None
 
     async def update(self, skill_id: str, **fields: Any) -> None:
         _check(fields)
@@ -131,7 +141,8 @@ class InMemorySkillsStore:
 
 
 _COLUMNS = """id::text, user_id, bot_id, name, instructions, steps, days, at_time, skip, paused, next_run_at, last_run_at,
-    last_task_id, last_error, failures, runs, created_at, trigger, trigger_from, trigger_check_at, trigger_state->>'now' AS trigger_now"""
+    last_task_id, last_error, failures, runs, created_at, trigger, trigger_from, trigger_check_at, trigger_state->>'now' AS trigger_now,
+    hook_hash IS NOT NULL AS has_address"""
 KEEP_EVENTS = timedelta(days=30)
 
 
@@ -171,6 +182,14 @@ class SkillsRepository:
         except asyncpg.DataError:  # not an id at all
             return None
         return _skill(row) if row is not None else None
+
+    async def by_address(self, hook_hash: str) -> Skill | None:
+        row = await self._pool.fetchrow(f"SELECT {_COLUMNS} FROM skills WHERE hook_hash = $1", hook_hash)
+        return _skill(row) if row is not None else None
+
+    async def last_call(self, skill_id: str) -> Event | None:
+        last = await self._pool.fetchval("SELECT hook_last FROM skills WHERE id = $1::uuid", skill_id)
+        return Event(**(json.loads(last) if isinstance(last, str) else last)) if last is not None else None
 
     async def update(self, skill_id: str, **fields: Any) -> None:
         _check(fields)

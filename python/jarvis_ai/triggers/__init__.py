@@ -2,14 +2,15 @@
 
 from typing import Any
 
-from jarvis_ai.triggers import email, page
+from jarvis_ai.triggers import email, page, webhook
 from jarvis_ai.triggers.base import Event, Found, NotConnected, Source, TriggerError
 
-_KINDS = {"email": email, "page": page}
+_KINDS = {"email": email, "page": page, "webhook": webhook}
 
 
-def build_sources(google=None, web=None) -> dict[str, Source]:
-    return {"email": email.EmailSource(google), "page": page.PageSource(web)}
+def build_sources(google=None, web=None, store=None) -> dict[str, Source]:
+    """store = where the calls to a routine's address are kept."""
+    return {"email": email.EmailSource(google), "page": page.PageSource(web), "webhook": webhook.WebhookSource(store)}
 
 
 def tidy(trigger: dict[str, Any]) -> dict[str, Any]:

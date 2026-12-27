@@ -33,7 +33,7 @@ class Source(Protocol):
     every: timedelta  # time between two looks
     single: bool  # what waits is started before looking again, so changes add up instead of piling up
     most: int | None  # how many routines of this kind one user may have turned on
-    tool: str  # a bot that may never use this tool may not be started by this either
+    tool: str  # a bot that may never use this tool may not be started by this either. "" = any bot may
     denied: str  # what to say then, after the bot's name
 
     async def ready(self, user_id: str) -> None:
@@ -48,5 +48,5 @@ class Source(Protocol):
     async def read(self, user_id: str, key: str) -> Event:
         """Not called for the ones in Found.events."""
 
-    async def latest(self, user_id: str, trigger: dict[str, Any]) -> Event | None:
+    async def latest(self, user_id: str, trigger: dict[str, Any], skill_id: str) -> Event | None:
         """The newest one that fits, to try a routine on."""

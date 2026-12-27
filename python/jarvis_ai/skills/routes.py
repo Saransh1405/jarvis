@@ -12,7 +12,7 @@ from jarvis_ai.llm.usage import usage_scope
 from jarvis_ai.model_keys import llm_for
 from jarvis_ai.skills.days_off import find_days_off
 from jarvis_ai.skills.models import Skill
-from jarvis_ai.skills.service import SkillError, Skills
+from jarvis_ai.skills.service import SkillError, Skills, TooManyCalls
 from jarvis_ai.tasks.routes import TaskOut, task_out
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.search import WebError
@@ -51,7 +51,13 @@ class PageTrigger(BaseModel):
     below: float | None = Field(default=None, gt=0, lt=1e12)
 
 
-Trigger = PageTrigger | EmailTrigger  # what starts it instead of the clock
+class WebhookTrigger(BaseModel):
+    """Another app calls the routine's private address."""
+
+    kind: Literal["webhook"]
+
+
+Trigger = PageTrigger | WebhookTrigger | EmailTrigger  # what starts it instead of the clock
 
 
 class SkillCreate(BaseModel):
@@ -87,6 +93,7 @@ class SkillOut(BaseModel):
     schedule: Schedule | None
     trigger: Trigger | None
     trigger_now: str | None  # such as the price it saw last
+    has_address: bool  # a private address was made. Only its maker saw it
     paused: bool
     next_run_at: datetime | None
     last_run_at: datetime | None
@@ -195,3 +202,29 @@ async def delete_skill(skill_id: str, request: Request, x_user_id: str | None = 
 @router.post("/api/v1/skills/{skill_id}/run", response_model=TaskOut, status_code=201)
 async def run_skill(skill_id: str, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
     return task_out(await _run(_skills(request).run(_user(x_user_id), skill_id)))
+
+
+class AddressOut(BaseModel):
+    path: str  # after the server's own address
+
+
+@router.post("/api/v1/skills/{skill_id}/address", response_model=AddressOut, status_code=201)
+async def make_address(skill_id: str, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
+    """A new private address that starts the routine. It can't be shown again, and an older one stops working."""
+    return {"path": f"/api/v1/hooks/{await _run(_skills(request).new_address(_user(x_user_id), skill_id))}"}
+
+
+@router.post("/api/v1/hooks", status_code=202)
+async def receive_call(
+    request: Request,
+    x_hook_key: str = Header(default="", alias="X-Hook-Key"),
+    x_delivery_id: str = Header(default="", alias="X-Delivery-ID"),
+):
+    """Another app called a private address. The gateway moves the key from the address to a header, so it isn't logged."""
+    try:
+        started = await _skills(request).received(x_hook_key, await request.body(), request.headers.get("content-type", ""), x_delivery_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="No routine has this address. It may have been replaced or deleted.") from None
+    except TooManyCalls:
+        raise HTTPException(status_code=429, detail="Too many calls are waiting. Try again later.") from None
+    return {"ok": True, "started": started}

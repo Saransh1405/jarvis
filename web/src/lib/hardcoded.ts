@@ -198,6 +198,7 @@ const skill = (id: string, name: string, instructions: string, more: Partial<Ski
 };
 let skills: Skill[] = [
   skill("sk-bills", "Bills due this week", "Find bills in my email that are due in the next 7 days. List each one with its amount and date.", { steps: ["Search mail for bills", "List the due dates"], schedule: { days: [0], time: "09:00", skip: [] }, runs: 6, last_run_at: ago(DAY + 60 * MIN), last_task_id: "bills" }),
+  skill("sk-lead", "Check new leads", "Read the form answers that were sent. Say whether this sounds like a serious buyer, and why.", { bot_id: "inbox", paused: true, trigger: { kind: "webhook" }, has_address: true }),
   skill("sk-price", "Laptop price", "Tell me the new price and how much it fell.", { bot_id: "inbox", paused: true, trigger: { kind: "page", url: "https://shop.example.com/nimbus-13", watch: "drop", words: [], below: 65000 }, trigger_now: "₹67,990" }),
   skill("sk-orders", "Answer order emails", "Read the email. If it is an order, write a short reply that thanks them and repeats what they ordered.", { bot_id: "inbox", trigger: { kind: "email", from: ["acme.example.com"], subject: ["order"], words: [] } }),
   skill("sk-inbox", "Sum up unread email", "Read my unread email and tell me what matters, in at most 8 lines.", { bot_id: "inbox", schedule: { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] }, runs: 14, last_run_at: ago(2 * DAY), last_error: "Skipped, because its bot is paused." }),
@@ -590,6 +591,10 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         const wish = String(body.feedback).trim().replace(/[.!?]+$/, "");
         return json({ instructions: `${old.instructions} Also: ${wish}.`, steps: old.steps, note: "" });
       }
+      if (old && action === "address") {
+        skills = skills.map((s) => (s.id === id ? { ...s, has_address: true } : s));
+        return json({ path: `/api/v1/hooks/${newId("sample")}-${"x".repeat(24)}` }, 201);
+      }
       if (old && action === "run") {
         const problem = botProblem(old.bot_id);
         if (problem) return fail(409, problem);
@@ -599,7 +604,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         const names = old.steps.length ? old.steps : ["Plan the steps", "Do the work"];
         const made = task(newId("task"), old.name, "running", ago(0), names.map((n, i) => step(n, i || old.steps.length ? "small" : "big", 600, i ? "pending" : "running")),
           { request: old.instructions, sources: ["Your skill"], bot_id: old.bot_id, source: (old.schedule || old.trigger) && old.paused ? "try" : "skill", skill_id: old.id,
-            input: old.trigger?.kind === "page" ? "Page: Nimbus 13 laptop\nThe price now: ₹64,990. It was ₹67,990 before." : old.trigger && "From: Asha <asha@acme.example.com>\nSubject: New order\n\nHi, please send two oak chairs to our Pune office.\n\nThanks,\nAsha" });
+            input: old.trigger?.kind === "webhook" ? "{\n \"name\": \"Asha Rao\",\n \"quantity\": 40\n}" : old.trigger?.kind === "page" ? "Page: Nimbus 13 laptop\nThe price now: ₹64,990. It was ₹67,990 before." : old.trigger && "From: Asha <asha@acme.example.com>\nSubject: New order\n\nHi, please send two oak chairs to our Pune office.\n\nThanks,\nAsha" });
         tasks = [made, ...tasks];
         skills = skills.map((s) => (s.id === id ? { ...s, runs: s.runs + 1, last_run_at: ago(0), last_task_id: made.id, last_error: null } : s));
         return json(made, 201);
@@ -613,6 +618,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         return fail(402, `The ${allowed.name} plan runs up to ${allowed.routines} routines at a time. Pause one, or change plan in Settings, Plans.`);
       }
       if (!next.schedule && !next.trigger) next.paused = false;
+      if (next.trigger?.kind !== "webhook") next.has_address = false;
       next.next_run_at = nextRun(next.schedule, next.paused);
       skills = old ? skills.map((s) => (s.id === id ? next : s)) : [...skills, next];
       return json(next, old ? 200 : 201);

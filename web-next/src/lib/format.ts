@@ -57,6 +57,7 @@ function pageText({ url, watch, words, below }: PageTrigger): string {
 /** Such as: When an email arrives from acme.com, with “invoice” in the subject */
 export function triggerText(t: Trigger): string {
   if (t.kind === "page") return pageText(t);
+  if (t.kind === "webhook") return "When another app calls its address";
   const { from, subject, words } = t;
   const any = (list: string[]) => list.map((w) => `“${w}”`).join(" or ");
   return ["When an email arrives", from.length && ` from ${from.join(" or ")}`, subject.length && ` with ${any(subject)} in the subject`, words.length && `${subject.length ? " and" : ""} with ${any(words)} in it`].filter(Boolean).join("");

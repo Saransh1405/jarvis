@@ -12,6 +12,7 @@ import { DAY_NAMES, nextRun, shortDate, when } from "@/lib/format";
 import { otherClock } from "@/lib/zone";
 import { cn } from "@/lib/utils";
 import { Field, Pick } from "./field";
+import { RoutineAddress } from "./routine-address";
 
 const PRESETS = [["Every day", [0, 1, 2, 3, 4, 5, 6]], ["Weekdays", [0, 1, 2, 3, 4]], ["Weekends", [5, 6]]] as const;
 
@@ -45,6 +46,8 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
   const [tried, setTried] = useState(false);
   const [steps, setSteps] = useState(f.steps.join("\n"));
   const [busy, setBusy] = useState(false);
+  const [madeId, setMadeId] = useState(""); // saved, and its address still has to be handed over
+  const made = useStore((s) => s.routines).find((r) => r.id === madeId);
   const zone = useStore((s) => s.settings.timezone);
   const elsewhere = otherClock(zone);
   const stepList = steps.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -61,16 +64,27 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
     const ok = await saveRoutine({ ...f, name: f.name.trim(), instructions: f.instructions.trim(), steps: stepList }, routine?.id);
     setBusy(false);
     if (!ok) return;
-    toast.success(routine ? "Routine saved" : "Routine created", { description: next ? `Next run: ${when(next)}` : s ? undefined : f.trigger ? (f.trigger.kind === "page" ? "It looks at the page every 15 minutes." : "It looks for new emails every minute.") : "Start it yourself whenever you need it." });
+    if (f.trigger?.kind === "webhook" && routine?.trigger?.kind !== "webhook") return setMadeId(ok);
+    toast.success(routine ? "Routine saved" : "Routine created", { description: next ? `Next run: ${when(next)}` : s ? undefined : f.trigger ? (f.trigger.kind === "page" ? "It looks at the page every 15 minutes." : f.trigger.kind === "webhook" ? "It starts when its address is called." : "It looks for new emails every minute.") : "Start it yourself whenever you need it." });
     close();
   }
+  if (made)
+    return (
+      <>
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-6">
+          <div role="status"><h3 className="text-base font-semibold">“{made.name}” is ready</h3><p className="text-muted-foreground">One thing left: connect the app that starts it.</p></div>
+          <RoutineAddress routine={made} />
+        </div>
+        <SheetFooter className="flex-row justify-end border-t px-6 py-4"><Button type="button" variant="outline" onClick={close}>Done</Button></SheetFooter>
+      </>
+    );
   return (
     <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-6">
         <Field label="Name" error={tried ? errors.name : ""}>{(p) => <Input {...p} autoFocus maxLength={80} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Bills due this week" />}</Field>
         <Field label="What to do" error={tried ? errors.instructions : ""} hint="Write it as you’d explain it to a person.">{(p) => <Textarea {...p} rows={4} className="min-h-28" maxLength={4000} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} placeholder="Find bills in my email that are due in the next 7 days. List each one with its amount and date." />}</Field>
         {bots.length > 1 && !routine && <Field label="Who does it">{(p) => <Pick {...p} className="w-full" value={f.bot_id} onChange={(bot_id) => setF({ ...f, bot_id })} options={bots.map((b) => [b.id, b.name] as const)} />}</Field>}
-        <div className="space-y-6 border-t pt-6"><WhenFields value={f} onChange={(w) => setF({ ...f, ...w })} error={tried ? errors.when : ""} /></div>
+        <div className="space-y-6 border-t pt-6"><WhenFields value={f} onChange={(w) => setF({ ...f, ...w })} error={tried ? errors.when : ""} />{f.trigger?.kind === "webhook" && (routine?.trigger?.kind === "webhook" ? <RoutineAddress routine={routine} /> : <p className="text-muted-foreground">You get the address after you save.</p>)}</div>
         <details className="group border-t pt-5" open={f.steps.length > 0 || undefined}>
           <summary className="flex cursor-pointer list-none items-center justify-between rounded-sm font-medium [&::-webkit-details-marker]:hidden">Steps, if you want to set them yourself<ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" /></summary>
           <Field label="One step per line, up to 6" className="mt-4" error={errors.steps} hint="With steps, a run skips the planning and costs less.">{(p) => <Textarea {...p} rows={3} value={steps} placeholder={"Read unread email\nWrite the summary"} onChange={(e) => setSteps(e.target.value)} />}</Field>
@@ -85,6 +99,7 @@ const WEEKDAYS: Schedule = { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] };
 const EMPTY: Record<Trigger["kind"], Trigger> = {
   email: { kind: "email", from: [], subject: [], words: [] },
   page: { kind: "page", url: "", watch: "new", words: [], below: null },
+  webhook: { kind: "webhook" },
 };
 const SENDER = /^(?:[^@\s]+@)?[\w-]+(?:\.[\w-]+)+$/;
 type When = { schedule: Schedule | null; trigger: Trigger | null };
@@ -94,22 +109,24 @@ export function whenProblem({ schedule, trigger }: When): string {
   if (schedule) return schedule.days.length ? "" : "Pick at least one day.";
   if (!trigger) return "";
   if (trigger.kind === "page") return !trigger.url.trim() ? "Give the address of the page." : /^(https?:\/\/)?[^\s/]+\.[^\s/]+(\/\S*)?$/i.test(trigger.url.trim()) ? "" : "That isn’t a web address. Copy the whole address from your browser.";
+  if (trigger.kind === "webhook") return "";
   const wrong = trigger.from.find((s) => !SENDER.test(s.replace(/^@/, "")));
   if (wrong) return `“${wrong}” isn’t an email address or a domain.`;
   return trigger.from.length + trigger.subject.length + trigger.words.length ? "" : "Fill in at least one of these three.";
 }
 
-/** What starts it: the clock, an email, a web page, or only you. */
+/** What starts it: the clock, an email, a web page, another app, or only you. */
 export function WhenFields({ value, onChange, error, holidays }: { value: When; onChange: (w: When) => void; error?: string; holidays?: string }) {
   const { schedule, trigger } = value;
   return (
     <>
       <Field label="What starts it">{(p) => (
-        <Pick {...p} className="w-full" value={schedule ? "time" : (trigger?.kind ?? "hand")} onChange={(v) => onChange({ schedule: v === "time" ? WEEKDAYS : null, trigger: v === "email" || v === "page" ? EMPTY[v] : null })}
-          options={[["time", "A set time"], ["email", "An email arrives"], ["page", "A web page or price changes"], ["hand", "Only you"]]} />
+        <Pick {...p} className="w-full" value={schedule ? "time" : (trigger?.kind ?? "hand")} onChange={(v) => onChange({ schedule: v === "time" ? WEEKDAYS : null, trigger: v === "time" || v === "hand" ? null : EMPTY[v as Trigger["kind"]] })}
+          options={[["time", "A set time"], ["email", "An email arrives"], ["page", "A web page or price changes"], ["webhook", "Another app calls it"], ["hand", "Only you"]]} />
       )}</Field>
       {schedule && <ScheduleFields value={schedule} onChange={(s) => onChange({ schedule: s, trigger: null })} error={error} holidays={holidays} />}
       {trigger?.kind === "page" && <PageFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
+      {trigger?.kind === "webhook" && <p className="text-muted-foreground">For any app or website that can send a webhook, such as a shop, a form, Sentry or Zapier. The bot is shown what was sent, and works on up to 10 an hour. Each counts as one of your tasks for the day.</p>}
       {trigger?.kind === "email" && <EmailFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
     </>
   );

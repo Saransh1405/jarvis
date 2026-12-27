@@ -84,7 +84,7 @@ def skill_tools() -> list[Tool]:
                 "(for example 'every weekday at 8 check my inbox'). With days and time it becomes a routine that runs "
                 "by itself in the user's time zone. Never for reminding the user of something, even every day: that is "
                 "set_reminder. A routine is for work you do, such as searching or summarising. It can't start when an email "
-                "arrives or a web page changes: for that, use create_bot in the main chat, or change_bot for yourself."
+                "arrives, a web page changes or another app calls: for that, use create_bot in the main chat, or change_bot for yourself."
             ),
             tier=Tier.ALWAYS_CONFIRM,
             parameters={

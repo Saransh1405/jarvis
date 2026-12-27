@@ -27,7 +27,7 @@ func Tracing(cfg *config.Config) gin.HandlerFunc {
 			trace.WithAttributes(
 				semconv.HTTPMethodKey.String(c.Request.Method),
 				semconv.HTTPRouteKey.String(c.FullPath()),
-				semconv.URLPath(c.Request.URL.Path),
+				semconv.URLPath(config.SafePath(c.Request.URL.Path)),
 			),
 		)
 		defer span.End()

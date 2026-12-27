@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"jarvis-go/internal/gateway/audit"
+	"jarvis-go/internal/gateway/config"
 	"jarvis-go/internal/observability"
 
 	"github.com/gin-gonic/gin"
@@ -20,8 +21,11 @@ func Logging(logger *slog.Logger, recorder audit.Recorder) gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		start := time.Now()
-		path := c.Request.URL.Path
+		path := config.SafePath(c.Request.URL.Path)
 		query := c.Request.URL.RawQuery
+		if path != c.Request.URL.Path {
+			query = ""
+		}
 
 		c.Next()
 

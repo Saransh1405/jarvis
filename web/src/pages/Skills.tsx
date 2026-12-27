@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import RoutineAddress from "../components/RoutineAddress";
 import { byItself, ScheduleFields, startText, unfinished } from "../components/Schedule";
 import { Chip, ErrorNote, Loading, Toast } from "../components/ui";
 import { createSkill, deleteSkill, fetchBots, fetchSettings, fetchSkills, PlanLimitError, runSkill, updateSettings, updateSkill, type Bot, type Skill, type SkillFields } from "../lib/api";
@@ -60,7 +61,7 @@ export default function Skills() {
       <div className="between">
         <div>
           <h1>Skills</h1>
-          <p className="lead">Teach a bot how you like something done, then run it with one tap, on a schedule, or when an email arrives or a web page changes.</p>
+          <p className="lead">Teach a bot how you like something done, then run it with one tap, on a schedule, or when an email arrives, a web page changes or another app calls it.</p>
         </div>
         <button className="btn go" onClick={() => { setCreating(!creating); setProblem(null); }} aria-expanded={creating}>New skill</button>
       </div>
@@ -136,6 +137,7 @@ export default function Skills() {
                         </p>
                       )}
                     </div>
+                    {k.trigger?.kind === "webhook" && <RoutineAddress skill={k} onMade={put} />}
                     {k.last_error && <p className="small" style={{ overflowWrap: "anywhere" }}>{k.last_error}</p>}
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: "auto" }}>
                       <button className="btn ink" disabled={busy} onClick={() => void run(k.id, async () => { const t = await runSkill(k.id); navigate(`/tasks/${t.id}`); })}>Run now</button>

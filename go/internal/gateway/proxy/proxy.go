@@ -34,14 +34,19 @@ func NewClient(baseURL string) *Client {
 }
 
 func (p *Client) Forward(c *gin.Context, backendPath string) {
-	p.doForward(c, backendPath, false)
+	p.doForward(c, backendPath, false, nil)
+}
+
+// ForwardWith also sets these headers, over any the caller sent.
+func (p *Client) ForwardWith(c *gin.Context, backendPath string, headers http.Header) {
+	p.doForward(c, backendPath, false, headers)
 }
 
 func (p *Client) ForwardStream(c *gin.Context, backendPath string) {
-	p.doForward(c, backendPath, true)
+	p.doForward(c, backendPath, true, nil)
 }
 
-func (p *Client) doForward(c *gin.Context, backendPath string, stream bool) {
+func (p *Client) doForward(c *gin.Context, backendPath string, stream bool, headers http.Header) {
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
 		response.BadRequest(c, "invalid_body", "failed to read request body")
@@ -59,6 +64,9 @@ func (p *Client) doForward(c *gin.Context, backendPath string, stream bool) {
 	}
 
 	copyForwardHeaders(c, req)
+	for name, values := range headers {
+		req.Header[name] = values
+	}
 	if len(body) > 0 {
 		req.ContentLength = int64(len(body))
 	}

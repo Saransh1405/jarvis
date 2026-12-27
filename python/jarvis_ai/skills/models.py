@@ -26,6 +26,9 @@ class Skill:
     trigger_from: datetime | None = None
     trigger_check_at: datetime | None = None
     trigger_state: dict[str, Any] | None = None  # what it saw last. Only filled in by claim_triggers
+    has_address: bool = False  # a private address that starts it was made
+    hook_hash: str | None = None  # of the key in that address. Never filled in when read from the database
+    hook_last: dict[str, Any] | None = None  # what was sent to it last. The same
     trigger_now: str | None = None  # the part of it the user is shown, such as a price
     paused: bool = False
     next_run_at: datetime | None = None

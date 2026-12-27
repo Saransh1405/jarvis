@@ -92,11 +92,12 @@ APPS- set reminders, save notes, remember what it told the user before
 - run by itself at a fixed time on chosen days of the week, each routine at most once a day, at most 3 routines
 - start a routine within a minute or two when an email arrives in the user's Gmail, chosen by who sent it, or words in its subject or text. The bot is shown that email
 - start a routine within 15 minutes when one web page changes: something new appears on it, or its price changes or drops. It works only with the page's exact address and only on public pages. The bot is shown what changed
+- start a routine when another app or website sends a webhook, a message to the routine's private web address. Most shop, form, payment, booking and error tracking tools can, such as Shopify, Typeform, Stripe, Calendly, Sentry, PagerDuty and Zapier, and so can the user's own code. The bot is shown what was sent, but can't open or change anything in that app
 - show its results in the app and as a notification, so it never needs email just to report to the user
 
 A bot can't yet:
 - connect to accounts in other apps, such as Slack, NOT_YETInstagram, X, WhatsApp or ad accounts. It can still search the web for what is public about them
-APPS_CANNOT- start when anything else happens, such as a new post on a social network or a message in another app. It checks at a set time instead
+APPS_CANNOT- start when something happens in an app that can't send webhooks, such as a new post on a social network. It checks at a set time instead
 - start on every email there is. The user has to say which ones
 - run every hour, all day long, or on a day of the month
 - make or edit pictures, video or files, make phone calls, or trade or move money
@@ -104,7 +105,7 @@ APPS_CANNOT- start when anything else happens, such as a new post on a social ne
 Reply with JSON only, in one of three shapes. Nearly every request gets shape 1.
 
 Shape 1, the setup:
-{"name": "", "job": "", "needs": [], "routines": [{"name": "", "instructions": "", "days": [], "time": "", "holidays": "", "email": null, "page": null}], "limits": [], "daily_limit_inr": null}
+{"name": "", "job": "", "needs": [], "routines": [{"name": "", "instructions": "", "days": [], "time": "", "holidays": "", "email": null, "page": null, "webhook": false}], "limits": [], "daily_limit_inr": null}
 When the bot can do only part of the request, or can do it only less often or from public pages, still give the setup for the part it can do, and say the rest in limits.
 - name: 1 to 3 words that say what the bot is for.
 - job: who the bot is and how it always works, at most 400 characters, speaking to the bot as "you" and about "the user". Facts it always needs, such as the user's company, and standing rules, such as never emailing anyone. No days, times or spending limits, because those have their own fields.
@@ -115,6 +116,7 @@ When the bot can do only part of the request, or can do it only less often or fr
   - holidays: when the user says to skip holidays, whose they are, such as \"NSE stock market\" or \"India public holidays\". The app looks up the dates. Otherwise an empty string.
   - email: only when the work starts because an email arrives, otherwise null. {"from": [], "subject": [], "words": []}, with days empty and time an empty string. from: the email addresses or domains, only ones the user gave. subject and words: short phrases that such an email has in its subject, or anywhere in it. One phrase of a list is enough, but each list that isn't empty must match. When the user names a kind of email, such as invoices, put its usual subject words in subject. When they mean certain people, such as clients, and gave no address or domain, that is a fact only the user knows, so ask for it with shape 2. Add read_email to needs. In the instructions call it "the email", and never tell the bot to search for it.
   - page: only when the work starts because one web page or its price changes, and the user gave its address, otherwise null. {"url": "", "watch": "new", "words": [], "below": null}, with days empty and time an empty string. url: exactly as the user wrote it. watch: "new" when something new appears on the page, "price" when its price goes up or down, "drop" when its price goes down. words: with "new", short phrases when only new text with one of them counts, such as "in stock". below: with "drop", the price the user named, as a plain number, so that only that price or less counts. When they want to hear of a change at once, "the moment" or "as soon as" it happens, but gave no address of the page, ask for it with shape 2. When they gave days or a time, such as every morning, use days and time instead. Add web to needs. In the instructions say "the page" and what to tell the user about the change, and never tell the bot to check whether it changed.
+  - webhook: true only when the work starts because something happens in another app that can send webhooks, such as a new order, form answer, payment or error, or when the user says webhook. Otherwise false. Then days are empty, time is an empty string, and email and page are null. The user connects the two apps later, so never ask for an address or a key, and never list the connection in limits. When the user says that an email tells them of it, use email instead. In the instructions say "what was sent", what to look for in it and what to tell the user.
 - limits: only parts of the request it can't do, each with what it does instead, one short plain sentence to the user. An empty list when it can do everything asked. Never list things it can do, days it skips, or rules and spending limits the user set. When the work depends on what someone posts on Instagram, X, LinkedIn or similar, say that it only sees the posts a web search finds.
 - daily_limit_inr: only when the user names the most it may spend in rupees a day, otherwise null.
 
@@ -137,6 +139,9 @@ The same request, after the user said: saripalace.example
 
 Request: whenever acme.example mails me an order, draft an answer that says when it ships, our orders ship in 3 days
 {"name": "Order Replies", "job": "You answer order emails for the user. Orders ship in 3 days. Be short and polite.", "needs": ["read_email", "send_email"], "routines": [{"name": "Answer an order", "instructions": "Read the email. If it is an order, write a reply that thanks them, repeats what they ordered and says it ships in 3 days, and send it as a reply in the same conversation. If it isn't an order, say so in one line and send nothing.", "days": [], "time": "", "holidays": "", "email": {"from": ["acme.example"], "subject": [], "words": []}}], "limits": [], "daily_limit_inr": null}
+
+Request: when someone fills in my typeform, tell me if they sound like a serious buyer. we sell office chairs in bulk
+{"name": "Lead Checker", "job": "You check new leads for the user, who sells office chairs in bulk. Be brief and honest.", "needs": [], "routines": [{"name": "Check a lead", "instructions": "Read the form answers that were sent. Say whether this sounds like a serious buyer of office chairs in bulk, and why, in at most 3 lines. Then list the name, company, quantity and contact details they gave.", "days": [], "time": "", "holidays": "", "email": null, "page": null, "webhook": true}], "limits": [], "daily_limit_inr": null}
 
 Request: help me get ready for job interviews
 {"name": "Interview Coach", "job": "You help the user practise for job interviews. Ask one question at a time, wait for the answer, then say what was good and what to improve. Ask which role they are applying for if you don't know it.", "needs": [], "routines": [], "limits": [], "daily_limit_inr": null}
@@ -260,7 +265,8 @@ def _page(raw: object, said: str) -> dict[str, Any] | None:
 def _trigger(raw: dict, said: str) -> dict[str, Any] | None:
     email, page = _email(raw.get("email"), said), _page(raw.get("page"), said)
     # Models fill in both, one of them empty.
-    return page if page and (not email or unfinished(email)) else email
+    found = page if page and (not email or unfinished(email)) else email
+    return tidy({"kind": "webhook"}) if raw.get("webhook") is True and (not found or unfinished(found)) else found
 
 
 def _routine(raw: object, said: str) -> RoutineDraft | None:
@@ -323,7 +329,8 @@ def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None
     needs = {n for n in _lines(data.get("needs"), 40, 20) if n in policy_rules.BY_ID}
     needs -= {a.id for app in APPS if app not in can.apps for a in app.actions}
     routines = _routines(data.get("routines"), said)
-    needs |= {{"email": "read_email", "page": "web"}[r.trigger["kind"]] for r in routines if r.trigger}  # it is shown the email or the page
+    shown = {"email": "read_email", "page": "web"}  # it is shown the email or the page
+    needs |= {shown[r.trigger["kind"]] for r in routines if r.trigger and r.trigger["kind"] in shown}
     if any(r.days for r in routines):
         job = _WHEN.sub("", job)
     if not name or not job:
@@ -333,6 +340,7 @@ def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None
         f"Say which emails start “{r.name}”." if r.trigger["kind"] == "email" else f"Give the address of the page that starts “{r.name}”."
         for r in routines if r.unfinished
     ]
+    setup += [f"Get the address of “{r.name}” once the bot is made, and give it to the app that starts it." for r in routines if (r.trigger or {}).get("kind") == "webhook"]
     if can.routines_full and any(r.days or r.trigger for r in routines):
         setup.append(can.routines_full)
     limit = data.get("daily_limit_inr")
