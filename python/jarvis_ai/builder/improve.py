@@ -40,8 +40,8 @@ Example. The instructions: "Find up to 4 vegan restaurants in Pune that opened i
 
 # Worded here, because a model makes up settings that don't exist.
 _NOTES = {
-    "schedule": "Its days and time, or the emails that start it, are part of its schedule, so change them there.",
-    "too_often": "It can run at most once a day at a set time, or each time an email you choose arrives.",
+    "schedule": "Its days and time, or the emails or web page that start it, are part of its schedule, so change them there.",
+    "too_often": "It can run at most once a day at a set time, or each time an email you choose arrives or a web page changes.",
     "send_email": "Its rules don’t let it send emails. You can change that under what it may do.",
 }
 _OFTEN = re.compile(r"\b(?:hourly|every (?:few |\d+ |half |single )?(?:hours?|minutes?)|all day|real[- ]?time)\b", re.IGNORECASE)

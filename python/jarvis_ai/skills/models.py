@@ -25,6 +25,8 @@ class Skill:
     trigger: dict[str, Any] | None = None  # what starts it instead of the clock; see triggers/
     trigger_from: datetime | None = None
     trigger_check_at: datetime | None = None
+    trigger_state: dict[str, Any] | None = None  # what it saw last. Only filled in by claim_triggers
+    trigger_now: str | None = None  # the part of it the user is shown, such as a price
     paused: bool = False
     next_run_at: datetime | None = None
     last_run_at: datetime | None = None

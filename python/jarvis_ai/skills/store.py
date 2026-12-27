@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
@@ -12,11 +12,19 @@ from uuid import uuid4
 import asyncpg
 
 from jarvis_ai.skills.models import Skill
+from jarvis_ai.triggers.base import Event
 
 FIELDS = frozenset(
     {"name", "instructions", "steps", "days", "at_time", "skip", "paused", "next_run_at", "last_run_at", "last_task_id",
-     "last_error", "failures", "runs", "trigger", "trigger_from", "trigger_check_at"}
+     "last_error", "failures", "runs", "trigger", "trigger_from", "trigger_check_at", "trigger_state"}
 )
+
+
+_JSON = ("trigger", "trigger_state")
+
+
+def _with_now(fields: dict[str, Any]) -> dict[str, Any]:
+    return {**fields, "trigger_now": (fields["trigger_state"] or {}).get("now")} if "trigger_state" in fields else fields
 
 
 def _check(fields: dict[str, Any]) -> None:
@@ -29,10 +37,11 @@ class InMemorySkillsStore:
     def __init__(self) -> None:
         self._skills: dict[str, Skill] = {}
         self._events: dict[tuple[str, str], tuple[str, datetime, datetime | None]] = {}  # (skill, key) -> (status, found, started)
+        self._kept: dict[tuple[str, str], Event] = {}
 
     async def create(self, user_id: str, bot_id: str | None, **fields: Any) -> Skill:
         _check(fields)
-        skill = Skill(id=str(uuid4()), user_id=user_id, bot_id=bot_id, created_at=datetime.now(timezone.utc), **fields)
+        skill = Skill(id=str(uuid4()), user_id=user_id, bot_id=bot_id, created_at=datetime.now(timezone.utc), **_with_now(fields))
         self._skills[skill.id] = skill
         return skill
 
@@ -46,7 +55,7 @@ class InMemorySkillsStore:
     async def update(self, skill_id: str, **fields: Any) -> None:
         _check(fields)
         if skill_id in self._skills:
-            self._skills[skill_id] = replace(self._skills[skill_id], **fields)
+            self._skills[skill_id] = replace(self._skills[skill_id], **_with_now(fields))
 
     async def delete(self, user_id: str, skill_id: str) -> None:
         if await self.get(user_id, skill_id) is not None:
@@ -74,20 +83,26 @@ class InMemorySkillsStore:
             await self.update(skill.id, trigger_check_at=now + lease)
         return due
 
-    async def looked(self, skill: Skill, reached: datetime, next_look: datetime) -> bool:
+    async def looked(self, skill: Skill, reached: datetime, next_look: datetime, state: dict[str, Any] | None = None) -> bool:
         now = self._skills.get(skill.id)
         if now is None or now.paused or (now.trigger, now.trigger_from) != (skill.trigger, skill.trigger_from):
             return False
-        await self.update(skill.id, trigger_from=reached, trigger_check_at=next_look)
+        await self.update(skill.id, trigger_from=reached, trigger_check_at=next_look, **({"trigger_state": state} if state is not None else {}))
         return True
 
     async def known_events(self, skill_id: str, keys: Iterable[str]) -> set[str]:
         return {k for k in keys if (skill_id, k) in self._events}
 
-    async def add_events(self, skill_id: str, match: list[str], skip: list[str], now: datetime) -> None:
+    async def add_events(
+        self, skill_id: str, match: list[str], skip: list[str], now: datetime, events: dict[str, Event] | None = None
+    ) -> None:
+        self._kept |= {(skill_id, key): event for key, event in (events or {}).items()}
         for status, keys in (("waiting", match), ("skipped", skip)):
             for key in keys:
                 self._events.setdefault((skill_id, key), (status, now, None))
+
+    async def event(self, skill_id: str, key: str) -> Event | None:
+        return self._kept.get((skill_id, key))
 
     async def waiting_events(self, skill_id: str, limit: int) -> list[str]:
         return [k for (s, k), e in self._events.items() if s == skill_id and e[0] == "waiting"][:limit]
@@ -116,17 +131,16 @@ class InMemorySkillsStore:
 
 
 _COLUMNS = """id::text, user_id, bot_id, name, instructions, steps, days, at_time, skip, paused, next_run_at, last_run_at,
-    last_task_id, last_error, failures, runs, created_at, trigger, trigger_from, trigger_check_at"""
+    last_task_id, last_error, failures, runs, created_at, trigger, trigger_from, trigger_check_at, trigger_state->>'now' AS trigger_now"""
 KEEP_EVENTS = timedelta(days=30)
 
 
 def _skill(row: asyncpg.Record) -> Skill:
-    trigger = row["trigger"]
-    return Skill(**{**row, "trigger": json.loads(trigger) if isinstance(trigger, str) else trigger})
+    return Skill(**{**row, **{k: json.loads(row[k]) for k in _JSON if isinstance(row.get(k), str)}})
 
 
 def _values(fields: dict[str, Any]) -> list[Any]:
-    return [json.dumps(v) if k == "trigger" and v is not None else v for k, v in fields.items()]
+    return [json.dumps(v) if k in _JSON and v is not None else v for k, v in fields.items()]
 
 
 class SkillsRepository:
@@ -208,7 +222,7 @@ class SkillsRepository:
                 ORDER BY trigger_check_at LIMIT $3
                 FOR UPDATE SKIP LOCKED
             )
-            RETURNING {_COLUMNS}
+            RETURNING {_COLUMNS}, trigger_state
             """,
             now,
             now + lease,
@@ -216,11 +230,11 @@ class SkillsRepository:
         )
         return [_skill(row) for row in rows]
 
-    async def looked(self, skill: Skill, reached: datetime, next_look: datetime) -> bool:
-        """Everything up to `reached` is dealt with. False when the user changed or paused it meanwhile."""
+    async def looked(self, skill: Skill, reached: datetime, next_look: datetime, state: dict[str, Any] | None = None) -> bool:
+        """Everything up to `reached` is dealt with. state = what it saw, None = as before. False when the user changed or paused it meanwhile."""
         found = await self._pool.fetchval(
             """
-            UPDATE skills SET trigger_from = $3, trigger_check_at = $4
+            UPDATE skills SET trigger_from = $3, trigger_check_at = $4, trigger_state = COALESCE($6::jsonb, trigger_state)
             WHERE id = $1::uuid AND trigger_from = $2 AND trigger = $5::jsonb AND NOT paused RETURNING 1
             """,
             skill.id,
@@ -228,6 +242,7 @@ class SkillsRepository:
             reached,
             next_look,
             json.dumps(skill.trigger),
+            None if state is None else json.dumps(state),
         )
         return found is not None
 
@@ -237,9 +252,12 @@ class SkillsRepository:
         )
         return {row["key"] for row in rows}
 
-    async def add_events(self, skill_id: str, match: list[str], skip: list[str], now: datetime) -> None:
-        """In this order, so they start in it too. Also forgets the ones too old to be found again."""
-        rows = [(skill_id, key, status, now + timedelta(microseconds=i)) for i, (key, status) in enumerate(
+    async def add_events(
+        self, skill_id: str, match: list[str], skip: list[str], now: datetime, events: dict[str, Event] | None = None
+    ) -> None:
+        """In this order, so they start in it too. Also forgets the ones too old to be found again, and what was in the ones dealt with."""
+        kept = {key: json.dumps(asdict(event)) for key, event in (events or {}).items()}
+        rows = [(skill_id, key, status, now + timedelta(microseconds=i), kept.get(key)) for i, (key, status) in enumerate(
             [*((k, "waiting") for k in match), *((k, "skipped") for k in skip)]
         )]
         if not rows:
@@ -248,9 +266,18 @@ class SkillsRepository:
             await conn.execute(
                 "DELETE FROM trigger_events WHERE skill_id = $1::uuid AND status <> 'waiting' AND found_at < $2", skill_id, now - KEEP_EVENTS
             )
-            await conn.executemany(
-                "INSERT INTO trigger_events (skill_id, key, status, found_at) VALUES ($1::uuid, $2, $3, $4) ON CONFLICT DO NOTHING", rows
+            await conn.execute(
+                "UPDATE trigger_events SET event = NULL WHERE skill_id = $1::uuid AND status <> 'waiting' AND event IS NOT NULL", skill_id
             )
+            await conn.executemany(
+                "INSERT INTO trigger_events (skill_id, key, status, found_at, event) VALUES ($1::uuid, $2, $3, $4, $5::jsonb) ON CONFLICT DO NOTHING",
+                rows,
+            )
+
+    async def event(self, skill_id: str, key: str) -> Event | None:
+        """What was kept of it, if it can't be read again."""
+        kept = await self._pool.fetchval("SELECT event FROM trigger_events WHERE skill_id = $1::uuid AND key = $2", skill_id, key)
+        return Event(**(json.loads(kept) if isinstance(kept, str) else kept)) if kept is not None else None
 
     async def waiting_events(self, skill_id: str, limit: int) -> list[str]:
         rows = await self._pool.fetch(

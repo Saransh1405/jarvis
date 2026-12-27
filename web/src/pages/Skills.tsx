@@ -60,7 +60,7 @@ export default function Skills() {
       <div className="between">
         <div>
           <h1>Skills</h1>
-          <p className="lead">Teach a bot how you like something done, then run it with one tap, on a schedule, or when an email arrives.</p>
+          <p className="lead">Teach a bot how you like something done, then run it with one tap, on a schedule, or when an email arrives or a web page changes.</p>
         </div>
         <button className="btn go" onClick={() => { setCreating(!creating); setProblem(null); }} aria-expanded={creating}>New skill</button>
       </div>
@@ -129,7 +129,7 @@ export default function Skills() {
                   <>
                     <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{k.instructions}</p>
                     <div className="small muted">
-                      <p>{startText(k)}{k.next_run_at && !bot?.paused ? `. Next: ${when(k.next_run_at)}` : ""}</p>
+                      <p>{startText(k)}{k.trigger_now && `. Last price: ${k.trigger_now}`}{k.next_run_at && !bot?.paused ? `. Next: ${when(k.next_run_at)}` : ""}</p>
                       {k.last_run_at && (
                         <p>
                           Last run: {when(k.last_run_at)} {k.last_task_id && <Link to={`/tasks/${k.last_task_id}`}>See result</Link>}

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from jarvis_ai.config.settings import Settings
-from jarvis_ai.web.page import read_page, read_page_with_links
+from jarvis_ai.web.page import Page, look_at_page, read_page, read_page_with_links
 from jarvis_ai.web.search import TRY_LATER, SearchResult, SearxngSearch, SerperSearch, WebError
 
 logger = logging.getLogger(__name__)
@@ -97,6 +97,10 @@ class WebService:
     async def read(self, user_id: str | None, url: str) -> tuple[str, str]:
         self._check(user_id, url)
         return await read_page(self._client, url)
+
+    async def look_at(self, url: str) -> Page:
+        """Only for an address the user gave."""
+        return await look_at_page(self._client, url)
 
     def _check(self, user_id: str | None, url: str) -> None:
         if not self.knows(user_id, url):

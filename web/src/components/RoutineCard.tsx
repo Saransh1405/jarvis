@@ -92,7 +92,7 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
       <div className="between" style={{ alignItems: "flex-start" }}>
         <div style={{ minWidth: 0, flex: 1 }}>
           <h2 style={{ overflowWrap: "anywhere" }}>{skill.name}</h2>
-          <p className="muted">{startText(skill)}{skill.next_run_at && !bot.paused ? `. Next: ${when(skill.next_run_at)}` : ""}</p>
+          <p className="muted">{startText(skill)}{skill.trigger_now && `. Last price: ${skill.trigger_now}`}{skill.next_run_at && !bot.paused ? `. Next: ${when(skill.next_run_at)}` : ""}</p>
         </div>
         {byItself(skill) && <Chip tone={skill.paused ? "sleep" : "done"}>{skill.paused ? "Off" : "On"}</Chip>}
       </div>
@@ -145,7 +145,7 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
           </div>
         </div>
       )}
-      {!task && !loading && <p>{skill.trigger ? "Try it on the newest email that fits. The result shows up here." : skill.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>}
+      {!task && !loading && <p>{skill.trigger?.kind === "page" ? "Try it on the page as it is now. The result shows up here." : skill.trigger ? "Try it on the newest email that fits. The result shows up here." : skill.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>}
 
       {tried && !working && !offer && !editing && (
         <form onSubmit={ask} style={{ display: "grid", gap: 10 }}>

@@ -63,7 +63,7 @@ export function RoutineTry({ routine: r, bot, lead, onEdit }: { routine: Routine
       <header className="flex flex-wrap items-start gap-x-4 gap-y-2 p-5">
         <div className="min-w-0 flex-1 basis-48">
           <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold [overflow-wrap:anywhere]">{r.name}{byItself && <span className="rounded-sm bg-secondary px-2 py-0.5 text-xs font-medium">{r.paused ? "Off" : "On"}</span>}</h3>
-          <p className="mt-0.5 text-muted-foreground">{startText(r) || "Started by you"}{!bot.paused && !r.paused && r.next_run_at && `. Next: ${when(r.next_run_at)}`}</p>
+          <p className="mt-0.5 text-muted-foreground">{startText(r) || "Started by you"}{r.trigger_now && `. Last price: ${r.trigger_now}`}{!bot.paused && !r.paused && r.next_run_at && `. Next: ${when(r.next_run_at)}`}</p>
         </div>
         <Button size="sm" variant="ghost" onClick={onEdit}><Pencil />Edit</Button>
       </header>
@@ -71,7 +71,7 @@ export function RoutineTry({ routine: r, bot, lead, onEdit }: { routine: Routine
         <details className="group"><summary className="w-fit cursor-pointer rounded-sm font-medium text-link hover:underline">What it does each time</summary><p className="mt-2 whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{r.instructions}</p></details>
         {r.last_error && !working && <p className="text-muted-foreground [overflow-wrap:anywhere]">{r.last_error}</p>}
 
-        {!task && (looking ? <p className="text-muted-foreground" role="status">Loading the last result</p> : <p>{r.trigger ? "Try it on the newest email that fits. The result shows up here." : r.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>)}
+        {!task && (looking ? <p className="text-muted-foreground" role="status">Loading the last result</p> : <p>{r.trigger?.kind === "page" ? "Try it on the page as it is now. The result shows up here." : r.trigger ? "Try it on the newest email that fits. The result shows up here." : r.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>)}
         {task && working && <div className="flex flex-wrap items-center gap-3"><AnimatedShinyText role="status" className="min-w-0 flex-1 basis-48 font-medium [overflow-wrap:anywhere]">{running?.name ?? "Getting started"}</AnimatedShinyText><Button size="sm" variant="outline" onClick={() => void stopTask(task.id).then((ok) => ok && toast.success("Stopped"))}><Square />Stop</Button></div>}
         {task?.pending_action && <div className="rounded-xl bg-attention-soft p-3"><h4 className="px-2 pt-1 pb-3 text-base font-semibold">{askWords(task.pending_action).title}</h4><TaskAsk task={task} botName={bot.name} /></div>}
         {task?.status === "watching" && <p>It’s waiting for an email reply. <Link to={`/tasks/${task.id}`} className="font-medium text-link hover:underline">See the task</Link></p>}

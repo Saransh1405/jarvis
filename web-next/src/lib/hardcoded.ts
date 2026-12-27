@@ -198,6 +198,7 @@ const skill = (id: string, name: string, instructions: string, more: Partial<Ski
 };
 let skills: Skill[] = [
   skill("sk-bills", "Bills due this week", "Find bills in my email that are due in the next 7 days. List each one with its amount and date.", { steps: ["Search mail for bills", "List the due dates"], schedule: { days: [0], time: "09:00", skip: [] }, runs: 6, last_run_at: ago(DAY + 60 * MIN), last_task_id: "bills" }),
+  skill("sk-price", "Laptop price", "Tell me the new price and how much it fell.", { bot_id: "inbox", paused: true, trigger: { kind: "page", url: "https://shop.example.com/nimbus-13", watch: "drop", words: [], below: 65000 }, trigger_now: "₹67,990" }),
   skill("sk-orders", "Answer order emails", "Read the email. If it is an order, write a short reply that thanks them and repeats what they ordered.", { bot_id: "inbox", trigger: { kind: "email", from: ["acme.example.com"], subject: ["order"], words: [] } }),
   skill("sk-inbox", "Sum up unread email", "Read my unread email and tell me what matters, in at most 8 lines.", { bot_id: "inbox", schedule: { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] }, runs: 14, last_run_at: ago(2 * DAY), last_error: "Skipped, because its bot is paused." }),
   skill("sk-launch", "Launch checklist", "Go through the launch checklist and tell me what is still open and who owns it.", { bot_id: "launch", runs: 3, last_run_at: ago(3 * DAY) }),
@@ -598,7 +599,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         const names = old.steps.length ? old.steps : ["Plan the steps", "Do the work"];
         const made = task(newId("task"), old.name, "running", ago(0), names.map((n, i) => step(n, i || old.steps.length ? "small" : "big", 600, i ? "pending" : "running")),
           { request: old.instructions, sources: ["Your skill"], bot_id: old.bot_id, source: (old.schedule || old.trigger) && old.paused ? "try" : "skill", skill_id: old.id,
-            input: old.trigger && "From: Asha <asha@acme.example.com>\nSubject: New order\n\nHi, please send two oak chairs to our Pune office.\n\nThanks,\nAsha" });
+            input: old.trigger?.kind === "page" ? "Page: Nimbus 13 laptop\nThe price now: ₹64,990. It was ₹67,990 before." : old.trigger && "From: Asha <asha@acme.example.com>\nSubject: New order\n\nHi, please send two oak chairs to our Pune office.\n\nThanks,\nAsha" });
         tasks = [made, ...tasks];
         skills = skills.map((s) => (s.id === id ? { ...s, runs: s.runs + 1, last_run_at: ago(0), last_task_id: made.id, last_error: null } : s));
         return json(made, 201);

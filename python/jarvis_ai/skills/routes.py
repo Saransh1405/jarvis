@@ -30,8 +30,8 @@ class Schedule(BaseModel):
     skip: list[Annotated[str, Field(pattern=r"^\d{4}-\d\d-\d\d( .{1,69})?$")]] = Field(default=[], max_length=100)
 
 
-class Trigger(BaseModel):
-    """What starts it instead of the clock. Any of the senders, and any of the subjects, and any of the words."""
+class EmailTrigger(BaseModel):
+    """An email arrives. Any of the senders, and any of the subjects, and any of the words."""
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -39,6 +39,19 @@ class Trigger(BaseModel):
     senders: list[Annotated[str, Field(max_length=200)]] = Field(default=[], alias="from", max_length=20)  # addresses or domains
     subject: list[Annotated[str, Field(max_length=80)]] = Field(default=[], max_length=10)
     words: list[Annotated[str, Field(max_length=80)]] = Field(default=[], max_length=10)
+
+
+class PageTrigger(BaseModel):
+    """A web page changes. new = something not seen on it before, with any of the words. drop = a lower price, or one of at most `below`."""
+
+    kind: Literal["page"]
+    url: str = Field(max_length=2000)
+    watch: Literal["new", "price", "drop"] = "new"
+    words: list[Annotated[str, Field(max_length=80)]] = Field(default=[], max_length=10)
+    below: float | None = Field(default=None, gt=0, lt=1e12)
+
+
+Trigger = PageTrigger | EmailTrigger  # what starts it instead of the clock
 
 
 class SkillCreate(BaseModel):
@@ -73,6 +86,7 @@ class SkillOut(BaseModel):
     steps: list[str]
     schedule: Schedule | None
     trigger: Trigger | None
+    trigger_now: str | None  # such as the price it saw last
     paused: bool
     next_run_at: datetime | None
     last_run_at: datetime | None

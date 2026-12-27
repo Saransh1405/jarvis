@@ -18,6 +18,7 @@ const IDEAS: Pick<RoutineFields, "name" | "instructions" | "schedule" | "trigger
   { name: "Market brief", instructions: "Sum up what moved the Indian markets since yesterday, with a source for each point. Keep it to 8 lines.", schedule: { days: [0, 1, 2, 3, 4], time: "09:30", skip: [] }, trigger: null },
   { name: "Weekend ideas", instructions: "Find three things to do near me this weekend, with times and prices.", schedule: { days: [4], time: "17:00", skip: [] }, trigger: null },
   { name: "Answer order emails", instructions: "Read the email. If it is an order, write a short reply that thanks them and repeats what they ordered. Send it as a reply in the same conversation.", schedule: null, trigger: { kind: "email", from: [], subject: ["order"], words: [] } },
+  { name: "Price drop", instructions: "Tell me the new price, how much it fell and the link.", schedule: null, trigger: { kind: "page", url: "", watch: "drop", words: [], below: null } },
 ];
 const byItself = (r: Routine) => r.schedule !== null || r.trigger !== null;
 
@@ -58,7 +59,7 @@ export default function Routines() {
         <BotAvatar bot={bot} />
         <div className="min-w-0 flex-1 basis-60">
           <button className="text-left text-base font-medium hover:underline" onClick={() => setSheet({ open: true, routine: r })}>{r.name}</button>
-          <p className="text-muted-foreground">{startText(r) || bot.name}{r.schedule && !r.paused && next && `. Next: ${when(next)}`}{r.paused && ". Paused"}{!r.schedule && r.last_run_at && `. Last run ${agoInline(r.last_run_at)}`}</p>
+          <p className="text-muted-foreground">{startText(r) || bot.name}{r.trigger_now && `. Last price: ${r.trigger_now}`}{r.schedule && !r.paused && next && `. Next: ${when(next)}`}{r.paused && ". Paused"}{!r.schedule && r.last_run_at && `. Last run ${agoInline(r.last_run_at)}`}</p>
           {bot.paused && <p className="mt-1 flex items-center gap-1.5"><TriangleAlert className="size-4 text-destructive" aria-hidden="true" /><span>Skipped while <Link to={`/bots/${bot.id}`} className="font-medium text-link hover:underline">{bot.name}</Link> is paused.</span></p>}
           {r.last_error && !bot.paused && <p className="mt-1 flex items-start gap-1.5 [overflow-wrap:anywhere]"><TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />{r.last_error}</p>}
         </div>

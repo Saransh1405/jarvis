@@ -122,7 +122,7 @@ export default function TaskDetail() {
       </p>
       {t.input && (
         <details>
-          <summary style={{ cursor: "pointer", lineHeight: "44px" }}>The email that started it</summary>
+          <summary style={{ cursor: "pointer", lineHeight: "44px" }}>What started it</summary>
           <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 360, overflowY: "auto" }}>{t.input}</p>
         </details>
       )}

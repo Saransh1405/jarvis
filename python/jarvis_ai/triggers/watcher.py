@@ -10,12 +10,12 @@ from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots.models import BotUnavailable
 from jarvis_ai.jobs.poller import Poller
 from jarvis_ai.skills.models import Skill
-from jarvis_ai.triggers.base import NotConnected, Source, TriggerError
+from jarvis_ai.triggers.base import Found, NotConnected, Source, TriggerError
 
 logger = logging.getLogger(__name__)
 
-EVERY = timedelta(minutes=1)
 EVERY_BROKEN = timedelta(minutes=15)  # until the user connects the app again
+GIVE_UP = timedelta(hours=3)  # of failing, then the user is told
 LEASE = timedelta(minutes=5)  # another look, should this process die in the middle of one
 OVERLAP = timedelta(minutes=15)  # an app may list something a little after it happened
 TOO_OLD = timedelta(days=1)  # after a long outage or a full day's limit, older events are left alone
@@ -52,30 +52,37 @@ class TriggerWatcher(Poller):
         bot = await self._bots.resolve(skill.user_id, skill.bot_id)
         if bot.paused:  # what comes in meanwhile is not saved up
             await self._store.drop_events(skill.id)
-            await self._store.looked(skill, now, now + EVERY)
+            await self._store.looked(skill, now, now + source.every)
             return
         since = max(skill.trigger_from, now - TOO_OLD)
         try:
             self._skills.check_allowed(bot, skill.trigger)
-            found = await source.look(skill.user_id, skill.trigger, since, lambda keys: self._store.known_events(skill.id, keys))
+            if source.single and await self._store.waiting_events(skill.id, 1):
+                found, reached = Found(), skill.trigger_from
+            else:
+                found = await source.look(
+                    skill.user_id, skill.trigger, since, lambda keys: self._store.known_events(skill.id, keys), skill.trigger_state
+                )
+                reached = since if found.more else max(since, now - OVERLAP)
         except NotConnected as exc:
-            await self._stuck(skill, str(exc), now)
+            await self._stuck(skill, f"{exc} {CARRY_ON}", now)
             return
         except TriggerError as exc:  # it is having a moment, so look again soon
             logger.warning("could not check what starts routine %s: %s", skill.id, exc)
-            await self._store.looked(skill, skill.trigger_from, now + EVERY)
+            if now - skill.trigger_from > GIVE_UP:
+                await self._stuck(skill, f"{exc} {TRYING}", now)
+            else:
+                await self._store.looked(skill, skill.trigger_from, now + source.every)
             return
-        await self._store.add_events(skill.id, found.match, found.skip, now)
-        reached = since if found.more else max(since, now - OVERLAP)
-        if not await self._store.looked(skill, reached, now + EVERY):
+        await self._store.add_events(skill.id, found.match, found.skip, now, found.events)
+        if not await self._store.looked(skill, reached, now + source.every, found.state):
             await self._store.drop_events(skill.id)  # the user changed or paused it just now
             return
-        if skill.last_error and skill.trigger_check_at is not None and skill.last_error.endswith(CARRY_ON):
+        if skill.last_error and skill.trigger_check_at is not None and skill.last_error.endswith((CARRY_ON, TRYING)):
             await self._store.update(skill.id, last_error=None)
         await self._start(skill, source, now)
 
-    async def _stuck(self, skill: Skill, why: str, now: datetime) -> None:
-        text = f"{why} {CARRY_ON}"
+    async def _stuck(self, skill: Skill, text: str, now: datetime) -> None:
         await self._store.looked(skill, skill.trigger_from, now + EVERY_BROKEN)
         if skill.last_error != text:  # said once, not on every look
             await self._store.update(skill.id, last_error=text)
@@ -93,7 +100,7 @@ class TriggerWatcher(Poller):
                 )
                 return
             try:
-                event = await source.read(skill.user_id, key)
+                event = await self._store.event(skill.id, key) or await source.read(skill.user_id, key)
             except TriggerError as exc:  # deleted since, or the app is having a moment. It is tried again for a day
                 logger.warning("could not read what starts routine %s: %s", skill.id, exc)
                 continue
@@ -116,6 +123,7 @@ class TriggerWatcher(Poller):
 
 
 CARRY_ON = "Then this routine carries on by itself."
+TRYING = "I keep trying, and this routine carries on when it works again."
 
 
 def _count(n: int, noun: str) -> str:

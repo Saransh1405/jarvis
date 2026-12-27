@@ -514,7 +514,10 @@ export const deleteBot = (id: string) => request<null>("DELETE", `/api/v1/bots/$
 /** days: 0 = Monday. time: HH:MM in the user's time zone. skip: days off, "2027-01-26 Republic Day". */
 export type Schedule = { days: number[]; time: string; skip: string[] };
 /** Starts a routine when an email arrives. Any of the senders (addresses or domains), and any of the subjects, and any of the words. */
-export type Trigger = { kind: "email"; from: string[]; subject: string[]; words: string[] };
+export type EmailTrigger = { kind: "email"; from: string[]; subject: string[]; words: string[] };
+/** Starts a routine when a web page changes. new = something not seen on it before, with any of the words. drop = a lower price, or one of at most `below`. */
+export type PageTrigger = { kind: "page"; url: string; watch: "new" | "price" | "drop"; words: string[]; below: number | null };
+export type Trigger = EmailTrigger | PageTrigger;
 export type Skill = {
   id: string;
   bot_id: string | null;
@@ -524,6 +527,8 @@ export type Skill = {
   schedule: Schedule | null;
   /** Instead of a schedule. Neither = only when asked. */
   trigger: Trigger | null;
+  /** What the trigger saw last, such as a price. */
+  trigger_now?: string | null;
   paused: boolean;
   next_run_at: string | null;
   last_run_at: string | null;

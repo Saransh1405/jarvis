@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { MAIN, saveRoutine, useStore, type RoutineFields } from "@/data/store";
-import type { Routine, Schedule, Trigger } from "@/data/types";
+import type { EmailTrigger, PageTrigger, Routine, Schedule, Trigger } from "@/data/types";
 import { findDaysOff } from "@/lib/api";
 import { DAY_NAMES, nextRun, shortDate, when } from "@/lib/format";
 import { otherClock } from "@/lib/zone";
@@ -61,7 +61,7 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
     const ok = await saveRoutine({ ...f, name: f.name.trim(), instructions: f.instructions.trim(), steps: stepList }, routine?.id);
     setBusy(false);
     if (!ok) return;
-    toast.success(routine ? "Routine saved" : "Routine created", { description: next ? `Next run: ${when(next)}` : s ? undefined : f.trigger ? "It looks for new emails every minute." : "Start it yourself whenever you need it." });
+    toast.success(routine ? "Routine saved" : "Routine created", { description: next ? `Next run: ${when(next)}` : s ? undefined : f.trigger ? (f.trigger.kind === "page" ? "It looks at the page every 15 minutes." : "It looks for new emails every minute.") : "Start it yourself whenever you need it." });
     close();
   }
   return (
@@ -82,7 +82,10 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
 }
 
 const WEEKDAYS: Schedule = { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] };
-const ANY_EMAIL: Trigger = { kind: "email", from: [], subject: [], words: [] };
+const EMPTY: Record<Trigger["kind"], Trigger> = {
+  email: { kind: "email", from: [], subject: [], words: [] },
+  page: { kind: "page", url: "", watch: "new", words: [], below: null },
+};
 const SENDER = /^(?:[^@\s]+@)?[\w-]+(?:\.[\w-]+)+$/;
 type When = { schedule: Schedule | null; trigger: Trigger | null };
 
@@ -90,27 +93,44 @@ type When = { schedule: Schedule | null; trigger: Trigger | null };
 export function whenProblem({ schedule, trigger }: When): string {
   if (schedule) return schedule.days.length ? "" : "Pick at least one day.";
   if (!trigger) return "";
+  if (trigger.kind === "page") return !trigger.url.trim() ? "Give the address of the page." : /^(https?:\/\/)?[^\s/]+\.[^\s/]+(\/\S*)?$/i.test(trigger.url.trim()) ? "" : "That isn’t a web address. Copy the whole address from your browser.";
   const wrong = trigger.from.find((s) => !SENDER.test(s.replace(/^@/, "")));
   if (wrong) return `“${wrong}” isn’t an email address or a domain.`;
   return trigger.from.length + trigger.subject.length + trigger.words.length ? "" : "Fill in at least one of these three.";
 }
 
-/** What starts it: the clock, an email, or only you. */
+/** What starts it: the clock, an email, a web page, or only you. */
 export function WhenFields({ value, onChange, error, holidays }: { value: When; onChange: (w: When) => void; error?: string; holidays?: string }) {
   const { schedule, trigger } = value;
   return (
     <>
       <Field label="What starts it">{(p) => (
-        <Pick {...p} className="w-full" value={schedule ? "time" : trigger ? "email" : "hand"} onChange={(v) => onChange({ schedule: v === "time" ? WEEKDAYS : null, trigger: v === "email" ? ANY_EMAIL : null })}
-          options={[["time", "A set time"], ["email", "An email arrives"], ["hand", "Only you"]]} />
+        <Pick {...p} className="w-full" value={schedule ? "time" : (trigger?.kind ?? "hand")} onChange={(v) => onChange({ schedule: v === "time" ? WEEKDAYS : null, trigger: v === "email" || v === "page" ? EMPTY[v] : null })}
+          options={[["time", "A set time"], ["email", "An email arrives"], ["page", "A web page or price changes"], ["hand", "Only you"]]} />
       )}</Field>
       {schedule && <ScheduleFields value={schedule} onChange={(s) => onChange({ schedule: s, trigger: null })} error={error} holidays={holidays} />}
-      {trigger && <EmailFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
+      {trigger?.kind === "page" && <PageFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
+      {trigger?.kind === "email" && <EmailFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
     </>
   );
 }
 
-function EmailFields({ value: t, onChange, error }: { value: Trigger; onChange: (t: Trigger) => void; error?: string }) {
+function PageFields({ value: t, onChange, error }: { value: PageTrigger; onChange: (t: PageTrigger) => void; error?: string }) {
+  return (
+    <>
+      <Field label="Web address" error={error} hint="Public pages only. Jarvis can’t sign in to watch one.">{(p) => <Input {...p} inputMode="url" autoCapitalize="none" autoCorrect="off" value={t.url} placeholder="https://example.com/laptop" onChange={(e) => onChange({ ...t, url: e.target.value })} />}</Field>
+      <Field label="Start when">{(p) => (
+        <Pick {...p} className="w-full" value={t.watch} onChange={(v) => onChange({ ...t, watch: v as PageTrigger["watch"], words: [], below: null })}
+          options={[["new", "Something new appears on it"], ["drop", "The price drops"], ["price", "The price goes up or down"]]} />
+      )}</Field>
+      {t.watch === "new" && <ListField label="Only if the new part mentions" hint="Optional. One of several is enough. Separate them with commas." placeholder="in stock, designer" value={t.words} onChange={(words) => onChange({ ...t, words })} />}
+      {t.watch === "drop" && <Field label="To this price or less" hint="Optional. In the currency the page shows. Leave empty for any lower price.">{(p) => <Input {...p} type="number" min="0.01" step="any" inputMode="decimal" value={t.below ?? ""} placeholder="65000" onChange={(e) => onChange({ ...t, below: Number(e.target.value) > 0 ? Number(e.target.value) : null })} />}</Field>}
+      <p className="text-muted-foreground">Jarvis looks every 15 minutes. {t.watch === "new" ? "Changed numbers and dates alone don’t count, unless they are beside your words." : "Once it’s on, the routine shows the price Jarvis found. Check that it’s the right one."} Each start counts as one of your tasks for the day.</p>
+    </>
+  );
+}
+
+function EmailFields({ value: t, onChange, error }: { value: EmailTrigger; onChange: (t: EmailTrigger) => void; error?: string }) {
   return (
     <>
       <ListField label="From" hint="Addresses or whole domains. Separate several with commas." placeholder="asha@example.com, example.com" value={t.from} onChange={(from) => onChange({ ...t, from })} />

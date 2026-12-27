@@ -11,6 +11,11 @@ def inside(text: str) -> str:
     return text.partition(OUTSIDE_START)[2].removesuffix(OUTSIDE_END).strip()
 
 
+def ours(text: str) -> str:
+    """Only what Jarvis wrote before the other people's words."""
+    return text.partition(OUTSIDE_START)[0]
+
+
 def outside_text(text: str) -> str:
     return (
         f"{OUTSIDE_START}\n"

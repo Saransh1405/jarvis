@@ -56,6 +56,7 @@ from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.dates import period_start
 from jarvis_ai.tools.registry import ToolRegistry
+from jarvis_ai.tools.outside import ours
 from jarvis_ai.user_settings.formatting import now_local_iso
 from jarvis_ai.web import WEB_PROMPT
 
@@ -372,7 +373,7 @@ class TaskRunner:
             )
 
         if self._web is not None:
-            self._web.allow(user_id, task.request)
+            self._web.allow(user_id, task.request, ours(task.input or ""))
         while True:
             task = await self._store.get(user_id, task_id)
             if task is None or task.status != "running":

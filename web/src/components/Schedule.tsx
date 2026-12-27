@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { findDaysOff, type Schedule, type Trigger } from "../lib/api";
+import { findDaysOff, type EmailTrigger, type PageTrigger, type Schedule, type Trigger } from "../lib/api";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -17,8 +17,18 @@ function scheduleText({ days, time, skip }: Schedule): string {
   return `${which}, ${clock(time)}${off ? `, except ${off} day${off === 1 ? "" : "s"} off` : ""}`;
 }
 
+/** Such as: When the price on shop.example/chair drops to 5,000 or less */
+function pageText({ url, watch, words, below }: PageTrigger): string {
+  const where = url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/(\?.*)?$/, "").slice(0, 60) || "a web page";
+  if (watch === "price") return `When the price on ${where} changes`;
+  if (watch === "drop") return `When the price on ${where} drops${below ? ` to ${below.toLocaleString("en-IN")} or less` : ""}`;
+  return `When something new${words.length ? ` with ${words.map((w) => `“${w}”`).join(" or ")}` : ""} appears on ${where}`;
+}
+
 /** Such as: When an email arrives from acme.com, with “invoice” in the subject */
-function triggerText({ from, subject, words }: Trigger): string {
+function triggerText(t: Trigger): string {
+  if (t.kind === "page") return pageText(t);
+  const { from, subject, words } = t;
   const any = (list: string[]) => list.map((w) => `“${w}”`).join(" or ");
   return ["When an email arrives", from.length && ` from ${from.join(" or ")}`, subject.length && ` with ${any(subject)} in the subject`, words.length && `${subject.length ? " and" : ""} with ${any(words)} in it`].filter(Boolean).join("");
 }
@@ -27,20 +37,24 @@ type When = { schedule: Schedule | null; trigger: Trigger | null };
 export const startText = ({ schedule, trigger }: When) => (schedule ? scheduleText(schedule) : trigger ? triggerText(trigger) : "Only when you ask");
 export const byItself = ({ schedule, trigger }: When) => schedule !== null || trigger !== null;
 /** Whether there is something left to fill in. */
-export const unfinished = ({ schedule, trigger }: When) => schedule?.days.length === 0 || (trigger !== null && !(trigger.from.length || trigger.subject.length || trigger.words.length));
+export const unfinished = ({ schedule, trigger }: When) => schedule?.days.length === 0 || (trigger?.kind === "page" && !trigger.url.trim()) || (trigger?.kind === "email" && !(trigger.from.length || trigger.subject.length || trigger.words.length));
 
-/** What starts it: only the user, chosen days at one time, or an email. holidays = whose days off to offer looking up. */
+/** What starts it: only the user, chosen days at one time, an email or a web page. holidays = whose days off to offer looking up. */
 export function ScheduleFields({ value: { schedule: value, trigger }, onChange: change, holidays = "" }: { value: When; onChange: (w: When) => void; holidays?: string }) {
   const onChange = (schedule: Schedule) => change({ schedule, trigger: null });
-  const listen = (part: Partial<Trigger>) => change({ schedule: null, trigger: { ...NO_EMAILS, ...trigger, ...part } });
+  const email = trigger?.kind === "email" ? trigger : null;
+  const page = trigger?.kind === "page" ? trigger : null;
+  const listen = (part: Partial<EmailTrigger>) => change({ schedule: null, trigger: { ...NO_EMAILS, ...email, ...part } });
+  const watch = (part: Partial<PageTrigger>) => change({ schedule: null, trigger: { ...NO_PAGE, ...page, ...part } });
   return (
     <>
       <label>
         <span className="lbl">When</span>
-        <select className="field" value={value ? "yes" : trigger ? "email" : "no"} onChange={(e) => (e.target.value === "email" ? listen({}) : change({ schedule: e.target.value === "yes" ? { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] } : null, trigger: null }))}>
+        <select className="field" value={value ? "yes" : (trigger?.kind ?? "no")} onChange={(e) => (e.target.value === "email" ? listen({}) : e.target.value === "page" ? watch({}) : change({ schedule: e.target.value === "yes" ? { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] } : null, trigger: null }))}>
           <option value="no">Only when I ask</option>
           <option value="yes">On a schedule</option>
           <option value="email">When an email arrives</option>
+          <option value="page">When a web page or price changes</option>
         </select>
       </label>
       {value && (
@@ -57,11 +71,35 @@ export function ScheduleFields({ value: { schedule: value, trigger }, onChange: 
           <DaysOff skip={value.skip} setSkip={(skip) => onChange({ ...value, skip })} holidays={holidays} />
         </>
       )}
-      {trigger && (
+      {page && (
         <>
-          <ListInput label="From, separated by commas" placeholder="asha@example.com, example.com" value={trigger.from} onChange={(from) => listen({ from })} />
-          <ListInput label="Subject has, separated by commas" placeholder="invoice, payment due" value={trigger.subject} onChange={(subject) => listen({ subject })} />
-          <ListInput label="Email mentions, separated by commas" placeholder="refund" value={trigger.words} onChange={(words) => listen({ words })} />
+          <label>
+            <span className="lbl">Web address of the page</span>
+            <input className="field" inputMode="url" autoCapitalize="none" placeholder="https://example.com/laptop" value={page.url} onChange={(e) => watch({ url: e.target.value })} />
+          </label>
+          <label>
+            <span className="lbl">Start when</span>
+            <select className="field" value={page.watch} onChange={(e) => watch({ watch: e.target.value as PageTrigger["watch"], words: [], below: null })}>
+              <option value="new">Something new appears on it</option>
+              <option value="drop">The price drops</option>
+              <option value="price">The price goes up or down</option>
+            </select>
+          </label>
+          {page.watch === "new" && <ListInput label="Only if the new part mentions (optional), separated by commas" placeholder="in stock, designer" value={page.words} onChange={(words) => watch({ words })} />}
+          {page.watch === "drop" && (
+            <label>
+              <span className="lbl">To this price or less (optional)</span>
+              <input className="field" type="number" min="0.01" step="any" placeholder="65000" value={page.below ?? ""} onChange={(e) => watch({ below: Number(e.target.value) > 0 ? Number(e.target.value) : null })} />
+            </label>
+          )}
+          <p className="muted small">Public pages only. Jarvis looks every 15 minutes. {page.watch === "new" ? "Changed numbers and dates alone don’t count, unless they are beside your words." : "Once it’s on, the routine shows the price Jarvis found. Check that it’s the right one."} Each start counts as one of your tasks for the day.</p>
+        </>
+      )}
+      {email && (
+        <>
+          <ListInput label="From, separated by commas" placeholder="asha@example.com, example.com" value={email.from} onChange={(from) => listen({ from })} />
+          <ListInput label="Subject has, separated by commas" placeholder="invoice, payment due" value={email.subject} onChange={(subject) => listen({ subject })} />
+          <ListInput label="Email mentions, separated by commas" placeholder="refund" value={email.words} onChange={(words) => listen({ words })} />
           <p className="muted small">Fill in at least one. An email must fit every box you fill in. The bot is shown each one, and works on up to 10 an hour. Each counts as one of your tasks for the day.</p>
         </>
       )}
@@ -69,7 +107,8 @@ export function ScheduleFields({ value: { schedule: value, trigger }, onChange: 
   );
 }
 
-const NO_EMAILS: Trigger = { kind: "email", from: [], subject: [], words: [] };
+const NO_EMAILS: EmailTrigger = { kind: "email", from: [], subject: [], words: [] };
+const NO_PAGE: PageTrigger = { kind: "page", url: "", watch: "new", words: [], below: null };
 
 /** Keeps what you type as it is, commas included, and hands on the list. */
 function ListInput({ label, placeholder, value, onChange }: { label: string; placeholder: string; value: string[]; onChange: (list: string[]) => void }) {

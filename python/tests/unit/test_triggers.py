@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -22,7 +23,7 @@ from jarvis_ai.google.store import GoogleConnection, InMemoryGoogleStore
 from jarvis_ai.llm.agent_types import AgentTurn
 from jarvis_ai.skills import InMemorySkillsStore, SkillError
 from jarvis_ai.tasks.routes import task_out
-from jarvis_ai.triggers import TriggerError, build_sources, describe, tidy
+from jarvis_ai.triggers import Event, TriggerError, build_sources, describe, tidy
 from jarvis_ai.triggers.watcher import PER_HOUR, TriggerWatcher
 
 UTC = timezone.utc
@@ -427,8 +428,19 @@ async def test_both_stores_keep_events_the_same_way(store) -> None:
     assert await store.expire_events(skill.id, now - minute) == 0 and await store.expire_events(skill.id, now + minute) == 3
     assert await store.looked(skill, now + minute, now + minute)
     assert not await store.looked(skill, now, now)  # somebody else moved it on
+    # What a page showed is kept until it has started something, and only claiming loads the state.
     skill = await store.get("store-user", skill.id)
-    await store.update(skill.id, trigger=ACME | {"from": ["x.com"]})
+    kept = Event("t", "x" * 9)
+    await store.add_events(skill.id, ["kept"], [], now, {"kept": kept})
+    assert await store.event(skill.id, "kept") == kept and await store.event(skill.id, "a") is None
+    assert await store.looked(skill, now, now, {"now": "₹5", "seen": ["é"]})
+    assert await store.looked(replace(skill, trigger_from=now), now, now)  # no state = as before
+    assert (await store.get("store-user", skill.id)).trigger_now == "₹5"
+    [claimed] = [s for s in await store.claim_triggers(now, minute, 10) if s.id == skill.id]
+    assert claimed.trigger_state == {"now": "₹5", "seen": ["é"]}
+    skill = await store.get("store-user", skill.id)
+    await store.update(skill.id, trigger=ACME | {"from": ["x.com"]}, trigger_state=None)
+    assert (await store.get("store-user", skill.id)).trigger_now is None
     assert not await store.looked(skill, now, now)
     await store.add_events(skill.id, ["d"], [], now)
     await store.drop_events(skill.id)

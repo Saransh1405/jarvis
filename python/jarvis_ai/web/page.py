@@ -4,16 +4,19 @@ import asyncio
 import ipaddress
 import re
 import socket
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from jarvis_ai.web.dates import published
+from jarvis_ai.web.price import Price, find_price
 from jarvis_ai.web.search import WebError
 
 MAX_BYTES = 2_000_000
 MAX_TEXT = 8_000
+MAX_WATCHED = 100_000
 MAX_LINKS = 40
 MAX_REDIRECTS = 5
 PUBLISHED = "Published: "  # first line of a page that says when
@@ -25,6 +28,8 @@ _HEADERS = {
 }
 _SKIP = {"script", "style", "noscript", "template", "svg", "nav", "header", "footer", "aside", "form", "iframe"}
 _BLOCK = {"p", "div", "section", "article", "main", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "table", "ul", "ol"}
+# What a site shows instead of the page when it takes us for a robot.
+_WALL = re.compile(r"just a moment|verify(?:ing)? (?:that )?you are (?:a )?human|are you a (?:robot|human)|captcha|unusual traffic|access denied|enable javascript", re.IGNORECASE)
 _GLOBAL_V6 = ipaddress.ip_network("2000::/3")
 _TUNNEL_V6 = [ipaddress.ip_network("2002::/16"), ipaddress.ip_network("2001::/32")]  # carry an IPv4 address
 
@@ -159,8 +164,8 @@ async def read_page(client: httpx.AsyncClient, url: str) -> tuple[str, str]:
     return title, text
 
 
-async def read_page_with_links(client: httpx.AsyncClient, url: str) -> tuple[str, str, list[tuple[str, str]]]:
-    """(title, text, links) of a page. The client must not follow redirects itself."""
+async def _load(client: httpx.AsyncClient, url: str) -> tuple[str, str, bool]:
+    """(final address, content, whether it is HTML). The client must not follow redirects itself."""
     try:
         async with asyncio.timeout(TIMEOUT_SECONDS):
             for _ in range(MAX_REDIRECTS + 1):
@@ -183,8 +188,32 @@ async def read_page_with_links(client: httpx.AsyncClient, url: str) -> tuple[str
         text = body.decode(charset, errors="replace")
     except LookupError:
         text = body.decode("utf-8", errors="replace")
+    return url, text, kind in ("text/html", "application/xhtml+xml")
+
+
+@dataclass(frozen=True)
+class Page:
+    title: str
+    text: str  # whole, up to MAX_WATCHED
+    price: Price | None
+
+
+async def look_at_page(client: httpx.AsyncClient, url: str) -> Page:
+    """More of the page than a model reads, to compare it with how it was."""
+    _, content, is_html = await _load(client, url)
+    title, text = page_text(content) if is_html else ("", content)
+    if not text.strip():
+        raise WebError("That page has no text I can read. It may need a real browser.")
+    if len(text) < 1500 and _WALL.search(f"{title}\n{text}"):
+        raise WebError("That site only lets people in, so I can’t read the page.")
+    return Page(title, text[:MAX_WATCHED], find_price(content if is_html else "", text))
+
+
+async def read_page_with_links(client: httpx.AsyncClient, url: str) -> tuple[str, str, list[tuple[str, str]]]:
+    """(title, text, links) of a page."""
+    url, text, is_html = await _load(client, url)
     title, links, day = "", [], ""
-    if kind in ("text/html", "application/xhtml+xml"):
+    if is_html:
         links, day = page_links(text, url), published(text)
         title, text = page_text(text)
     if not text.strip():

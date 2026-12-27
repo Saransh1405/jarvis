@@ -36,6 +36,10 @@ def tidy(raw: dict[str, Any]) -> dict[str, Any]:
     return {"kind": "email", "from": senders, "subject": subject, "words": words}
 
 
+def unfinished(trigger: dict[str, Any]) -> bool:
+    return not (trigger["from"] or trigger["subject"] or trigger["words"])
+
+
 def describe(trigger: dict[str, Any]) -> str:
     """Such as: when an email arrives from acme.com with “invoice” in the subject"""
 
@@ -71,6 +75,9 @@ def _from_one_of(sender: str, wanted: list[str]) -> bool:
 
 class EmailSource:
     noun = "email"
+    every = timedelta(minutes=1)
+    single = False
+    most = None
     tool = "search_email"
     denied = "isn’t allowed to read your email. Change that on its page in Bots."
 
@@ -84,7 +91,10 @@ class EmailSource:
         if status["status"] != "active" or not status["gmail"]:
             raise NotConnected("Jarvis can’t see your email. Connect Gmail in Apps.")
 
-    async def look(self, user_id: str, trigger: dict[str, Any], since: datetime, known) -> Found:
+    async def start(self, user_id: str, trigger: dict[str, Any]) -> None:
+        await self.ready(user_id)
+
+    async def look(self, user_id: str, trigger: dict[str, Any], since: datetime, known, state=None) -> Found:
         ids = await self._list(user_id, f"{_query(trigger)} after:{int(since.timestamp())}", LIST)
         seen = await known(ids)
         new = [i for i in reversed(ids) if i not in seen]  # Gmail lists the newest first

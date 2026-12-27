@@ -44,13 +44,13 @@ def _now() -> datetime:
 
 
 class Skills:
-    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None, google=None) -> None:
+    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None, google=None, web=None) -> None:
         self._store = store
         self._bots = bots
         self._billing = billing
         self._settings = user_settings
         self._notifier = notifier
-        self._sources = build_sources(google)  # what can start a routine besides the clock
+        self._sources = build_sources(google, web)  # what can start a routine besides the clock
         self.tasks = None  # TaskService; set after both exist, since tasks can use skills too
 
     # ---------- managing ----------
@@ -98,7 +98,7 @@ class Skills:
             fields["trigger"] = trigger = self._tidy_trigger(trigger, scheduled)
             self._allowed(bot, trigger)
         if (scheduled or trigger) and not paused:
-            await self._check_room(user_id)
+            await self._check_room(user_id, trigger)
         if scheduled and paused:
             fields |= {"days": sorted(set(days)), "at_time": at_time, "skip": tidy_days(skip or [])}
         elif scheduled:
@@ -125,6 +125,8 @@ class Skills:
         if new_trigger is not None:
             days, at_time, skip = None, None, []
         fields["trigger"] = new_trigger
+        if new_trigger != skill.trigger:
+            fields["trigger_state"] = None
         scheduled, listening = bool(days and at_time), False
         if new_trigger is not None and (new_trigger != skill.trigger or (skill.paused and not paused)):
             self._allowed(await self._bots.resolve(user_id, skill.bot_id), new_trigger)
@@ -133,7 +135,7 @@ class Skills:
         elif not paused:
             starting = skill.paused or not skill.is_routine
             if starting:
-                await self._check_room(user_id, skill.id)
+                await self._check_room(user_id, new_trigger, skill.id)
                 fields |= {"failures": 0, "last_error": None}
             if new_trigger is not None:
                 fields |= {"days": None, "at_time": None, "skip": [], "next_run_at": None}
@@ -162,11 +164,13 @@ class Skills:
         if other is not None and other.id != own_id:
             raise SkillError(f"This bot already has a skill called “{other.name}”.")
 
-    async def _check_room(self, user_id: str, own_id: str = "") -> None:
-        if self._billing is None:
-            return
+    async def _check_room(self, user_id: str, trigger: dict | None = None, own_id: str = "") -> None:
         active = [s for s in await self._store.list(user_id) if s.is_routine and not s.paused and s.id != own_id]
-        await self._billing.check_routines(user_id, len(active))
+        source = self._sources[trigger["kind"]] if trigger else None
+        if source and source.most and sum(s.trigger is not None and s.trigger["kind"] == trigger["kind"] for s in active) >= source.most:
+            raise SkillError(f"Up to {source.most} routines can start from a {source.noun} at a time. Turn one off first.")
+        if self._billing is not None:
+            await self._billing.check_routines(user_id, len(active))
 
     async def _schedule(self, user_id: str, days: list[int], at_time: str, skip: list[str]) -> dict:
         days, skip = sorted(set(days)), tidy_days(skip)
@@ -197,11 +201,11 @@ class Skills:
     async def _listen(self, user_id: str, trigger: dict) -> dict:
         """Start with what happens from now on."""
         try:
-            await self._sources[trigger["kind"]].ready(user_id)
+            state = await self._sources[trigger["kind"]].start(user_id, trigger)
         except TriggerError as exc:
             raise SkillError(str(exc)) from None
         now = _now()
-        return {"trigger_from": now, "trigger_check_at": now}
+        return {"trigger_from": now, "trigger_check_at": now, "trigger_state": state}
 
     async def _zone(self, user_id: str) -> str:
         return (await self._settings.get(user_id)).timezone or "UTC" if self._settings is not None else "UTC"

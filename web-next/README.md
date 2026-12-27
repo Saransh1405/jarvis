@@ -37,7 +37,7 @@ GitHub works the same way with `GITHUB_REDIRECT_URI` and `/apps/github` (see `..
 
 ## Making a bot
 
-`/bots/new` sends the description to `POST /bots/draft`, which answers with questions, a refusal or a setup, and saves nothing. The checked setup goes to `POST /bots/build`, which makes the bot, its rules and its routines together. Routines start off. Each one runs at a set time, when an email arrives, or only when asked (`WhenFields` in `components/app/routine-form.tsx`).
+`/bots/new` sends the description to `POST /bots/draft`, which answers with questions, a refusal or a setup, and saves nothing. The checked setup goes to `POST /bots/build`, which makes the bot, its rules and its routines together. Routines start off. Each one runs at a set time, when an email arrives, when a web page or its price changes, or only when asked (`WhenFields` in `components/app/routine-form.tsx`).
 
 On the bot's page, each routine can be tried, changed and turned on. Feedback goes to `POST /skills/:id/improve`, which answers with new instructions and saves nothing. A run of a routine that is off doesn't count as something the bot already told you.
 

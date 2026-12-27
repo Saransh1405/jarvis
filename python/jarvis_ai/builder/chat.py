@@ -14,7 +14,7 @@ from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots.models import Bot, BotUnavailable
 from jarvis_ai.builder.build import build
 from jarvis_ai.builder.draft import (
-    _CLOCK, _WHEN, MAX_JOB, MAX_NAME, MAX_ROUTINES, DraftError, _email, _limits, _line, _lines, _routine, _sentences, draft_bot, what_it_can,
+    _CLOCK, _WHEN, MAX_JOB, MAX_NAME, MAX_ROUTINES, DraftError, _trigger, _limits, _line, _lines, _routine, _sentences, draft_bot, what_it_can,
 )
 from jarvis_ai.builder.improve import _ADDRESS, _NOTES, _RULE, _SENTENCE, ASK_MORE, improve
 from jarvis_ai.llm.patience import patiently
@@ -23,7 +23,7 @@ from jarvis_ai.skills.models import DAY_NAMES, Skill
 from jarvis_ai.skills.service import SkillError, tidy_days
 from jarvis_ai.tasks.planner import _json_object
 from jarvis_ai.tools.base import NotPossible
-from jarvis_ai.triggers import describe
+from jarvis_ai.triggers import describe, unfinished
 from jarvis_ai.user_settings.formatting import now_local_iso
 from jarvis_ai.user_settings.tz import resolve_zone
 
@@ -49,6 +49,7 @@ NO_DELETE = "A bot can only be deleted on its own page in Bots. I can pause it f
 NO_LOOSER = "I can only make its permissions stricter from a chat. To let it do more by itself, change what it may do on its page in Bots."
 NOTHING = "I found nothing to change in {name} from that. Ask them what exactly should be different."
 WHICH_EMAILS = "Ask the user which emails should start “{name}”: from which addresses or domains, or with which words in the subject or text."
+WHICH_PAGE = "Ask the user for the exact web address of the page that should start “{name}”."
 CHANGED_SINCE = "“{name}” has changed since I showed you this, so I saved nothing. Tell me again what you want to change."
 
 SYSTEM = """You turn what a user wants changed about one of their bots into exact changes. A bot is an AI assistant in the Jarvis app. It has a job (who it is and how it always works), permissions, spending limits, and routines: work it repeats by itself, each with instructions and a schedule. You get its setup now and the user's wish. Another step rewrites a routine's instructions, so you only pass on what should be different in them.
@@ -66,10 +67,11 @@ Reply with JSON only, with just the keys the wish needs. {} when nothing in it i
   - "days": the complete new list, such as ["mon", "tue"]. Weekdays are mon to fri.
   - "time": the new time, 24-hour HH:MM.
   - "email": when it should start because an email arrives, instead of at a time: {"from": [addresses or domains the user gave], "subject": [phrases in the subject], "words": [phrases anywhere in it]}. The complete new lists. Then leave out days and time.
+  - "page": when it should start because one web page or its price changes, instead of at a time: {"url": its address, "watch": "new" (something new appears on it), "price" (its price changes) or "drop" (its price goes down), "words": with "new", phrases when only new text with one of them counts, "below": with "drop", the price the user named}. Give all of it again when any part changes. Then leave out days and time.
   - "skip_dates": days off, YYYY-MM-DD. Only dates the user gave, never a holiday's name.
   - "on": true to turn it on, false to turn it off. Only when the user says to start or stop it, never because another part changes. When they say to start the bot and it isn't paused, turn on its routines that are off.
   - "new_name": only when the user wants another name.
-- "add": a list of new routines, only when the user wants extra work on a schedule beside what it does now: {"name", "instructions": what to do in one run, complete enough to follow without this conversation, "days": all seven unless the user named some, "time"}, or with "email", as above, in place of days and time
+- "add": a list of new routines, only when the user wants extra work on a schedule beside what it does now: {"name", "instructions": what to do in one run, complete enough to follow without this conversation, "days": all seven unless the user named some, "time"}, or with "email" or "page", as above, in place of days and time
 - "holidays": true when the user wants days off for holidays they only named, such as Diwali or market holidays.
 - "cannot": wishes that none of these can carry out, a few words each, such as deleting the bot.
 
@@ -81,6 +83,10 @@ The wish: "do it mon and thu at 8am, max 3 places, never send mails, and zomato 
 The same bot, and the wish: "be more fun when you talk to me"
 {"wishes": ["more fun when talking"], "job": "You find vegan places to eat in Pune. Never link to Zomato. Be playful and fun when you talk with the user."}
 """.replace("PERMISSIONS", ", ".join(f"{a.id} ({a.label.lower()})" for a in policy_rules.ACTIONS))
+
+
+def _which(trigger: dict) -> str:
+    return WHICH_EMAILS if trigger["kind"] == "email" else WHICH_PAGE
 
 
 def when(days: list[int] | None, at_time: str | None, skip: list[str] | None = None, trigger: dict | None = None) -> str:
@@ -398,9 +404,10 @@ class BotChat:
                 if made.steps != skill.steps:
                     new["steps"] = made.steps
                     shown[f"Steps of “{skill.name}”"] = _both("; ".join(skill.steps), "; ".join(made.steps))
-        if (trigger := _email(raw.get("email"), wish)) and not (raw.get("days") or raw.get("time")):
-            if not (trigger["from"] or trigger["subject"] or trigger["words"]):
-                notes.append(WHICH_EMAILS.format(name=skill.name))
+        known = f"{wish}\n{skill.trigger['url']}" if skill.trigger and skill.trigger["kind"] == "page" else wish
+        if (trigger := _trigger(raw, known)) and not (raw.get("days") or raw.get("time")):
+            if unfinished(trigger):
+                notes.append(_which(trigger).format(name=skill.name))
             elif trigger != skill.trigger:
                 new["trigger"] = trigger
                 shown[f"When “{skill.name}” runs"] = _both(
@@ -444,7 +451,7 @@ class BotChat:
             if made_up or r.name.casefold() in taken or len(added) == MAX_ROUTINES:
                 continue
             if r.unfinished:
-                notes.append(WHICH_EMAILS.format(name=r.name))
+                notes.append(_which(r.trigger).format(name=r.name))
                 continue
             taken.add(r.name.casefold())
             added.append({"name": r.name, "instructions": r.instructions, "days": r.days or None, "at_time": r.time or None, "trigger": r.trigger})

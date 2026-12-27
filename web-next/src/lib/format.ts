@@ -1,4 +1,4 @@
-import type { Schedule, Trigger } from "./api";
+import type { PageTrigger, Schedule, Trigger } from "./api";
 
 const LOCALE = "en-IN";
 /** Rupees per US dollar. The server counts costs in dollars; its own limits use the same setting. */
@@ -46,8 +46,18 @@ export function scheduleText({ days, time }: { days: number[]; time: string }): 
   return `${which} at ${clockOf(time)}`;
 }
 
+/** Such as: When the price on shop.example/chair drops to 5,000 or less */
+function pageText({ url, watch, words, below }: PageTrigger): string {
+  const where = url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/(\?.*)?$/, "").slice(0, 60) || "a web page";
+  if (watch === "price") return `When the price on ${where} changes`;
+  if (watch === "drop") return `When the price on ${where} drops${below ? ` to ${below.toLocaleString("en-IN")} or less` : ""}`;
+  return `When something new${words.length ? ` with ${words.map((w) => `“${w}”`).join(" or ")}` : ""} appears on ${where}`;
+}
+
 /** Such as: When an email arrives from acme.com, with “invoice” in the subject */
-export function triggerText({ from, subject, words }: Trigger): string {
+export function triggerText(t: Trigger): string {
+  if (t.kind === "page") return pageText(t);
+  const { from, subject, words } = t;
   const any = (list: string[]) => list.map((w) => `“${w}”`).join(" or ");
   return ["When an email arrives", from.length && ` from ${from.join(" or ")}`, subject.length && ` with ${any(subject)} in the subject`, words.length && `${subject.length ? " and" : ""} with ${any(words)} in it`].filter(Boolean).join("");
 }
