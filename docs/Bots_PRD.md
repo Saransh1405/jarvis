@@ -1,0 +1,207 @@
+# Bots PRD: everything still to build
+
+Written 27 December 2026. Status: draft.
+
+## Goal
+
+Describe a job once, and a Jarvis bot does it by itself: it notices when work arrives, does it with the right tools, asks before anything risky, and reports back wherever the user is.
+
+This list covers what Grok Bot offers that Jarvis doesn't. We copy what it does, not its name, look or wording. A few small features may be missing, because its oldest release notes couldn't be read.
+
+**First users:** founders and small teams, then marketers.
+
+## Already built
+
+Bots with their own chats, memory, limits and permissions. Skills and timed routines. Open-ended tasks with findings and reports. A bot builder. A cloud browser with live view, take control and saved logins. Gmail, Calendar, GitHub, Notion and Linear. Telegram, reminders and a daily brief. A choice of AI model, or your own key.
+
+## Rules for every feature
+
+1. **No code for a single bot.** If one bot needs something special, improve the general design.
+2. **Ask before acting.** Every new action goes in `policy/rules.py` as allow, ask or never. Paying, publishing and calling can never be plain "allow".
+3. **Outside text is information, not orders.** Emails, web pages, files and webhook contents go through `outside_text`.
+4. **Count the cost.** Anything we pay for goes through the usage meter, and has a limit in `billing/plans.py` before launch.
+5. **Outside companies stay replaceable.** Each sits behind a small class, as in `browser/providers.py`.
+6. **Old bots gain nothing silently.** A new power is off for existing bots until the user allows it.
+
+## How to read the tables
+
+- **Size:** S is a small addition to what exists. M is a new part. L is a new system, or several parts.
+- **Running cost:** None, Low, or High (paid per use, so it needs a plan limit).
+
+## Phase 1: Bots that start by themselves
+
+| # | Feature | What the user gets | How we build it | Size | Running cost |
+|---|---|---|---|---|---|
+| 1.1 | Trigger system | A routine starts when something happens, not only at a set time | New `triggers` table: skill, kind, filters, last event seen. A match calls the existing `Skills.run` with `source="trigger"`. Each event has a key, so it never runs twice. Limits on runs per hour, and a bot's own actions never trigger it | M | Low |
+| 1.2 | Gmail trigger | "When a client emails, draft a reply" | A watcher in the job worker, built like `ReplyWatcher`. It asks Gmail what is new and filters by sender, subject and words. No AI is used until something matches | M | Low |
+| 1.3 | GitHub trigger | Starts on a pull request, review, issue, comment or failed check | Turn on webhooks in our GitHub App. The gateway gets a new webhook path, as it has for Telegram and payments. Check the signature, then match the installation to the user | M | Low |
+| 1.4 | Webhook trigger | Any other tool can start a routine | A private address and key per routine. We store only a hash of the key. Reply at once and run in the background. Also covers Sentry and PagerDuty until they get their own | S | Low |
+| 1.5 | Web page trigger | "Tell me when this price drops" | Read the page on a timer with the existing page reader, compare the text, and use AI only if it changed. At most every 15 minutes, with a cap per user | S | Low |
+| 1.6 | Linear and Notion triggers | Starts when an issue or page changes | Check through the connection we already have, on a timer. Move to webhooks later if needed | S | Low |
+| 1.7 | Check-ins | Jarvis notices something useful and offers to do it | A daily job gathers new mail, events, tasks and failures without AI. One cheap AI call then decides whether anything is worth raising. Off switch, quiet hours and "less of this" from day one | M | Low |
+| 1.8 | Suggested routines | "You ask for this every Monday. Make it a routine?" | Look for repeated requests in past tasks. Show a card with Add and Dismiss. Add uses the existing bot builder | S | Low |
+
+**Done when:** a real email and a real pull request each start a bot within 2 minutes, exactly once, and nothing is sent without approval.
+
+## Phase 2: Files
+
+| # | Feature | What the user gets | How we build it | Size | Running cost |
+|---|---|---|---|---|---|
+| 2.1 | File storage | Files stay with chats, tasks and bots | Private storage such as Cloudflare R2, plus a `files` table. The browser uploads straight to storage with a short-lived link, so large files skip the gateway. Limits per plan, and files are deleted with the account | M | Low |
+| 2.2 | Read images and PDFs | Attach a photo, screenshot or PDF and ask about it | Attach button, paste and drop in the composer. The chat request accepts file ids. Each AI provider class turns them into its own format. Telegram files use the same path | M | Low |
+| 2.3 | Read Office files | Ask about Word, Excel, PowerPoint and CSV | Extract text and tables in the worker. Long files are split up and searched with pgvector, which fills in the empty `rag/pipeline.py` | M | Low |
+| 2.4 | Audio and video | Ask about a recording | Turn speech into text. For video, also sample still frames. Cap the length | M | High |
+| 2.5 | Create Office files | Get a real Word, Excel, PowerPoint or PDF file | The AI returns structured content, and our code writes the file with standard Python libraries. No AI-written code runs. A change makes a new version | M | Low |
+| 2.6 | Email attachments | Bots open and send attachments | Add download and attach to `google/gmail.py`. Sending still asks and lists the files | S | None |
+| 2.7 | File library | Find anything a bot made or received | Extend the Files page from task results to the `files` table, with search, type filters and pins | S | None |
+| 2.8 | Image creation | "Make a poster for this" | An image tool with one class per provider. Results go to the library | S | High |
+| 2.9 | Video creation | Short clips from text or an image | Same design as 2.8, run as a background task. Strict monthly limit | M | High |
+| 2.10 | Live reports | A page with charts, tables, comments and buttons | Store a report as blocks of data, never as AI-written HTML. Routines refresh it. Buttons run a skill. Sharing is a link the user can switch off | L | Low |
+
+**Done when:** a user attaches a PDF, asks for a spreadsheet from it, and opens a correct file.
+
+## Phase 3: Skills and trust
+
+| # | Feature | What the user gets | How we build it | Size | Running cost |
+|---|---|---|---|---|---|
+| 3.1 | Teach by showing | Do a task once, and the bot learns it | Record clicks and field names, never typed values, while the user has control of the cloud browser. The builder drafts a skill, and the user marks what changes each time and tests it. Replaces the sample Teach page | L | Low |
+| 3.2 | Skills for all bots | Write once, use with every bot | Add a "shared" setting to skills. Each bot still follows its own permissions | S | None |
+| 3.3 | Files in skills | A skill carries its template or price list | Link skills to `files` | S | None |
+| 3.4 | Login vault | Bots sign in without seeing the password | Encrypted entries tied to one website. Our code fills the field, and the AI only learns that it was filled. Hide the value from page views and logs. This replaces today's rule that bots never type passwords, so it needs a security review first | L | None |
+| 3.5 | Password managers | Import logins, or approve them from 1Password | Import a CSV in the browser first. Add 1Password later, through its official tools | M | None |
+| 3.6 | API key safe | Bots use a key without it appearing in chat | Same vault. A masked form saves the key, and only our server adds it to requests | S | None |
+| 3.7 | Second AI check | Risky actions get another look | Before an allowed action that changes something, a cheap model compares it with what the user asked. If unsure, it becomes "ask". It can tighten a rule but never loosen one | M | Low |
+
+**Saved cards:** we won't store card numbers. The user types them while in control of the browser, or uses a payment company's saved card.
+
+**Done when:** a user teaches one web task and a bot repeats it with different details.
+
+## Phase 4: Bots that work together
+
+| # | Feature | What the user gets | How we build it | Size | Running cost |
+|---|---|---|---|---|---|
+| 4.1 | Hand work over | One bot asks another for help | A `give_to_bot` tool makes a task linked to the first one. The other bot keeps its own memory and permissions. Limit the depth and total cost, so they can't loop | M | Low |
+| 4.2 | Group chat | 2 to 6 bots and the user in one chat | Add members to conversations. Named bots answer; otherwise one is picked. Private memory stays out of the group | M | Low |
+| 4.3 | Bot email address | The bot has its own address | A mail provider on our own domain sends incoming mail to a webhook. Only allowed senders can start work. New contacts need approval, and sending is limited | L | Low |
+| 4.4 | Bot templates | Start from a ready-made bot | Templates are saved bot builder drafts, so they need no code. Start with a marketing bot and a pull request reviewer | S | None |
+| 4.5 | Bring your memory | Move from another assistant | Give the user a prompt to run there, then paste the answer here. Show each fact before saving it | S | Low |
+
+**Done when:** a research bot hands findings to a writing bot, and one report comes back within the cost limit.
+
+## Phase 5: More apps and chat
+
+| # | Feature | What the user gets | How we build it | Size | Running cost |
+|---|---|---|---|---|---|
+| 5.1 | Slack | Tag a bot in a thread or message it, and start routines from messages | A Slack app and a new channel class beside Telegram. The same events feed the triggers. Only the person who asked can approve | L | Low |
+| 5.2 | Google Drive, Docs, Sheets, Slides | Bots read and edit chosen files | Extend `google/`. Ask only for files the user picks, which needs lighter Google approval than full Drive access | M | None |
+| 5.3 | Outlook, OneDrive, OneNote | The same for Microsoft users | A `microsoft/` module like `google/`, using Microsoft Graph. New mail also becomes a trigger | L | None |
+| 5.4 | Microsoft Teams | Message a bot in Teams | A Teams bot as another channel class. Company admins may have to approve it | L | Low |
+| 5.5 | Business apps | Stripe, QuickBooks, Asana, Sentry, PagerDuty and more | One catalog entry each when the app has a suitable MCP server. Add them by user demand | S each | None |
+| 5.6 | Add your own app | Connect any MCP server | A form for the address and sign-in. Save the tool list when connected, ask on every change, and ask again if a tool changes. Block private network addresses | M | None |
+| 5.7 | Several accounts | Work and personal accounts together | Add an account id to `app_connections`, and let each bot pick one | M | None |
+| 5.8 | X | Mention or message a bot on X | An X account of our own using the paid X API. Living inside X's own chat may not be open to us, so check first | M | High |
+| 5.9 | WhatsApp | Message Jarvis where many Indian users already are | Our addition: Grok Bot offers WhatsApp Business only as a connected app. A new channel class on Meta's official API, after business verification | M | Low |
+
+**Done when:** a small team uses a bot in Slack for a week without opening the website.
+
+## Phase 6: Phones and voice
+
+| # | Feature | What the user gets | How we build it | Size | Running cost |
+|---|---|---|---|---|---|
+| 6.1 | Installable web app and alerts | Jarvis on the home screen, with notifications | Add a manifest and service worker to `web-next`. Web push becomes another channel in `notify/` | S | None |
+| 6.2 | Dictation | Speak instead of typing | Record in the browser, turn it into text, and let the user check it before sending | S | Low |
+| 6.3 | Read aloud and voice memos | Listen to an answer | Start with the browser's free voice. Add better voices as audio files later | S | Low |
+| 6.4 | Voice chat | A live conversation with a bot | A realtime voice service. The app connects to it directly with a short-lived key from our server, and tools still run on ours. Limit minutes | L | High |
+| 6.5 | iPhone, iPad and Android apps | Real apps in the stores | One shared codebase using the same API, starting with chat, approvals and alerts. Check store payment rules before selling plans in it | L | Low |
+| 6.6 | Phone extras | Share menu, widgets, Siri, Apple Watch | Small native parts added to 6.5, share menu first | L | None |
+| 6.7 | Phone data | Contacts, calendar, location, alarms, home and health | Needs 6.5. Ask for each permission separately. Read on the phone and send only what the question needs | L | None |
+| 6.8 | Desktop app | Mac, Windows and Linux | Wrap the web app. Add a quick-ask shortcut and "point at my screen and ask" | L | None |
+
+**Done when:** a user gets an alert on their phone and approves an action without opening a computer.
+
+## Phase 7: A full computer
+
+| # | Feature | What the user gets | How we build it | Size | Running cost |
+|---|---|---|---|---|---|
+| 7.1 | Cloud computer | A terminal and files that stay | A hosted sandbox per user, behind a provider class like the browser. It sleeps when idle, holds no Jarvis secrets, and is capped by hours. Include reset and erase | L | High |
+| 7.2 | Run code | Real calculations, data work and scripts | A `run_code` tool inside 7.1, with limits on time, memory and network | M | High |
+| 7.3 | Coding agent | "Fix this issue and open a pull request" | Work on a copy of the repository in 7.1. Needs new write access in our GitHub App, which users must accept. It opens pull requests and never merges | L | High |
+| 7.4 | Build and publish apps | A working website from a description | Build in 7.1, scan for secrets, show a preview, then publish to a hosting provider after a yes. Use a separate domain from Jarvis | L | High |
+| 7.5 | The user's own computer | Bots use files and programs on it | Needs 6.8. The app connects out to Jarvis and only opens folders the user picked. Commands always ask | L | None |
+
+**Done when:** a bot fixes a small bug in a test repository and opens a pull request with passing tests.
+
+## Phase 8: Calls, meetings and buying
+
+| # | Feature | What the user gets | How we build it | Size | Running cost |
+|---|---|---|---|---|---|
+| 8.1 | Meeting notes | A bot joins Meet, Zoom or Teams and sends notes | A meeting-bot provider joins and returns the transcript. The bot gives its name and says it is transcribing. Our work is the summary, tasks and calendar link | M | High |
+| 8.2 | Phone calls | A bot calls a business to book or ask | A phone provider plus 6.4. Approve every call, say it is an AI, show live text, allow take over, and keep a do-not-call list. Check calling law in each country first | L | High |
+| 8.3 | Search cards | Compare products, flights, hotels, restaurants and events | One card design fed by search providers, starting with products from web search. Replaces the sample Trips page | L | Low |
+| 8.4 | Cart and checkout | The bot fills the cart, and you approve the total | The cloud browser fills it in, and the existing "submit" approval shows shop, items, address and total. The user handles the payment and any one-time code | M | Low |
+| 8.5 | Buying within a limit | "Buy it if it drops below ₹2,000" | A rule with shop, item, highest price and end date. Indian card payments often need a one-time code, so expect a final tap there | L | Low |
+| 8.6 | Money overview | Balances, spending and investments | Read only, through a licensed account-data partner. Facts and totals, not investment advice. Needs legal review | L | High |
+
+**Done when:** a bot attends a real meeting and sends correct notes, and one purchase goes through with approval.
+
+## Phase 9: Teams and companies
+
+| # | Feature | What the user gets | How we build it | Size | Running cost |
+|---|---|---|---|---|---|
+| 9.1 | Teams | Invite people, with roles and one bill | New `teams` and `members` tables. Today everything belongs to one user, so every query needs an owner that is a person or a team. The biggest change here | L | None |
+| 9.2 | Shared bots and skills | One bot that the whole team uses | A bot can belong to a team. Personal chats, memory and app accounts stay private. Replaces the sample Team page | L | Low |
+| 9.3 | Admin controls | Decide what bots may do | Team-wide rules that members can tighten but not loosen, plus spending limits and allowed apps | M | None |
+| 9.4 | Activity log | See who did what | Collect the existing tool and approval logs in one searchable, exportable list that can't be edited | M | Low |
+| 9.5 | Company sign-in | Use the company account | SAML or OpenID sign-in in the Go gateway, then automatic adding and removing of people | L | Low |
+| 9.6 | Data rules | Choose how long data is kept | A daily job deletes data past the team's limit. Region choice and security certificates come only when a customer needs them | M | Low |
+
+**Done when:** 5 people share a bot, and tests show nobody can read another person's private data.
+
+## Smaller extras
+
+| Feature | How we build it | Goes with |
+|---|---|---|
+| Editable email and message drafts | Let the approval card's text be changed before sending | Phase 1 |
+| Change a task while it runs | Read new user notes between steps | Phase 1 |
+| Reactions, replies to one message, search inside messages | Small additions to messages, and Postgres text search | Phase 2 |
+| Mark up an image | Draw numbered notes on it before sending | Phase 2 |
+| Maps and 3D models | New block types in live reports | Phase 2 |
+| Bot pictures | Upload one, or make one with image creation | Phase 2 |
+| Links that open a ready-written message | Fill in the message, never send it | Phase 4 |
+| Location reminders | Needs the phone app | Phase 6 |
+| More languages | Move screen text into translation files, Hindi first | Phase 6 |
+| Passkeys and security keys | Passkeys for Jarvis sign-in, and hand-over for other sites | Phase 6 |
+| Try clothes on from a selfie | Image creation with the user's own photo and clear consent | Phase 8 |
+| Asking data sellers to remove your details | A template using the browser and email | Phase 8 |
+
+## What depends on what
+
+- Triggers (1.1) come before Slack and Outlook triggers.
+- File storage (2.1) comes before the rest of Phase 2, files in skills, and meeting recordings.
+- The phone app (6.5) comes before widgets, phone data and location reminders.
+- Voice chat (6.4) comes before phone calls.
+- The cloud computer (7.1) comes before code, the coding agent and app publishing.
+- Teams (9.1) comes before everything else in Phase 9. If companies become the main customers, move it up: it gets harder with every new table.
+
+## Main risks
+
+| Risk | What we do |
+|---|---|
+| Paid features cost more than the ₹499 plan brings in | Measure real cost with a few users, then set limits or a higher plan before opening it to all |
+| An email or web page tricks a bot that runs unattended | Outside text is marked, risky actions ask, and 3.7 adds a second check |
+| Google limits apps that read Gmail | Finish Google's review before opening Gmail features widely |
+| Trigger loops use up a user's money | Run limits, daily spending limits, and ignoring a bot's own actions |
+| Too much at once for a small team | One feature at a time. A phase starts only when the last one's "Done when" is true |
+
+## Decisions needed
+
+1. **Higher plan:** do video, voice, meetings and the cloud computer go in Pro, or in a new, more expensive plan? Suggested: a new plan. Needed before Phase 6.
+2. **Teams early or late:** stay at Phase 9, or move ahead of phones? Suggested: move it if teams ask after Slack launches.
+3. **Calls and money features:** which countries first? Needed before Phase 8, with legal advice.
+
+## How we know it works
+
+- Share of active users with at least one bot that ran by itself this week. This is the main number.
+- Share of runs that finish without the user fixing them.
+- Share of suggestions accepted. If most are dismissed, check-ins are too noisy.
+- Cost per active user, compared with what they pay.
