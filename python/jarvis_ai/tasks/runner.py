@@ -33,7 +33,7 @@ from jarvis_ai.orchestrator.agent_loop import (
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.rules import never
-from jarvis_ai.tasks.goal import GoalRun, named_in, new_goal
+from jarvis_ai.tasks.goal import GoalRun, links, named_in, new_goal
 from jarvis_ai.tasks.models import FINAL_STATUSES, StepSpec, Task, TaskStep
 from jarvis_ai.tasks.money import home
 from jarvis_ai.tasks.planner import (
@@ -74,6 +74,12 @@ STEP_SYSTEM = (
     "You are doing one step of a background task for the user. They are not watching, "
     "so do not ask them questions: make sensible assumptions and say what you assumed. "
     "Use tools when they help. Reply with the result of this step only."
+)
+
+# The planner doesn't see the text itself: it was written by someone else, and planning is where it could do the most harm.
+STARTED = (
+    "(This runs because something just arrived, such as an email. Whoever does a step is shown all of it, so no step has to find or "
+    "read it. You don't see it, so when a tool needs something from it, such as the sender's address, leave the tool out of that step.)"
 )
 
 NOT_OPENED = (
@@ -239,7 +245,7 @@ class TaskRunner:
         await self.tidy_browser(user_id, task_id)
         if settled and self._skills is not None:
             task = await self._store.get(user_id, task_id)
-            if task is not None and task.source == "routine":
+            if task is not None and task.source in ("routine", "trigger"):
                 try:
                     await self._skills.settled(task)
                 except Exception:
@@ -441,7 +447,7 @@ class TaskRunner:
         llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
         about = await self._about(task, ctx)
-        prompt = plan_prompt(task.request, self._registry, now, never(ctx.rules) | ctx.hidden, about)
+        prompt = plan_prompt(f"{task.request}\n\n{STARTED}" if task.input else task.request, self._registry, now, never(ctx.rules) | ctx.hidden, about)
         system = "\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot, on_task=True)]))
         website = ctx.browser is not None and "://" in task.request
         plan = parse_plan(await patiently(lambda: llm.complete(prompt, system=system)), self._registry, website)
@@ -465,10 +471,14 @@ class TaskRunner:
             goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or named or (plan.since if is_news(task.request) else ""),
                             asked_for(task.request, plan.at_least), named_in(task.request, plan.subjects))
             goal["about"] = about
+            goal["urls"] += links(task.input or "")
             goal["money"] = list(home(task.request, ctx.timezone))
             await self._store.update(task.id, goal=goal)
             return StepOutcome("done", "Set the goal.")
         steps = with_answer(plan.steps)
+        if task.input:
+            # Planned without seeing what arrived, so an address or a text filled in here is a guess. Each step fills in its own.
+            steps = [StepSpec(name=x.name, model_tier="small") for x in steps]
         await self._store.add_steps(task.id, steps)
         count = len(steps)
         return StepOutcome("done", f"Planned {count} step{'s' if count != 1 else ''}.")
@@ -608,7 +618,7 @@ class TaskRunner:
             *filter(None, [bot_prompt(bot, on_task=True)]),
             STEP_SYSTEM,
             f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}",
-            f"The task:\n{task.request}",
+            f"The task:\n{task.given}",
             f"The plan:\n{plan}",
         ]
         sections.extend(filter(None, [await self._about(task, ctx)]))

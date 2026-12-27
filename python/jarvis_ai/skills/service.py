@@ -7,11 +7,14 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from jarvis_ai.billing.plans import PlanLimitError
-from jarvis_ai.bots.models import BotUnavailable
+from jarvis_ai.bots.models import Bot, BotUnavailable
 from jarvis_ai.channels.base import OutboundMessage
+from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.skills.models import Skill, next_run
 from jarvis_ai.web.dates import parse_day
 from jarvis_ai.tasks.models import ACTIVE_STATUSES, StepSpec, Task
+from jarvis_ai.tasks.planner import short_title
+from jarvis_ai.triggers import Event, NotConnected, Source, TriggerError, build_sources, tidy
 
 logger = logging.getLogger(__name__)
 
@@ -41,22 +44,23 @@ def _now() -> datetime:
 
 
 class Skills:
-    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None) -> None:
+    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None, google=None) -> None:
         self._store = store
         self._bots = bots
         self._billing = billing
         self._settings = user_settings
         self._notifier = notifier
+        self._sources = build_sources(google)  # what can start a routine besides the clock
         self.tasks = None  # TaskService; set after both exist, since tasks can use skills too
 
     # ---------- managing ----------
 
     async def list(self, user_id: str) -> list[Skill]:
         skills = await self._store.list(user_id)
-        if any(s.is_routine for s in skills):  # the time zone may have changed since
+        if any(s.is_scheduled for s in skills):  # the time zone may have changed since
             zone, now = await self._zone(user_id), _now()
             for i, s in enumerate(skills):
-                if s.is_routine and s.next_run_at and s.next_run_at > now:
+                if s.is_scheduled and s.next_run_at and s.next_run_at > now:
                     right = next_run(s.days, s.at_time, zone, now, s.skip)
                     if right != s.next_run_at and await self._store.advance(s, right):
                         skills[i] = replace(s, next_run_at=right)
@@ -80,40 +84,68 @@ class Skills:
         days: list[int] | None = None,
         at_time: str | None = None,
         skip: list[str] | None = None,
+        trigger: dict | None = None,
         paused: bool = False,
     ) -> Skill:
-        """paused = keep the schedule but don't start it, which needs no room in the plan yet."""
-        scope = (await self._bots.resolve(user_id, bot_id)).scope
+        """paused = keep the schedule or trigger but don't start it, which needs no room in the plan yet."""
+        bot = await self._bots.resolve(user_id, bot_id)
         if len(await self._store.list(user_id)) >= MAX_SKILLS:
             raise SkillError(f"You can have up to {MAX_SKILLS} skills. Delete one to make room.")
-        await self._check_name(user_id, scope, name)
+        await self._check_name(user_id, bot.scope, name)
         fields = {"name": name, "instructions": instructions, "steps": steps or []}
-        if days and at_time and paused:
-            fields |= {"days": sorted(set(days)), "at_time": at_time, "skip": tidy_days(skip or []), "paused": True}
-        elif days and at_time:
+        scheduled = bool(days and at_time)
+        if trigger:
+            fields["trigger"] = trigger = self._tidy_trigger(trigger, scheduled)
+            self._allowed(bot, trigger)
+        if (scheduled or trigger) and not paused:
             await self._check_room(user_id)
+        if scheduled and paused:
+            fields |= {"days": sorted(set(days)), "at_time": at_time, "skip": tidy_days(skip or [])}
+        elif scheduled:
             fields |= await self._schedule(user_id, days, at_time, skip or [])
-        return await self._store.create(user_id, scope, **fields)
+        elif trigger and not paused:
+            fields |= await self._listen(user_id, trigger)
+        if (scheduled or trigger) and paused:
+            fields["paused"] = True
+        return await self._store.create(user_id, bot.scope, **fields)
 
     async def update(self, user_id: str, skill_id: str, **fields) -> Skill:
-        """days=None removes the schedule."""
+        """days=None removes the schedule, and trigger=None the trigger. Setting one replaces the other."""
         skill = await self._require(user_id, skill_id)
         if "name" in fields:
             await self._check_name(user_id, skill.bot_id, fields["name"], skill.id)
+        new_days, new_trigger = bool(fields.get("days")), fields.pop("trigger", skill.trigger)
         days, at_time = fields.pop("days", skill.days), fields.pop("at_time", skill.at_time)
         skip = tidy_days(fields.pop("skip", None) or []) if "skip" in fields else skill.skip
         paused = fields.get("paused", skill.paused)
-        if not (days and at_time):
+        if new_trigger is not None and new_trigger != skill.trigger:
+            new_trigger = self._tidy_trigger(new_trigger, new_days)
+        elif new_days:
+            new_trigger = None
+        if new_trigger is not None:
+            days, at_time, skip = None, None, []
+        fields["trigger"] = new_trigger
+        scheduled, listening = bool(days and at_time), False
+        if new_trigger is not None and (new_trigger != skill.trigger or (skill.paused and not paused)):
+            self._allowed(await self._bots.resolve(user_id, skill.bot_id), new_trigger)
+        if not (scheduled or new_trigger):
             fields |= {"days": None, "at_time": None, "skip": [], "next_run_at": None, "paused": False, "failures": 0, "last_error": None}
         elif not paused:
-            if skill.paused or not skill.is_routine:
+            starting = skill.paused or not skill.is_routine
+            if starting:
                 await self._check_room(user_id, skill.id)
                 fields |= {"failures": 0, "last_error": None}
-            if skill.paused or (days, at_time, skip) != (skill.days, skill.at_time, skill.skip):
+            if new_trigger is not None:
+                fields |= {"days": None, "at_time": None, "skip": [], "next_run_at": None}
+                if listening := starting or new_trigger != skill.trigger:
+                    fields |= await self._listen(user_id, new_trigger) | {"last_error": None}
+            elif skill.paused or not skill.is_scheduled or (days, at_time, skip) != (skill.days, skill.at_time, skill.skip):
                 fields |= await self._schedule(user_id, days, at_time, skip)
         else:
             fields |= {"days": days, "at_time": at_time, "skip": skip, "next_run_at": None}
         await self._store.update(skill.id, **fields)
+        if listening:  # what was waiting came in under the old settings
+            await self._store.drop_events(skill.id)
         return await self._require(user_id, skill_id)
 
     async def delete(self, user_id: str, skill_id: str) -> None:
@@ -141,27 +173,76 @@ class Skills:
         when = next_run(days, at_time, await self._zone(user_id), _now(), skip)
         return {"days": days, "at_time": at_time, "skip": skip, "next_run_at": when}
 
+    @staticmethod
+    def _tidy_trigger(trigger: dict, scheduled: bool) -> dict:
+        if scheduled:
+            raise SkillError("A routine runs at a set time or when something happens, not both. Make a second one for the other.")
+        try:
+            return tidy(trigger)
+        except TriggerError as exc:
+            raise SkillError(str(exc)) from None
+
+    def check_allowed(self, bot: Bot, trigger: dict) -> None:
+        """What starts a bot is shown to it, so it must be something the bot may see. Raises NotConnected."""
+        source = self._sources[trigger["kind"]]
+        if policy_rules.choice(bot.rules, source.tool) == policy_rules.NEVER:
+            raise NotConnected(f"{bot.name} {source.denied}")
+
+    def _allowed(self, bot: Bot, trigger: dict) -> None:
+        try:
+            self.check_allowed(bot, trigger)
+        except TriggerError as exc:
+            raise SkillError(str(exc)) from None
+
+    async def _listen(self, user_id: str, trigger: dict) -> dict:
+        """Start with what happens from now on."""
+        try:
+            await self._sources[trigger["kind"]].ready(user_id)
+        except TriggerError as exc:
+            raise SkillError(str(exc)) from None
+        now = _now()
+        return {"trigger_from": now, "trigger_check_at": now}
+
     async def _zone(self, user_id: str) -> str:
         return (await self._settings.get(user_id)).timezone or "UTC" if self._settings is not None else "UTC"
 
     # ---------- running ----------
 
-    async def run(self, user_id: str, skill_id: str, source: str = "skill") -> Task:
-        """Raises LookupError, BotUnavailable or PlanLimitError."""
+    @property
+    def sources(self) -> dict[str, Source]:
+        return self._sources
+
+    async def run(self, user_id: str, skill_id: str, source: str = "skill", event: Event | None = None) -> Task:
+        """event = what started it. Raises LookupError, SkillError, BotUnavailable or PlanLimitError."""
         skill = await self._require(user_id, skill_id)
         if skill.is_routine and skill.paused:
             source = "try"  # the user is still judging it, so it doesn't count as told
+        if skill.trigger is not None and event is None:
+            event = await self._sample(skill)
         task = await self.tasks.create(
             user_id,
             skill.instructions,
             bot_id=skill.bot_id,
             source=source,
-            title=skill.name,
+            title=short_title(f"{skill.name}: {event.title}") if event else skill.name,
+            input=event.text if event else None,
             steps=[StepSpec(name=name) for name in skill.steps],
             skill_id=skill.id,
         )
         await self._store.update(skill.id, last_run_at=_now(), last_task_id=task.id, last_error=None, runs=skill.runs + 1)
         return task
+
+    async def _sample(self, skill: Skill) -> Event:
+        """Started by hand, it works on the newest one that fits."""
+        source = self._sources[skill.trigger["kind"]]
+        self._allowed(await self._bots.resolve(skill.user_id, skill.bot_id), skill.trigger)
+        try:
+            event = await source.latest(skill.user_id, skill.trigger)
+        except TriggerError as exc:
+            raise SkillError(str(exc)) from None
+        if event is None:
+            raise SkillError(f"No {source.noun} like that came in the last 30 days, so there’s nothing to run it on. Check what starts it, or wait for one.")
+        return event
 
     async def fire_due(self, now: datetime | None = None) -> int:
         """Start every routine whose time has come. Called often by the job worker."""
@@ -189,20 +270,20 @@ class Skills:
             await self._store.update(skill.id, last_error="Skipped, because its bot is paused.")
             return False
         if skill.skip and max(skill.skip)[:10] < now.date().isoformat():  # told once per list
-            await self._tell(skill, "The days off you gave me have all passed. Add the next ones in Skills.", f"skip:{max(skill.skip)[:10]}")
+            await self.tell(skill, "The days off you gave me have all passed. Add the next ones in Skills.", f"skip:{max(skill.skip)[:10]}")
         last = await self.tasks.get(skill.user_id, skill.last_task_id) if skill.last_task_id else None
         if last is not None and last.status in ACTIVE_STATUSES:
             why = "Skipped, because the last run is still waiting for your OK." if last.status == "waiting" else (
                 "Skipped, because the last run hasn’t finished."
             )
             await self._store.update(skill.id, last_error=why)
-            await self._tell(skill, why, f"skip:{last.id}")
+            await self.tell(skill, why, f"skip:{last.id}")
             return False
         try:
             await self.run(skill.user_id, skill.id, source="routine")
         except (BotUnavailable, PlanLimitError) as exc:
             await self._store.update(skill.id, last_error=f"Skipped. {exc}")
-            await self._tell(skill, f"Skipped. {exc}", f"limit:{now.date()}")
+            await self.tell(skill, f"Skipped. {exc}", f"limit:{now.date()}")
             return False
         return True
 
@@ -212,17 +293,19 @@ class Skills:
         if skill is None:
             return
         if task.status == "done":
-            await self._store.update(skill.id, failures=0, last_error=None)
+            # With a trigger, several run side by side, and last_error may be about the emails still waiting.
+            await self._store.update(skill.id, failures=0, **({} if skill.trigger else {"last_error": None}))
             text = task.result or "Done."
             text = text if len(text) <= RESULT_LIMIT else text[:RESULT_LIMIT].rstrip() + "… Open Tasks to read the rest."
-            await self._tell(skill, text, f"{task.id}:done", rich=True)
+            await self.tell(skill, text, f"{task.id}:done", rich=True, task=task)
         elif task.status == "waiting":
             waiting = task.waiting_step()
             ask = (waiting.ask or {}).get("tool_name", "something") if waiting else "something"
-            await self._tell(
+            await self.tell(
                 skill,
                 f"I need your OK to {ask.replace('_', ' ')}. Open Tasks to see it.",
                 f"{task.id}:{waiting.action_id if waiting else ''}",
+                task=task,
             )
         elif task.status == "failed":
             failures = skill.failures + 1
@@ -232,19 +315,19 @@ class Skills:
                 fields |= {"paused": True, "next_run_at": None}
                 text += f"\nIt has failed {failures} times in a row, so I’ve paused it. Turn it back on in Skills."
             await self._store.update(skill.id, **fields)
-            await self._tell(skill, text, f"{task.id}:failed:{failures}")
+            await self.tell(skill, text, f"{task.id}:failed:{failures}", task=task)
 
-    async def _tell(self, skill: Skill, text: str, key: str, rich: bool = False) -> None:
+    async def tell(self, skill: Skill, text: str, key: str, rich: bool = False, task: Task | None = None) -> None:
         if self._notifier is None:
             return
         try:  # the user chose this time, so quiet hours don't apply
             await self._notifier.notify(
                 skill.user_id,
                 "routine",
-                OutboundMessage(text=f"{skill.name}\n{text}", format="rich" if rich else "plain"),
+                OutboundMessage(text=f"{task.title if task and task.input else skill.name}\n{text}", format="rich" if rich else "plain"),
                 dedupe_key=f"routine:{skill.id}:{key}",
                 bypass_quiet_hours=True,
-                ref_id=skill.last_task_id,
+                ref_id=task.id if task else skill.last_task_id,
             )
         except Exception:
             logger.exception("could not tell the user about routine %s", skill.id)

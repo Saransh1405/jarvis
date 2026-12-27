@@ -1,7 +1,7 @@
 """HTTP API for the Skills screen."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,6 +30,17 @@ class Schedule(BaseModel):
     skip: list[Annotated[str, Field(pattern=r"^\d{4}-\d\d-\d\d( .{1,69})?$")]] = Field(default=[], max_length=100)
 
 
+class Trigger(BaseModel):
+    """What starts it instead of the clock. Any of the senders, and any of the subjects, and any of the words."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    kind: Literal["email"] = "email"
+    senders: list[Annotated[str, Field(max_length=200)]] = Field(default=[], alias="from", max_length=20)  # addresses or domains
+    subject: list[Annotated[str, Field(max_length=80)]] = Field(default=[], max_length=10)
+    words: list[Annotated[str, Field(max_length=80)]] = Field(default=[], max_length=10)
+
+
 class SkillCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -38,10 +49,11 @@ class SkillCreate(BaseModel):
     steps: Steps = []
     bot_id: str | None = Field(default=None, max_length=100)
     schedule: Schedule | None = None
+    trigger: Trigger | None = None  # or a schedule, not both
 
 
 class SkillPatch(BaseModel):
-    """Only the fields sent are changed. schedule may be null, meaning only when asked."""
+    """Only the fields sent are changed. schedule and trigger may be null, meaning only when asked."""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -49,6 +61,7 @@ class SkillPatch(BaseModel):
     instructions: Instructions = "-"
     steps: Steps = []
     schedule: Schedule | None = None
+    trigger: Trigger | None = None
     paused: bool = False
 
 
@@ -59,6 +72,7 @@ class SkillOut(BaseModel):
     instructions: str
     steps: list[str]
     schedule: Schedule | None
+    trigger: Trigger | None
     paused: bool
     next_run_at: datetime | None
     last_run_at: datetime | None
@@ -70,7 +84,7 @@ class SkillOut(BaseModel):
 def _out(s: Skill) -> SkillOut:
     return SkillOut(
         **{name: getattr(s, name) for name in SkillOut.model_fields if name != "schedule"},
-        schedule=Schedule(days=s.days, time=s.at_time, skip=s.skip) if s.is_routine else None,
+        schedule=Schedule(days=s.days, time=s.at_time, skip=s.skip) if s.is_scheduled else None,
     )
 
 
@@ -96,10 +110,12 @@ async def _run(call):
 
 
 def _fields(body: BaseModel, **options) -> dict:
-    fields = body.model_dump(**options)
+    fields = body.model_dump(by_alias=True, **options)
     if "schedule" in fields:
         schedule = fields.pop("schedule") or {}
         fields |= {"days": schedule.get("days"), "at_time": schedule.get("time"), "skip": schedule.get("skip") or []}
+    if getattr(body, "trigger", None) is not None:
+        fields["trigger"] = body.trigger.model_dump(by_alias=True)  # whole, also when only part of it was sent
     return fields
 
 

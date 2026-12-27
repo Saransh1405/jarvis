@@ -38,6 +38,18 @@ async def search(google: GoogleService, user_id: str, query: str, limit: int) ->
     ]
 
 
+async def message_ids(google: GoogleService, user_id: str, query: str, limit: int) -> list[str]:
+    """Newest first."""
+    params = {"q": query, "maxResults": limit}
+    return [m["id"] for m in (await google.request(user_id, GMAIL_READ, "GET", MESSAGES_URL, params=params)).get("messages", [])]
+
+
+async def envelope(google: GoogleService, user_id: str, message_id: str) -> tuple[str, str]:
+    """Who sent it, and its Auto-Submitted header."""
+    message = await _metadata(google, user_id, message_id, ("From", "Auto-Submitted"))
+    return _header(message, "From"), _header(message, "Auto-Submitted").strip()
+
+
 async def read(google: GoogleService, user_id: str, message_id: str) -> dict[str, Any]:
     message = await google.request(
         user_id, GMAIL_READ, "GET", _message_url(message_id), params={"format": "full"}

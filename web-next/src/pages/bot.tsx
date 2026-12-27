@@ -59,7 +59,7 @@ export default function BotPage() {
 }
 
 /** Not turned on yet, so trying it is the next thing to do here. */
-const isOff = (r: Routine) => r.schedule !== null && r.paused;
+const isOff = (r: Routine) => (r.schedule !== null || r.trigger !== null) && r.paused;
 const siteOf = (url: string) => { try { return new URL(url).hostname; } catch { return "its page"; } };
 function Overview({ bot, now }: { bot: Bot; now: string }) {
   const tasks = useStore((s) => s.tasks).filter((t) => t.bot_id === bot.id);

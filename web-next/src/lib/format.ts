@@ -1,3 +1,5 @@
+import type { Schedule, Trigger } from "./api";
+
 const LOCALE = "en-IN";
 /** Rupees per US dollar. The server counts costs in dollars; its own limits use the same setting. */
 export const RATE = Number(import.meta.env.VITE_USD_INR) || 88;
@@ -43,6 +45,14 @@ export function scheduleText({ days, time }: { days: number[]; time: string }): 
     key === "0123456" ? "Every day" : key === "01234" ? "Weekdays" : key === "56" ? "Weekends" : days.length === 1 ? `Every ${DAY_NAMES[days[0]!]}` : [...days].sort().map((d) => DAYS[d]).join(", ");
   return `${which} at ${clockOf(time)}`;
 }
+
+/** Such as: When an email arrives from acme.com, with “invoice” in the subject */
+export function triggerText({ from, subject, words }: Trigger): string {
+  const any = (list: string[]) => list.map((w) => `“${w}”`).join(" or ");
+  return ["When an email arrives", from.length && ` from ${from.join(" or ")}`, subject.length && ` with ${any(subject)} in the subject`, words.length && `${subject.length ? " and" : ""} with ${any(words)} in it`].filter(Boolean).join("");
+}
+/** When a routine runs by itself. "" = only when asked. */
+export const startText = (r: { schedule: Schedule | null; trigger: Trigger | null }) => (r.schedule ? scheduleText(r.schedule) : r.trigger ? triggerText(r.trigger) : "");
 
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/;
 /** Every detail of a request, ready to read. Left out: "ref", a button's internal number, and "plan", which the server words in the other rows. */

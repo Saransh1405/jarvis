@@ -48,6 +48,7 @@ class InMemoryTasksStore:
         bot_id: str | None = None,
         source: str = "user",
         skill_id: str | None = None,
+        input: str | None = None,
     ) -> Task:
         now = _now()
         task = Task(
@@ -61,6 +62,7 @@ class InMemoryTasksStore:
             bot_id=bot_id,
             source=source,
             skill_id=skill_id,
+            input=input,
         )
         self._tasks[task.id] = task
         return copy.deepcopy(task)

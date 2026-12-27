@@ -7,6 +7,7 @@ from typing import Any
 
 from jarvis_ai.channels.base import OutboundMessage
 from jarvis_ai.google import GoogleError, gmail
+from jarvis_ai.jobs.poller import Poller
 from jarvis_ai.tasks.models import Task, TaskStep
 from jarvis_ai.tools.outside import outside_text
 
@@ -44,30 +45,16 @@ def _pause(waited: timedelta) -> timedelta:
     return timedelta(minutes=5 if waited < timedelta(days=1) else 15)
 
 
-class ReplyWatcher:
+class ReplyWatcher(Poller):
+    what = "email replies"
+
     def __init__(self, store, *, google, pending_actions, dispatch, notifier=None) -> None:
+        super().__init__()
         self._store = store
         self._google = google
         self._pending = pending_actions
         self._dispatch = dispatch
         self._notifier = notifier
-        self._running: asyncio.Task | None = None
-
-    def poke(self) -> None:
-        """Look in the background, unless the last look is still going. A slow Gmail must not hold up reminders."""
-        if self._running is None or self._running.done():
-            self._running = asyncio.create_task(self._quietly())
-
-    async def stop(self) -> None:
-        if self._running is not None:
-            self._running.cancel()
-            await asyncio.gather(self._running, return_exceptions=True)
-
-    async def _quietly(self) -> None:
-        try:
-            await self.check_due()
-        except Exception:
-            logger.exception("could not look for email replies")
 
     async def check_due(self) -> int:
         tasks = await self._store.claim_watching(_now(), LEASE, BATCH)

@@ -14,7 +14,7 @@ from jarvis_ai.builder.draft import MAX_QUESTIONS, MAX_ROUTINES
 from jarvis_ai.llm.usage import usage_scope
 from jarvis_ai.model_keys import llm_for
 from jarvis_ai.policy import rules as policy_rules
-from jarvis_ai.skills.routes import Instructions, Name, Schedule, Steps
+from jarvis_ai.skills.routes import Instructions, Name, Schedule, Steps, Trigger
 from jarvis_ai.skills.service import SkillError
 from jarvis_ai.user_settings.formatting import now_local_iso
 
@@ -40,7 +40,8 @@ class RoutineIn(BaseModel):
 
     name: Name
     instructions: Instructions
-    schedule: Schedule | None = None  # None = only when asked
+    schedule: Schedule | None = None
+    trigger: Trigger | None = None  # neither = only when asked
 
 
 class RoutineOut(RoutineIn):
@@ -126,6 +127,7 @@ async def draft(body: DraftAsk, request: Request, x_user_id: str | None = Header
                     name=r.name,
                     instructions=r.instructions,
                     schedule=Schedule(days=r.days, time=r.time) if r.days else None,
+                    trigger=r.trigger,
                     holidays=r.holidays,
                 )
                 for r in made.routines
@@ -139,7 +141,7 @@ async def draft(body: DraftAsk, request: Request, x_user_id: str | None = Header
 @router.post("/api/v1/bots/build", response_model=BotOut, status_code=201)
 async def build_bot(body: BuildIn, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
     """Create the bot the user checked. Its routines start switched off."""
-    fields = body.model_dump()
+    fields = body.model_dump(by_alias=True)
     for routine in fields["routines"]:
         schedule = routine.pop("schedule") or {}
         routine |= {"days": schedule.get("days"), "at_time": schedule.get("time"), "skip": schedule.get("skip")}

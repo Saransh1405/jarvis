@@ -14,7 +14,7 @@ from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots.models import Bot, BotUnavailable
 from jarvis_ai.builder.build import build
 from jarvis_ai.builder.draft import (
-    _CLOCK, _WHEN, MAX_JOB, MAX_NAME, MAX_ROUTINES, DraftError, _limits, _line, _lines, _routine, _sentences, draft_bot, what_it_can,
+    _CLOCK, _WHEN, MAX_JOB, MAX_NAME, MAX_ROUTINES, DraftError, _email, _limits, _line, _lines, _routine, _sentences, draft_bot, what_it_can,
 )
 from jarvis_ai.builder.improve import _ADDRESS, _NOTES, _RULE, _SENTENCE, ASK_MORE, improve
 from jarvis_ai.llm.patience import patiently
@@ -23,6 +23,7 @@ from jarvis_ai.skills.models import DAY_NAMES, Skill
 from jarvis_ai.skills.service import SkillError, tidy_days
 from jarvis_ai.tasks.planner import _json_object
 from jarvis_ai.tools.base import NotPossible
+from jarvis_ai.triggers import describe
 from jarvis_ai.user_settings.formatting import now_local_iso
 from jarvis_ai.user_settings.tz import resolve_zone
 
@@ -47,6 +48,7 @@ _DELETE = re.compile(r"\b(?:delete|remove|get rid of)\b", re.IGNORECASE)
 NO_DELETE = "A bot can only be deleted on its own page in Bots. I can pause it from here."
 NO_LOOSER = "I can only make its permissions stricter from a chat. To let it do more by itself, change what it may do on its page in Bots."
 NOTHING = "I found nothing to change in {name} from that. Ask them what exactly should be different."
+WHICH_EMAILS = "Ask the user which emails should start “{name}”: from which addresses or domains, or with which words in the subject or text."
 CHANGED_SINCE = "“{name}” has changed since I showed you this, so I saved nothing. Tell me again what you want to change."
 
 SYSTEM = """You turn what a user wants changed about one of their bots into exact changes. A bot is an AI assistant in the Jarvis app. It has a job (who it is and how it always works), permissions, spending limits, and routines: work it repeats by itself, each with instructions and a schedule. You get its setup now and the user's wish. Another step rewrites a routine's instructions, so you only pass on what should be different in them.
@@ -63,10 +65,11 @@ Reply with JSON only, with just the keys the wish needs. {} when nothing in it i
   - "feedback": a list of everything that should be different in what it does or in its result, one entry for each wish, in the user's words, also when the job changes for the same reason. Never days, times or permissions: being allowed to send emails is not a change to a routine.
   - "days": the complete new list, such as ["mon", "tue"]. Weekdays are mon to fri.
   - "time": the new time, 24-hour HH:MM.
+  - "email": when it should start because an email arrives, instead of at a time: {"from": [addresses or domains the user gave], "subject": [phrases in the subject], "words": [phrases anywhere in it]}. The complete new lists. Then leave out days and time.
   - "skip_dates": days off, YYYY-MM-DD. Only dates the user gave, never a holiday's name.
   - "on": true to turn it on, false to turn it off. Only when the user says to start or stop it, never because another part changes. When they say to start the bot and it isn't paused, turn on its routines that are off.
   - "new_name": only when the user wants another name.
-- "add": a list of new routines, only when the user wants extra work on a schedule beside what it does now: {"name", "instructions": what to do in one run, complete enough to follow without this conversation, "days": all seven unless the user named some, "time"}
+- "add": a list of new routines, only when the user wants extra work on a schedule beside what it does now: {"name", "instructions": what to do in one run, complete enough to follow without this conversation, "days": all seven unless the user named some, "time"}, or with "email", as above, in place of days and time
 - "holidays": true when the user wants days off for holidays they only named, such as Diwali or market holidays.
 - "cannot": wishes that none of these can carry out, a few words each, such as deleting the bot.
 
@@ -80,8 +83,11 @@ The same bot, and the wish: "be more fun when you talk to me"
 """.replace("PERMISSIONS", ", ".join(f"{a.id} ({a.label.lower()})" for a in policy_rules.ACTIONS))
 
 
-def when(days: list[int] | None, at_time: str | None, skip: list[str] | None = None) -> str:
+def when(days: list[int] | None, at_time: str | None, skip: list[str] | None = None, trigger: dict | None = None) -> str:
     """For the user, e.g. "Weekdays at 9:30 am"."""
+    if trigger:
+        text = describe(trigger)
+        return text[0].upper() + text[1:]
     if not days or not at_time:
         return "Only when you ask"
     days = sorted(days)
@@ -182,6 +188,11 @@ class BotChat:
         if made.cannot:
             idea = f" Suggest this instead: {made.instead}" if made.instead else ""
             raise NotPossible(f"A bot can't do this. Tell the user why: {made.cannot}{idea}")
+        if vague := next((r for r in made.routines if r.unfinished), None):
+            raise NotPossible(
+                f"Nothing is made yet. {WHICH_EMAILS.format(name=vague.name)} When they reply, call create_bot again with the same description "
+                "and their reply in answers."
+            )
         first = made.setup + [
             f"Add the {r.holidays} holidays to the schedule of “{r.name}”, on the bot’s page, or it runs on them too." for r in made.routines if r.holidays
         ]
@@ -190,7 +201,7 @@ class BotChat:
         return {
             "name": made.name,
             "job": made.job,
-            **{f"Routine “{r.name}”": f"{when(r.days, r.time)}\n{r.instructions}" for r in made.routines},
+            **{f"Routine “{r.name}”": f"{when(r.days, r.time, trigger=r.trigger)}\n{r.instructions}" for r in made.routines},
             "by_itself": may[policy_rules.ALLOW],
             "after_asking_you": may[policy_rules.ASK],
             "never": may[policy_rules.NEVER],
@@ -201,7 +212,8 @@ class BotChat:
                 "name": made.name, "job": made.job, "color": COLOR, "rules": made.rules,
                 "daily_limit_inr": made.daily_limit_inr, "run_limit_inr": made.run_limit_inr,
                 "routines": [
-                    {"name": r.name, "instructions": r.instructions, "days": r.days or None, "at_time": r.time or None} for r in made.routines
+                    {"name": r.name, "instructions": r.instructions, "days": r.days or None, "at_time": r.time or None, "trigger": r.trigger}
+                    for r in made.routines
                 ],
             },
         }
@@ -212,8 +224,8 @@ class BotChat:
             bot = await build(self._bots, self._skills, user_id, **plan)
         except (BotUnavailable, SkillError, ValueError) as exc:
             return f"I couldn’t create it. {exc}", None
-        timed = any(r["days"] for r in plan["routines"])
-        nxt = "Its schedule is off. Open it in Bots to try it, then turn it on." if timed else "Open it in Bots to give it work or chat with it."
+        timed = any(r["days"] or r.get("trigger") for r in plan["routines"])
+        nxt = "Its routine is off. Open it in Bots to try it, then turn it on." if timed else "Open it in Bots to give it work or chat with it."
         return f"“{bot['name']}” is ready. {nxt}", bot["id"]
 
     # ---------- changing one ----------
@@ -276,7 +288,7 @@ class BotChat:
                     changes.append(change)
         if "job" not in fields and (job := _same_number(bot.job, changes)) != bot.job:
             fields["job"], shown["job"] = job, _both(bot.job, job)
-        added = self._added(data.get("add"), skills, wish, shown)
+        added = self._added(data.get("add"), skills, wish, shown, notes)
         cannot = _lines(data.get("cannot"), 120, 4)
         notes += [NO_DELETE if _DELETE.search(w) else f"I can’t do this from a chat: {w}." for w in cannot]
         if not cannot and _DELETE.search(wish) and not (fields or rules or changes or added):
@@ -386,13 +398,22 @@ class BotChat:
                 if made.steps != skill.steps:
                     new["steps"] = made.steps
                     shown[f"Steps of “{skill.name}”"] = _both("; ".join(skill.steps), "; ".join(made.steps))
-        self._schedule(raw, skill, today, bool(re.search(r"\d", wish)), new, shown, notes)  # without a number, the date is a guess
+        if (trigger := _email(raw.get("email"), wish)) and not (raw.get("days") or raw.get("time")):
+            if not (trigger["from"] or trigger["subject"] or trigger["words"]):
+                notes.append(WHICH_EMAILS.format(name=skill.name))
+            elif trigger != skill.trigger:
+                new["trigger"] = trigger
+                shown[f"When “{skill.name}” runs"] = _both(
+                    when(skill.days, skill.at_time, skill.skip, skill.trigger), when(None, None, trigger=trigger)
+                )
+        else:
+            self._schedule(raw, skill, today, bool(re.search(r"\d", wish)), new, shown, notes)  # without a number, the date is a guess
         if isinstance(on := raw.get("on"), bool) and on == skill.paused and (not on or _START.search(wish)):  # models turn things on unasked
-            if skill.is_routine or "days" in new:
+            if skill.is_routine or "days" in new or "trigger" in new:
                 new["paused"], shown[f"“{skill.name}” is"] = not on, _both("off" if on else "on", "on" if on else "off")
-        elif "days" in new and not skill.is_routine:  # like a new routine: tried first, then turned on
+        elif ("days" in new or "trigger" in new) and not skill.is_routine:  # like a new routine: tried first, then turned on
             new["paused"] = True
-            notes.append(f"The schedule of “{skill.name}” is off until you turn it on.")
+            notes.append(f"“{skill.name}” is off until you turn it on.")
         return {"id": skill.id, "name": skill.name, "new": new, "was": {k: getattr(skill, k) for k in new}} if new else None
 
     @staticmethod
@@ -412,20 +433,23 @@ class BotChat:
         time = f"{int(clock[1]):02d}:{clock[2]}" if clock else skill.at_time or "09:00"
         if (days, time, skip) != (skill.days, skill.at_time, skill.skip):
             new |= {"days": days, "at_time": time, "skip": skip}
-            shown[f"When “{skill.name}” runs"] = _both(when(skill.days, skill.at_time, skill.skip), when(days, time, skip))
+            shown[f"When “{skill.name}” runs"] = _both(when(skill.days, skill.at_time, skill.skip, skill.trigger), when(days, time, skip))
 
     @staticmethod
-    def _added(raw: object, skills: list[Skill], wish: str, shown: dict) -> list[dict]:
+    def _added(raw: object, skills: list[Skill], wish: str, shown: dict, notes: list[str]) -> list[dict]:
         taken = {s.name.casefold() for s in skills}
         added = []
-        for r in filter(None, map(_routine, raw if isinstance(raw, list) else [])):
+        for r in filter(None, (_routine(x, wish) for x in (raw if isinstance(raw, list) else []))):
             made_up = any(a.rstrip(".,;:") not in wish for a in _ADDRESS.findall(r.instructions))
             if made_up or r.name.casefold() in taken or len(added) == MAX_ROUTINES:
                 continue
+            if r.unfinished:
+                notes.append(WHICH_EMAILS.format(name=r.name))
+                continue
             taken.add(r.name.casefold())
-            added.append({"name": r.name, "instructions": r.instructions, "days": r.days or None, "at_time": r.time or None})
-            off = ". It’s off until you turn it on" if r.days else ""
-            shown[f"New routine “{r.name}”"] = f"{when(r.days, r.time)}{off}\n{r.instructions}"
+            added.append({"name": r.name, "instructions": r.instructions, "days": r.days or None, "at_time": r.time or None, "trigger": r.trigger})
+            off = ". It’s off until you turn it on" if r.days or r.trigger else ""
+            shown[f"New routine “{r.name}”"] = f"{when(r.days, r.time, trigger=r.trigger)}{off}\n{r.instructions}"
         return added
 
     async def change(self, user_id: str, plan: dict) -> tuple[str, str | None]:

@@ -32,6 +32,7 @@ from jarvis_ai.reminders.repository import RemindersRepository
 from jarvis_ai.skills import Skills, skills_store
 from jarvis_ai.tasks import TASK_JOB_KIND, JobDispatcher, ReplyWatcher, TaskRunHandler, TaskService, build_task_runner
 from jarvis_ai.tasks.repository import TasksRepository
+from jarvis_ai.triggers.watcher import TriggerWatcher
 from jarvis_ai.user_settings.repository import UserSettingsRepository
 from jarvis_ai.web import build_web
 
@@ -65,7 +66,8 @@ async def _loop() -> None:
     conversations = ConversationsRepository(pool)
     bots = build_bots(settings, pool)
     skills = Skills(
-        skills_store(pool), bots=bots, billing=billing, user_settings=user_settings, notifier=stack.notifier
+        skills_store(pool), bots=bots, billing=billing, user_settings=user_settings, notifier=stack.notifier,
+        google=google,
     )
     task_handlers = _task_handlers(
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
@@ -78,6 +80,7 @@ async def _loop() -> None:
         dispatch=JobDispatcher(stack.jobs),
         notifier=stack.notifier,
     )
+    triggers = TriggerWatcher(skills_store(pool), skills=skills, bots=bots, sources=skills.sources)
     # Tasks can take minutes, so they run beside the quick jobs instead of holding up reminders.
     lane = TaskLane(
         stack.jobs,
@@ -113,6 +116,7 @@ async def _loop() -> None:
                 await enqueue_unembedded(memory, stack.jobs)
                 if skills.tasks is not None:
                     await skills.fire_due()
+                    triggers.poke()
                 await lane.fill()
                 watcher.poke()
                 claimed = await run_once(
@@ -130,6 +134,7 @@ async def _loop() -> None:
     finally:
         await lane.stop()
         await watcher.stop()
+        await triggers.stop()
         if browsers is not None:
             await browsers.aclose()
         if stack.telegram_client is not None:

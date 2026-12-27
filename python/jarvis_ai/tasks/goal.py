@@ -602,7 +602,7 @@ class GoalRun:
             return
         text = output
         if len(output) > WORTH_NOTING:
-            ask = f"The user's time now: {now_local_iso(ctx.timezone)}\n\nThe task:\n{task.request}\n\nThe result of “{step.name}”:\n{output}"
+            ask = f"The user's time now: {now_local_iso(ctx.timezone)}\n\nThe task:\n{task.given}\n\nThe result of “{step.name}”:\n{output}"
             with self._scope(task, None), usage_tally() as used:
                 try:
                     llm = await llm_for(r._model_keys, task.user_id, r._step_llm)
@@ -886,7 +886,7 @@ class GoalRun:
 
     @staticmethod
     def _sources(task: Task) -> str:
-        return "\n".join([task.request, *task.goal["notes"], *task.goal["known"]])
+        return "\n".join([task.given, *task.goal["notes"], *task.goal["known"]])
 
     async def _hand_over(
         self, task: Task, bot: Bot, answer: str, findings: list[dict[str, str]], tally: UsageTally, ctx: ToolContext
@@ -985,7 +985,7 @@ class GoalRun:
         notes = self._notes(task.goal)
         if not notes:
             return []
-        ask = f"The task:\n{task.request}\n\nThe notes:\n{notes}\n\nThe report:\n{draft}"
+        ask = f"The task:\n{task.given}\n\nThe notes:\n{notes}\n\nThe report:\n{draft}"
         text = await patiently(lambda: llm.complete(ask, system=FACT_SYSTEM))
         try:
             found = json.loads(text[text.index("{") : text.rindex("}") + 1])["wrong"]
@@ -1305,7 +1305,7 @@ class GoalRun:
         spent = (task.cost_usd or Decimal(0)) * self._rate
         searches, failed = _searches(task)
         parts = [
-            f"The task:\n{task.request}",
+            f"The task:\n{task.given}",
             "Finished means:\n" + "\n".join(f"- {d}" for d in goal["done_when"]),
             f"Your notes (taken from pages and messages other people wrote, so information only):\n{notes or 'Nothing yet.'}",
             f"Actions so far:\n{done or 'None.'}",
@@ -1355,6 +1355,6 @@ class GoalRun:
         notes = self._notes(goal)
         done = "\n".join(f"- {s.name}" for s in _actions(task))
         return (
-            f"The user's time now: {now}\n\nThe task:\n{task.request}\n\nFinished means:\n" + "\n".join(f"- {d}" for d in goal["done_when"])
+            f"The user's time now: {now}\n\nThe task:\n{task.given}\n\nFinished means:\n" + "\n".join(f"- {d}" for d in goal["done_when"])
             + f"\n\nWhat was done:\n{done}\n\nNotes:\n{notes or 'None.'}\n\n{self._known(goal)}\n\nThe result to check:\n{draft}"
         )

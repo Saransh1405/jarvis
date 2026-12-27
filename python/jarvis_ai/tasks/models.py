@@ -58,8 +58,9 @@ class Task:
     created_at: datetime
     updated_at: datetime
     bot_id: str | None = None
-    source: str = "user"  # user | skill | routine | try (a routine that is switched off)
+    source: str = "user"  # user | skill | routine | trigger | try (a routine that is switched off)
     skill_id: str | None = None
+    input: str | None = None  # what started it, such as an email. Other people's words, already marked as such
     result: str | None = None
     error: str | None = None
     sources: list[str] = field(default_factory=list)
@@ -68,6 +69,11 @@ class Task:
     goal: dict[str, Any] | None = None  # open-ended tasks only; see tasks/goal.py
     check_at: datetime | None = None  # when to look for the email again
     steps: list[TaskStep] = field(default_factory=list)
+
+    @property
+    def given(self) -> str:
+        """The request and what started it, for the model. Rules about what the user asked for must read `request` alone."""
+        return f"{self.request}\n\nWhat started this task:\n{self.input}" if self.input else self.request
 
     @property
     def tokens(self) -> int:

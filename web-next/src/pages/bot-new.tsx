@@ -4,9 +4,9 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { BotFieldset, RuleList } from "@/components/app/bot-form";
-import { Field, SwitchRow } from "@/components/app/field";
+import { Field } from "@/components/app/field";
 import { Page, Section } from "@/components/app/page";
-import { ScheduleFields } from "@/components/app/routine-form";
+import { WhenFields, whenProblem } from "@/components/app/routine-form";
 import { BotAvatar } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { BOT_COLORS, RULES } from "@/data/constants";
 import { buildBot, draftBot, useNeed, useStore, type BotFields } from "@/data/store";
 import type { BotRule, BotSetup, Resource } from "@/data/types";
-import { scheduleText } from "@/lib/format";
+import { startText } from "@/lib/format";
 
 const IDEAS = [
   ["Watch prices", "Check the price of the Nimbus 13 laptop every morning and tell me when it drops below ₹65,000."],
@@ -26,7 +26,7 @@ const MAX_ROUTINES = 3;
 
 type RoutineDraft = BotSetup["routines"][number] & { key: number };
 type Draft = Pick<BotSetup, "limits" | "setup"> & { fields: BotFields; rules: BotRule[]; routines: RoutineDraft[]; byHand: boolean };
-const blankRoutine = (key: number): RoutineDraft => ({ key, name: "", instructions: "", schedule: { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] }, holidays: "" });
+const blankRoutine = (key: number): RoutineDraft => ({ key, name: "", instructions: "", schedule: { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] }, trigger: null, holidays: "" });
 
 const NEED: Resource[] = ["bots"];
 const APPS: Resource[] = ["connections"]; // not waited for: without them the bot starts with no apps
@@ -109,9 +109,9 @@ function Review({ d, setD, back, done }: { d: Draft; setD: (d: Draft) => void; b
   const navigate = useNavigate();
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
-  const timed = d.routines.filter((r) => r.schedule);
+  const timed = d.routines.filter((r) => r.schedule || r.trigger);
   const change = (key: number, patch: Partial<RoutineDraft>) => setD({ ...d, routines: d.routines.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
-  const problems = (r: RoutineDraft) => ({ name: r.name.trim() ? "" : "Give it a name.", instructions: r.instructions.trim() ? "" : "Say what it should do.", days: r.schedule?.days.length === 0 ? "Pick at least one day." : "" });
+  const problems = (r: RoutineDraft) => ({ name: r.name.trim() ? "" : "Give it a name.", instructions: r.instructions.trim() ? "" : "Say what it should do.", when: whenProblem(r) });
   const noName = d.fields.name.trim() ? "" : "Give the bot a name.";
 
   async function create(e: FormEvent) {
@@ -122,7 +122,7 @@ function Review({ d, setD, back, done }: { d: Draft; setD: (d: Draft) => void; b
     setBusy(true);
     const bot = await buildBot({
       ...d.fields, name: d.fields.name.trim(), job: d.fields.job.trim(), rules: Object.fromEntries(d.rules.map((r) => [r.id, r.choice])),
-      routines: d.routines.map((r) => ({ name: r.name.trim(), instructions: r.instructions.trim(), schedule: r.schedule })),
+      routines: d.routines.map((r) => ({ name: r.name.trim(), instructions: r.instructions.trim(), schedule: r.schedule, trigger: r.trigger })),
     });
     setBusy(false);
     if (!bot) return;
@@ -132,7 +132,7 @@ function Review({ d, setD, back, done }: { d: Draft; setD: (d: Draft) => void; b
 
   return (
     <form noValidate onSubmit={(e) => void create(e)} className="space-y-10">
-      <div className="flex items-center gap-4 rounded-xl bg-muted p-5"><BotAvatar bot={{ ...d.fields, paused: false }} size="lg" /><div className="min-w-0"><p className="truncate text-lg font-semibold">{d.fields.name || "Unnamed bot"}</p><p className="text-muted-foreground">{timed.length && timed.every((r) => r.schedule!.days.length) ? timed.map((r) => scheduleText(r.schedule!)).join(". ") : "Works when you ask it to"}</p></div><Button type="button" variant="ghost" size="sm" className="ml-auto" disabled={busy} onClick={back}><Pencil />Start over</Button></div>
+      <div className="flex items-center gap-4 rounded-xl bg-muted p-5"><BotAvatar bot={{ ...d.fields, paused: false }} size="lg" /><div className="min-w-0"><p className="truncate text-lg font-semibold">{d.fields.name || "Unnamed bot"}</p><p className="text-muted-foreground">{timed.length && timed.every((r) => !whenProblem(r)) ? timed.map(startText).join(". ") : "Works when you ask it to"}</p></div><Button type="button" variant="ghost" size="sm" className="ml-auto" disabled={busy} onClick={back}><Pencil />Start over</Button></div>
       {d.setup.length > 0 && (
         <div className="rounded-xl bg-attention-soft p-5"><h2 className="text-base font-semibold">Before it can work</h2><ul className="mt-2 list-disc space-y-1 pl-5">{d.setup.map((s) => <li key={s}>{s}{s.includes(" in Apps") && <> <Link to="/apps" target="_blank" className="font-medium text-link hover:underline">Open Apps</Link></>}</li>)}</ul></div>
       )}
@@ -141,15 +141,14 @@ function Review({ d, setD, back, done }: { d: Draft; setD: (d: Draft) => void; b
       <Section title="What it does by itself" note="Saved as routines, which start off. Turn them on when you like the result.">
         <div className="space-y-4">
           {d.routines.map((r, i) => {
-            const errors = tried ? problems(r) : { name: "", instructions: "", days: "" };
+            const errors = tried ? problems(r) : { name: "", instructions: "", when: "" };
             return (
               <div key={r.key} role="group" aria-label={r.name || `Routine ${i + 1}`} className="rounded-lg border">
                 <div className="space-y-5 p-4 sm:p-5">
                   <Field label="Name" error={errors.name}>{(p) => <Input {...p} maxLength={80} value={r.name} onChange={(e) => change(r.key, { name: e.target.value })} />}</Field>
                   <Field label="What to do each time" error={errors.instructions}>{(p) => <Textarea {...p} rows={4} className="min-h-28" maxLength={4000} value={r.instructions} onChange={(e) => change(r.key, { instructions: e.target.value })} />}</Field>
                 </div>
-                <div className="border-t"><SwitchRow label="Run on a schedule" hint="Turn off to start it by hand." checked={r.schedule !== null} onChange={(on) => change(r.key, { schedule: on ? blankRoutine(0).schedule : null })} /></div>
-                {r.schedule && <div className="space-y-5 border-t p-4 sm:p-5"><ScheduleFields value={r.schedule} onChange={(schedule) => change(r.key, { schedule })} error={errors.days} holidays={r.holidays} /></div>}
+                <div className="space-y-5 border-t p-4 sm:p-5"><WhenFields value={r} onChange={(w) => change(r.key, w)} error={errors.when} holidays={r.holidays} /></div>
                 <div className="border-t p-2"><Button type="button" variant="ghost" size="sm" onClick={() => setD({ ...d, routines: d.routines.filter((x) => x.key !== r.key) })}><X />Remove this routine</Button></div>
               </div>
             );

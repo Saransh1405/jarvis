@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { findDaysOff, type Schedule } from "../lib/api";
+import { findDaysOff, type Schedule, type Trigger } from "../lib/api";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -10,22 +10,37 @@ const clock = (time: string) => {
 const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
 const dayOff = (d: string) => `${new Date(`${d.slice(0, 10)}T12:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}${d.slice(10)}`;
 
-export function scheduleText({ days, time, skip }: Schedule): string {
+function scheduleText({ days, time, skip }: Schedule): string {
   const key = [...days].sort().join("");
   const which = key === "0123456" ? "Every day" : key === "01234" ? "Every weekday" : key === "56" ? "Weekends" : [...days].sort().map((d) => DAYS[d]).join(", ");
   const off = skip.filter((d) => d.slice(0, 10) >= today()).length;
   return `${which}, ${clock(time)}${off ? `, except ${off} day${off === 1 ? "" : "s"} off` : ""}`;
 }
 
-/** When a skill runs: only when asked (null), or on chosen days at one time. holidays = whose days off to offer looking up. */
-export function ScheduleFields({ value, onChange, holidays = "" }: { value: Schedule | null; onChange: (s: Schedule | null) => void; holidays?: string }) {
+/** Such as: When an email arrives from acme.com, with “invoice” in the subject */
+function triggerText({ from, subject, words }: Trigger): string {
+  const any = (list: string[]) => list.map((w) => `“${w}”`).join(" or ");
+  return ["When an email arrives", from.length && ` from ${from.join(" or ")}`, subject.length && ` with ${any(subject)} in the subject`, words.length && `${subject.length ? " and" : ""} with ${any(words)} in it`].filter(Boolean).join("");
+}
+
+type When = { schedule: Schedule | null; trigger: Trigger | null };
+export const startText = ({ schedule, trigger }: When) => (schedule ? scheduleText(schedule) : trigger ? triggerText(trigger) : "Only when you ask");
+export const byItself = ({ schedule, trigger }: When) => schedule !== null || trigger !== null;
+/** Whether there is something left to fill in. */
+export const unfinished = ({ schedule, trigger }: When) => schedule?.days.length === 0 || (trigger !== null && !(trigger.from.length || trigger.subject.length || trigger.words.length));
+
+/** What starts it: only the user, chosen days at one time, or an email. holidays = whose days off to offer looking up. */
+export function ScheduleFields({ value: { schedule: value, trigger }, onChange: change, holidays = "" }: { value: When; onChange: (w: When) => void; holidays?: string }) {
+  const onChange = (schedule: Schedule) => change({ schedule, trigger: null });
+  const listen = (part: Partial<Trigger>) => change({ schedule: null, trigger: { ...NO_EMAILS, ...trigger, ...part } });
   return (
     <>
       <label>
         <span className="lbl">When</span>
-        <select className="field" value={value ? "yes" : "no"} onChange={(e) => onChange(e.target.value === "yes" ? { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] } : null)}>
+        <select className="field" value={value ? "yes" : trigger ? "email" : "no"} onChange={(e) => (e.target.value === "email" ? listen({}) : change({ schedule: e.target.value === "yes" ? { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] } : null, trigger: null }))}>
           <option value="no">Only when I ask</option>
           <option value="yes">On a schedule</option>
+          <option value="email">When an email arrives</option>
         </select>
       </label>
       {value && (
@@ -42,7 +57,28 @@ export function ScheduleFields({ value, onChange, holidays = "" }: { value: Sche
           <DaysOff skip={value.skip} setSkip={(skip) => onChange({ ...value, skip })} holidays={holidays} />
         </>
       )}
+      {trigger && (
+        <>
+          <ListInput label="From, separated by commas" placeholder="asha@example.com, example.com" value={trigger.from} onChange={(from) => listen({ from })} />
+          <ListInput label="Subject has, separated by commas" placeholder="invoice, payment due" value={trigger.subject} onChange={(subject) => listen({ subject })} />
+          <ListInput label="Email mentions, separated by commas" placeholder="refund" value={trigger.words} onChange={(words) => listen({ words })} />
+          <p className="muted small">Fill in at least one. An email must fit every box you fill in. The bot is shown each one, and works on up to 10 an hour. Each counts as one of your tasks for the day.</p>
+        </>
+      )}
     </>
+  );
+}
+
+const NO_EMAILS: Trigger = { kind: "email", from: [], subject: [], words: [] };
+
+/** Keeps what you type as it is, commas included, and hands on the list. */
+function ListInput({ label, placeholder, value, onChange }: { label: string; placeholder: string; value: string[]; onChange: (list: string[]) => void }) {
+  const [text, setText] = useState(value.join(", "));
+  return (
+    <label>
+      <span className="lbl">{label}</span>
+      <input className="field" autoCapitalize="none" placeholder={placeholder} value={text} onChange={(e) => { setText(e.target.value); onChange(e.target.value.split(",").map((x) => x.trim()).filter(Boolean)); }} />
+    </label>
   );
 }
 

@@ -88,13 +88,14 @@ class TaskService:
         title: str | None = None,
         steps: list[StepSpec] | None = None,
         skill_id: str | None = None,
+        input: str | None = None,
     ) -> Task:
-        """With steps, the planning call is skipped."""
+        """With steps, the planning call is skipped. input = what started it, see Task."""
         text = request.strip()
         scope = await self._check_bot(user_id, bot_id)
         await self._count(user_id, "task")
         task = await self.store.create(
-            user_id, title or short_title(text), text, bot_id=scope, source=source, skill_id=skill_id
+            user_id, title or short_title(text), text, bot_id=scope, source=source, skill_id=skill_id, input=input
         )
         if steps:
             await self.store.add_steps(task.id, steps)

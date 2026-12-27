@@ -193,11 +193,12 @@ function nextRun(schedule: Skill["schedule"], paused: boolean): string | null {
   return null;
 }
 const skill = (id: string, name: string, instructions: string, more: Partial<Skill>): Skill => {
-  const s = { id, name, instructions, bot_id: null, steps: [], schedule: null, paused: false, next_run_at: null, last_run_at: null, last_task_id: null, last_error: null, runs: 0, ...more };
+  const s = { id, name, instructions, bot_id: null, steps: [], schedule: null, trigger: null, paused: false, next_run_at: null, last_run_at: null, last_task_id: null, last_error: null, runs: 0, ...more };
   return { ...s, next_run_at: nextRun(s.schedule, s.paused) };
 };
 let skills: Skill[] = [
   skill("sk-bills", "Bills due this week", "Find bills in my email that are due in the next 7 days. List each one with its amount and date.", { steps: ["Search mail for bills", "List the due dates"], schedule: { days: [0], time: "09:00", skip: [] }, runs: 6, last_run_at: ago(DAY + 60 * MIN), last_task_id: "bills" }),
+  skill("sk-orders", "Answer order emails", "Read the email. If it is an order, write a short reply that thanks them and repeats what they ordered.", { bot_id: "inbox", trigger: { kind: "email", from: ["acme.example.com"], subject: ["order"], words: [] } }),
   skill("sk-inbox", "Sum up unread email", "Read my unread email and tell me what matters, in at most 8 lines.", { bot_id: "inbox", schedule: { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] }, runs: 14, last_run_at: ago(2 * DAY), last_error: "Skipped, because its bot is paused." }),
   skill("sk-launch", "Launch checklist", "Go through the launch checklist and tell me what is still open and who owns it.", { bot_id: "launch", runs: 3, last_run_at: ago(3 * DAY) }),
 ];
@@ -301,11 +302,11 @@ const ask = (tool_name: string, args: Record<string, unknown>): PendingAction =>
   return action;
 };
 
-type NewBot = Partial<Omit<Bot, "rules">> & { rules: Record<string, BotRule["choice"]>; routines: Pick<Skill, "name" | "instructions" | "schedule">[] };
+type NewBot = Partial<Omit<Bot, "rules">> & { rules: Record<string, BotRule["choice"]>; routines: (Pick<Skill, "name" | "instructions" | "schedule"> & Partial<Pick<Skill, "trigger">>)[] };
 function makeBot({ rules, routines, ...fields }: NewBot): Bot {
   const made = { is_main: false, paused: false, spent_today_inr: 0, unpriced_calls: 0, ...fields, rules: withRules(RULES, rules), id: newId("bot") } as Bot;
   bots = [...bots, made];
-  skills = [...skills, ...routines.map((r) => ({ ...skill(newId("skill"), r.name, r.instructions, { schedule: r.schedule, bot_id: made.id }), paused: !!r.schedule, next_run_at: null }))];
+  skills = [...skills, ...routines.map((r) => ({ ...skill(newId("skill"), r.name, r.instructions, { schedule: r.schedule, trigger: r.trigger ?? null, bot_id: made.id }), paused: !!(r.schedule || r.trigger), next_run_at: null }))];
   return made;
 }
 function newsBot(): PendingAction {
@@ -450,7 +451,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       const wanted = asked.get(id ?? "");
       if (yes && wanted?.tool_name === "create_bot") {
         const made = makeBot(wanted.arguments.plan as NewBot);
-        return json({ message: `“${made.name}” is ready. Its schedule is off. Open it in Bots to try it, then turn it on.`, conversation_id: "", bot_id: made.id, pending_action: null });
+        return json({ message: `“${made.name}” is ready. Its routine is off. Open it in Bots to try it, then turn it on.`, conversation_id: "", bot_id: made.id, pending_action: null });
       }
       const owner = tasks.find((t) => t.pending_action?.action_id === id);
       if (owner) {
@@ -596,20 +597,21 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         used.tasks += 1;
         const names = old.steps.length ? old.steps : ["Plan the steps", "Do the work"];
         const made = task(newId("task"), old.name, "running", ago(0), names.map((n, i) => step(n, i || old.steps.length ? "small" : "big", 600, i ? "pending" : "running")),
-          { request: old.instructions, sources: ["Your skill"], bot_id: old.bot_id, source: old.schedule && old.paused ? "try" : "skill", skill_id: old.id });
+          { request: old.instructions, sources: ["Your skill"], bot_id: old.bot_id, source: (old.schedule || old.trigger) && old.paused ? "try" : "skill", skill_id: old.id,
+            input: old.trigger && "From: Asha <asha@acme.example.com>\nSubject: New order\n\nHi, please send two oak chairs to our Pune office.\n\nThanks,\nAsha" });
         tasks = [made, ...tasks];
         skills = skills.map((s) => (s.id === id ? { ...s, runs: s.runs + 1, last_run_at: ago(0), last_task_id: made.id, last_error: null } : s));
         return json(made, 201);
       }
       const next = { ...(old ?? skill(newId("skill"), "", "", {})), ...body, ...(body.bot_id !== undefined && { bot_id: scopeOf(body.bot_id) }) } as Skill;
       if (skills.some((s) => s.id !== next.id && s.bot_id === next.bot_id && s.name.toLowerCase() === next.name.toLowerCase())) return fail(409, `This bot already has a skill called “${next.name}”.`);
-      const isOn = (s: Skill) => !!s.schedule && !s.paused;
+      const isOn = (s: Skill) => !!(s.schedule || s.trigger) && !s.paused;
       const room = billing();
       const allowed = PLANS.find((p) => p.id === (room.own_key_needed ? "free" : plan))!;
       if (isOn(next) && !(old && isOn(old)) && skills.filter((s) => s.id !== next.id && isOn(s)).length >= allowed.routines) {
         return fail(402, `The ${allowed.name} plan runs up to ${allowed.routines} routines at a time. Pause one, or change plan in Settings, Plans.`);
       }
-      if (!next.schedule) next.paused = false;
+      if (!next.schedule && !next.trigger) next.paused = false;
       next.next_run_at = nextRun(next.schedule, next.paused);
       skills = old ? skills.map((s) => (s.id === id ? next : s)) : [...skills, next];
       return json(next, old ? 200 : 201);

@@ -7,7 +7,7 @@ import {
 import { useAuth } from "../lib/auth";
 import { when } from "../lib/format";
 import { SkillForm } from "../pages/Skills";
-import { scheduleText } from "./Schedule";
+import { byItself, startText } from "./Schedule";
 import TaskAsk from "./TaskAsk";
 import { Chip, Loading, Report } from "./ui";
 
@@ -25,7 +25,7 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
   const [lost, setLost] = useState(0); // counts dropped connections, to follow the task again
   const taskId = task?.id ?? skill.last_task_id;
   const working = task ? isTaskWorking(task.status) : false;
-  const off = skill.schedule !== null && skill.paused;
+  const off = byItself(skill) && skill.paused;
 
   const first = useRef(skill.last_task_id);
   useEffect(() => {
@@ -92,9 +92,9 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
       <div className="between" style={{ alignItems: "flex-start" }}>
         <div style={{ minWidth: 0, flex: 1 }}>
           <h2 style={{ overflowWrap: "anywhere" }}>{skill.name}</h2>
-          <p className="muted">{skill.schedule ? scheduleText(skill.schedule) : "Only when you ask"}{skill.next_run_at && !bot.paused ? `. Next: ${when(skill.next_run_at)}` : ""}</p>
+          <p className="muted">{startText(skill)}{skill.next_run_at && !bot.paused ? `. Next: ${when(skill.next_run_at)}` : ""}</p>
         </div>
-        {skill.schedule && <Chip tone={skill.paused ? "sleep" : "done"}>{skill.paused ? "Off" : "On"}</Chip>}
+        {byItself(skill) && <Chip tone={skill.paused ? "sleep" : "done"}>{skill.paused ? "Off" : "On"}</Chip>}
       </div>
 
       {editing ? (
@@ -111,7 +111,7 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
         <details>
           <summary style={{ cursor: "pointer", lineHeight: "44px" }}>What it does each time</summary>
           <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{skill.instructions}</p>
-          <button className="btn quiet" style={{ marginTop: 12 }} onClick={() => setEditing(true)}>Edit it or its schedule</button>
+          <button className="btn quiet" style={{ marginTop: 12 }} onClick={() => setEditing(true)}>Edit it or what starts it</button>
         </details>
       )}
       {skill.last_error && !working && <p className="small" style={{ overflowWrap: "anywhere" }}>{skill.last_error}</p>}
@@ -145,7 +145,7 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
           </div>
         </div>
       )}
-      {!task && !loading && <p>{skill.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>}
+      {!task && !loading && <p>{skill.trigger ? "Try it on the newest email that fits. The result shows up here." : skill.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>}
 
       {tried && !working && !offer && !editing && (
         <form onSubmit={ask} style={{ display: "grid", gap: 10 }}>
@@ -178,7 +178,7 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
           {off && tried && !changed && !working && <button className="btn go" disabled={busy !== ""} onClick={() => void turn(true)}>Turn it on</button>}
           {!working && task?.status !== "waiting" && <button className={tried && !changed ? "btn quiet" : "btn go"} disabled={busy !== "" || loading} onClick={() => void run("start", start)}>{busy === "start" ? "Starting…" : tried ? "Try again" : "Try it now"}</button>}
           {off && (!tried || changed || working) && <button className="btn quiet" disabled={busy !== ""} onClick={() => void turn(true)}>Turn it on</button>}
-          {skill.schedule && !skill.paused && <button className="btn quiet" disabled={busy !== ""} onClick={() => void turn(false)}>Turn it off</button>}
+          {byItself(skill) && !skill.paused && <button className="btn quiet" disabled={busy !== ""} onClick={() => void turn(false)}>Turn it off</button>}
         </div>
       )}
     </section>

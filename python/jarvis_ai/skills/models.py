@@ -1,9 +1,11 @@
-"""A skill: instructions a bot can follow again. With days and a time it is also a routine."""
+"""A skill: instructions a bot can follow again. With days and a time, or a trigger, it is also a routine."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
+from typing import Any
 
+from jarvis_ai.triggers import describe
 from jarvis_ai.user_settings.tz import resolve_zone
 
 DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -20,6 +22,9 @@ class Skill:
     days: list[int] | None = None  # 0 = Monday
     at_time: str | None = None  # HH:MM, the user's time
     skip: list[str] = field(default_factory=list)  # days it doesn't run: "2027-01-26 Republic Day"
+    trigger: dict[str, Any] | None = None  # what starts it instead of the clock; see triggers/
+    trigger_from: datetime | None = None
+    trigger_check_at: datetime | None = None
     paused: bool = False
     next_run_at: datetime | None = None
     last_run_at: datetime | None = None
@@ -30,13 +35,20 @@ class Skill:
     created_at: datetime | None = None
 
     @property
-    def is_routine(self) -> bool:
+    def is_scheduled(self) -> bool:
         return bool(self.days and self.at_time)
+
+    @property
+    def is_routine(self) -> bool:
+        """It runs by itself, unless it is paused."""
+        return self.is_scheduled or self.trigger is not None
 
     def when(self) -> str:
         """For the model, e.g. "mon, fri at 08:00"."""
         if not self.is_routine:
             return ""
+        if self.trigger is not None:
+            return describe(self.trigger) + (", paused" if self.paused else "")
         days = "every day" if len(self.days or []) == 7 else ", ".join(DAY_NAMES[d] for d in self.days or [])
         return f"{days} at {self.at_time}{', paused' if self.paused else ''}"
 

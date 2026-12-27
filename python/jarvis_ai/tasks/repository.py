@@ -14,7 +14,7 @@ _JSON_FIELDS = frozenset({"sources", "ask", "arguments", "goal"})
 
 _TASK_COLUMNS = """
     id::text, user_id, bot_id, title, request, source, status, result, error, sources,
-    created_at, updated_at, started_at, finished_at, skill_id, goal
+    created_at, updated_at, started_at, finished_at, skill_id, goal, input
 """
 _STEP_COLUMNS = """
     id::text, task_id::text, idx, name, model_tier, tool, arguments, status, output, calls,
@@ -51,6 +51,7 @@ def _task(row: asyncpg.Record, steps: list[TaskStep]) -> Task:
         request=row["request"],
         source=row["source"],
         skill_id=row["skill_id"],
+        input=row["input"],
         status=row["status"],
         result=row["result"],
         error=row["error"],
@@ -99,11 +100,12 @@ class TasksRepository:
         bot_id: str | None = None,
         source: str = "user",
         skill_id: str | None = None,
+        input: str | None = None,
     ) -> Task:
         row = await self._pool.fetchrow(
             f"""
-            INSERT INTO tasks (user_id, title, request, bot_id, source, skill_id)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO tasks (user_id, title, request, bot_id, source, skill_id, input)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             RETURNING {_TASK_COLUMNS}
             """,
             user_id,
@@ -112,6 +114,7 @@ class TasksRepository:
             bot_id,
             source,
             skill_id,
+            input,
         )
         assert row is not None
         return _task(row, [])

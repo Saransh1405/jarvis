@@ -65,7 +65,7 @@ export default function TaskPage() {
             <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground"><TaskBadge status={t.status} /><Link to={`/bots/${bot.id}`} className="flex items-center gap-2 hover:text-foreground"><BotAvatar bot={bot} size="sm" />{bot.name}</Link><span>Started {agoInline(t.created_at)}</span></div>
           </div>
           <div className="flex gap-2">
-            {active ? <Button variant="outline" onClick={stop}><Square />Stop</Button> : t.status === "done" ? <Button variant="outline" onClick={again}><RotateCcw />Run again</Button> : t.status === "failed" ? <Button onClick={() => void retryTask(t.id).then((ok) => ok && toast.success("Trying again from where it stopped"))}><RotateCcw />Try again</Button> : <Button variant="outline" onClick={again}><RotateCcw />Start again</Button>}
+            {active ? <Button variant="outline" onClick={stop}><Square />Stop</Button> : t.input && t.status !== "failed" ? null : t.status === "done" ? <Button variant="outline" onClick={again}><RotateCcw />Run again</Button> : t.status === "failed" ? <Button onClick={() => void retryTask(t.id).then((ok) => ok && toast.success("Trying again from where it stopped"))}><RotateCcw />Try again</Button> : <Button variant="outline" onClick={again}><RotateCcw />Start again</Button>}
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button variant="outline" size="icon" aria-label="More for this task"><Ellipsis /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -116,6 +116,7 @@ export default function TaskPage() {
 
         <div className="min-w-0 space-y-8">
           <Section title="You asked"><p className="[overflow-wrap:anywhere]">{t.request}</p>{routine && <p className="mt-2 text-muted-foreground">{t.scheduled ? "Started by your routine" : "Started from your routine"} <Link to="/routines" className="font-medium text-link hover:underline">{routine.name}</Link>.</p>}</Section>
+          {t.input && <Section title="What started it"><p className="max-h-80 overflow-y-auto rounded-lg bg-muted p-4 whitespace-pre-wrap [overflow-wrap:anywhere]" tabIndex={0} role="region" aria-label="What started it">{t.input}</p></Section>}
           {t.goal && <Section title="Finished when"><ul className="space-y-2">{t.goal.done_when.map((g) => <li key={g} className="flex gap-2.5"><Check className={cn("mt-0.5 size-4 shrink-0", t.status === "done" ? "text-success" : "text-input")} aria-label={t.status === "done" ? "Met" : "Not met yet"} />{g}</li>)}</ul></Section>}
           {t.sources.length > 0 && <Section title="What it used"><ul className="space-y-2">{t.sources.map((s) => <li key={s} className="flex gap-2.5 [overflow-wrap:anywhere]"><Link2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />{s}</li>)}</ul></Section>}
           <Section title="Cost">

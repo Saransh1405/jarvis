@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { findTask, improveRoutine, isWorking, pauseRoutine, retryTask, runRoutine, saveRoutine, stopTask, useFollowTask, useStore } from "@/data/store";
 import type { Bot, Improved, Routine, Task } from "@/data/types";
-import { agoInline, scheduleText, when } from "@/lib/format";
+import { agoInline, startText, when } from "@/lib/format";
 import { askWords, TaskAsk } from "./ask-card";
 import { Field } from "./field";
 import { RichText } from "./rich-text";
@@ -42,14 +42,15 @@ export function RoutineTry({ routine: r, bot, lead, onEdit }: { routine: Routine
   };
   const accept = () => during("save", async () => {
     const instructions = offer!.instructions.trim();
-    if (!(await saveRoutine({ name: r.name, instructions, steps: offer!.steps, schedule: r.schedule, bot_id: r.bot_id }, r.id))) return;
+    if (!(await saveRoutine({ name: r.name, instructions, steps: offer!.steps, schedule: r.schedule, trigger: r.trigger, bot_id: r.bot_id }, r.id))) return;
     setOffer(null);
     setFeedback("");
     await start(instructions);
   });
   const turn = (on: boolean) => during("turn", async () => { if (await pauseRoutine(r.id, !on)) toast.success(on ? `“${r.name}” is on` : `“${r.name}” is off`); });
 
-  const off = r.schedule !== null && r.paused;
+  const byItself = r.schedule !== null || r.trigger !== null;
+  const off = byItself && r.paused;
   const changed = seen !== r.instructions;
   const same = offer !== null && offer.instructions.trim() === r.instructions && offer.steps.join("\n") === r.steps.join("\n");
   const tried = task !== undefined && (task.status === "done" || Boolean(task.result));
@@ -61,8 +62,8 @@ export function RoutineTry({ routine: r, bot, lead, onEdit }: { routine: Routine
     <article aria-label={r.name} className="min-w-0 rounded-xl border bg-card">
       <header className="flex flex-wrap items-start gap-x-4 gap-y-2 p-5">
         <div className="min-w-0 flex-1 basis-48">
-          <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold [overflow-wrap:anywhere]">{r.name}{r.schedule && <span className="rounded-sm bg-secondary px-2 py-0.5 text-xs font-medium">{r.paused ? "Off" : "On"}</span>}</h3>
-          <p className="mt-0.5 text-muted-foreground">{r.schedule ? scheduleText(r.schedule) : "Started by you"}{!bot.paused && !r.paused && r.next_run_at && `. Next: ${when(r.next_run_at)}`}</p>
+          <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold [overflow-wrap:anywhere]">{r.name}{byItself && <span className="rounded-sm bg-secondary px-2 py-0.5 text-xs font-medium">{r.paused ? "Off" : "On"}</span>}</h3>
+          <p className="mt-0.5 text-muted-foreground">{startText(r) || "Started by you"}{!bot.paused && !r.paused && r.next_run_at && `. Next: ${when(r.next_run_at)}`}</p>
         </div>
         <Button size="sm" variant="ghost" onClick={onEdit}><Pencil />Edit</Button>
       </header>
@@ -70,7 +71,7 @@ export function RoutineTry({ routine: r, bot, lead, onEdit }: { routine: Routine
         <details className="group"><summary className="w-fit cursor-pointer rounded-sm font-medium text-link hover:underline">What it does each time</summary><p className="mt-2 whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{r.instructions}</p></details>
         {r.last_error && !working && <p className="text-muted-foreground [overflow-wrap:anywhere]">{r.last_error}</p>}
 
-        {!task && (looking ? <p className="text-muted-foreground" role="status">Loading the last result</p> : <p>{r.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>)}
+        {!task && (looking ? <p className="text-muted-foreground" role="status">Loading the last result</p> : <p>{r.trigger ? "Try it on the newest email that fits. The result shows up here." : r.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>)}
         {task && working && <div className="flex flex-wrap items-center gap-3"><AnimatedShinyText role="status" className="min-w-0 flex-1 basis-48 font-medium [overflow-wrap:anywhere]">{running?.name ?? "Getting started"}</AnimatedShinyText><Button size="sm" variant="outline" onClick={() => void stopTask(task.id).then((ok) => ok && toast.success("Stopped"))}><Square />Stop</Button></div>}
         {task?.pending_action && <div className="rounded-xl bg-attention-soft p-3"><h4 className="px-2 pt-1 pb-3 text-base font-semibold">{askWords(task.pending_action).title}</h4><TaskAsk task={task} botName={bot.name} /></div>}
         {task?.status === "watching" && <p>It’s waiting for an email reply. <Link to={`/tasks/${task.id}`} className="font-medium text-link hover:underline">See the task</Link></p>}
@@ -105,7 +106,7 @@ export function RoutineTry({ routine: r, bot, lead, onEdit }: { routine: Routine
             {ready && <Button variant={lead ? "default" : "outline"} disabled={busy !== ""} onClick={() => void turn(true)}>{spin("turn") || <Power />}Turn it on</Button>}
             {!working && !task?.pending_action && <Button variant={lead && !ready ? "default" : "outline"} disabled={busy !== "" || looking} onClick={() => void during("start", () => start(r.instructions))}>{spin("start") || (tried ? <RotateCcw /> : <Play />)}{tried ? "Try again" : "Try it now"}</Button>}
             {off && !ready && <Button variant="ghost" disabled={busy !== ""} onClick={() => void turn(true)}>{spin("turn")}Turn it on</Button>}
-            {r.schedule && !r.paused && <Button variant="ghost" disabled={busy !== ""} onClick={() => void turn(false)}>{spin("turn")}Turn it off</Button>}
+            {byItself && !r.paused && <Button variant="ghost" disabled={busy !== ""} onClick={() => void turn(false)}>{spin("turn")}Turn it off</Button>}
           </div>
         )}
       </div>

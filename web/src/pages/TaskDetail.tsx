@@ -118,8 +118,14 @@ export default function TaskDetail() {
       </div>
       <p className="muted" style={{ marginTop: 10 }}>
         {when(t.created_at)}
-        {t.skill_id ? <> · from a <Link to="/skills">{t.source === "routine" ? "routine" : "skill"}</Link></> : t.title !== t.request && <> · “{t.request}”</>}
+        {t.skill_id ? <> · from a <Link to="/skills">{t.source === "routine" || t.source === "trigger" ? "routine" : "skill"}</Link></> : t.title !== t.request && <> · “{t.request}”</>}
       </p>
+      {t.input && (
+        <details>
+          <summary style={{ cursor: "pointer", lineHeight: "44px" }}>The email that started it</summary>
+          <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 360, overflowY: "auto" }}>{t.input}</p>
+        </details>
+      )}
       <ErrorNote text={actionError} />
 
       <div className="row mt">
@@ -235,7 +241,7 @@ export default function TaskDetail() {
                 <Link to="/skills" className="btn ink">Saved. See it in Skills</Link>
               ) : (
                 <button className="btn go" disabled={busy || (repeat !== "never" && !at)} onClick={() => act(async () => {
-                  await createSkill({ name: t.title.slice(0, 80), instructions: t.request, steps: t.goal ? [] : steps.slice(0, 6).map((s) => s.name), schedule: REPEATS[repeat].length ? { days: [...REPEATS[repeat]], time: at, skip: [] } : null, bot_id: t.bot_id });
+                  await createSkill({ name: t.title.slice(0, 80), instructions: t.request, steps: t.goal ? [] : steps.slice(0, 6).map((s) => s.name), schedule: REPEATS[repeat].length ? { days: [...REPEATS[repeat]], time: at, skip: [] } : null, trigger: null, bot_id: t.bot_id });
                   setSaved(true);
                 })}>
                   {repeat === "never" ? "Save as a skill" : "Put it on schedule"}

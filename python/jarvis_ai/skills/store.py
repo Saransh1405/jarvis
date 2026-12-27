@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -13,7 +15,7 @@ from jarvis_ai.skills.models import Skill
 
 FIELDS = frozenset(
     {"name", "instructions", "steps", "days", "at_time", "skip", "paused", "next_run_at", "last_run_at", "last_task_id",
-     "last_error", "failures", "runs"}
+     "last_error", "failures", "runs", "trigger", "trigger_from", "trigger_check_at"}
 )
 
 
@@ -26,6 +28,7 @@ def _check(fields: dict[str, Any]) -> None:
 class InMemorySkillsStore:
     def __init__(self) -> None:
         self._skills: dict[str, Skill] = {}
+        self._events: dict[tuple[str, str], tuple[str, datetime, datetime | None]] = {}  # (skill, key) -> (status, found, started)
 
     async def create(self, user_id: str, bot_id: str | None, **fields: Any) -> Skill:
         _check(fields)
@@ -55,7 +58,7 @@ class InMemorySkillsStore:
                 del self._skills[skill.id]
 
     async def due(self, now: datetime, limit: int = 50) -> list[Skill]:
-        rows = [s for s in self._skills.values() if s.is_routine and not s.paused and s.next_run_at and s.next_run_at <= now]
+        rows = [s for s in self._skills.values() if s.is_scheduled and not s.paused and s.next_run_at and s.next_run_at <= now]
         return sorted(rows, key=lambda s: s.next_run_at)[:limit]
 
     async def advance(self, skill: Skill, next_run_at: datetime) -> bool:
@@ -65,9 +68,65 @@ class InMemorySkillsStore:
         await self.update(skill.id, next_run_at=next_run_at)
         return True
 
+    async def claim_triggers(self, now: datetime, lease: timedelta, limit: int) -> list[Skill]:
+        due = [s for s in self._skills.values() if s.trigger and not s.paused and s.trigger_check_at and s.trigger_check_at <= now][:limit]
+        for skill in due:
+            await self.update(skill.id, trigger_check_at=now + lease)
+        return due
+
+    async def looked(self, skill: Skill, reached: datetime, next_look: datetime) -> bool:
+        now = self._skills.get(skill.id)
+        if now is None or now.paused or (now.trigger, now.trigger_from) != (skill.trigger, skill.trigger_from):
+            return False
+        await self.update(skill.id, trigger_from=reached, trigger_check_at=next_look)
+        return True
+
+    async def known_events(self, skill_id: str, keys: Iterable[str]) -> set[str]:
+        return {k for k in keys if (skill_id, k) in self._events}
+
+    async def add_events(self, skill_id: str, match: list[str], skip: list[str], now: datetime) -> None:
+        for status, keys in (("waiting", match), ("skipped", skip)):
+            for key in keys:
+                self._events.setdefault((skill_id, key), (status, now, None))
+
+    async def waiting_events(self, skill_id: str, limit: int) -> list[str]:
+        return [k for (s, k), e in self._events.items() if s == skill_id and e[0] == "waiting"][:limit]
+
+    async def started_events(self, skill_id: str, since: datetime) -> int:
+        return sum(s == skill_id and e[2] is not None and e[2] > since for (s, _), e in self._events.items())
+
+    async def take_event(self, skill_id: str, key: str, now: datetime) -> bool:
+        event = self._events.get((skill_id, key))
+        if event is None or event[0] != "waiting":
+            return False
+        self._events[skill_id, key] = ("started", event[1], now)
+        return True
+
+    async def put_back_event(self, skill_id: str, key: str) -> None:
+        self._events[skill_id, key] = ("waiting", self._events[skill_id, key][1], None)
+
+    async def drop_events(self, skill_id: str) -> None:
+        await self.expire_events(skill_id, datetime.max.replace(tzinfo=timezone.utc))
+
+    async def expire_events(self, skill_id: str, before: datetime) -> int:
+        old = [i for i, e in self._events.items() if i[0] == skill_id and e[0] == "waiting" and e[1] < before]
+        for i in old:
+            self._events[i] = ("skipped", self._events[i][1], None)
+        return len(old)
+
 
 _COLUMNS = """id::text, user_id, bot_id, name, instructions, steps, days, at_time, skip, paused, next_run_at, last_run_at,
-    last_task_id, last_error, failures, runs, created_at"""
+    last_task_id, last_error, failures, runs, created_at, trigger, trigger_from, trigger_check_at"""
+KEEP_EVENTS = timedelta(days=30)
+
+
+def _skill(row: asyncpg.Record) -> Skill:
+    trigger = row["trigger"]
+    return Skill(**{**row, "trigger": json.loads(trigger) if isinstance(trigger, str) else trigger})
+
+
+def _values(fields: dict[str, Any]) -> list[Any]:
+    return [json.dumps(v) if k == "trigger" and v is not None else v for k, v in fields.items()]
 
 
 class SkillsRepository:
@@ -82,13 +141,13 @@ class SkillsRepository:
             f"INSERT INTO skills ({', '.join(names)}) VALUES ({marks}) RETURNING {_COLUMNS}",
             user_id,
             bot_id,
-            *fields.values(),
+            *_values(fields),
         )
-        return Skill(**row)
+        return _skill(row)
 
     async def list(self, user_id: str) -> list[Skill]:
         rows = await self._pool.fetch(f"SELECT {_COLUMNS} FROM skills WHERE user_id = $1 ORDER BY created_at", user_id)
-        return [Skill(**row) for row in rows]
+        return [_skill(row) for row in rows]
 
     async def get(self, user_id: str, skill_id: str) -> Skill | None:
         try:
@@ -97,7 +156,7 @@ class SkillsRepository:
             )
         except asyncpg.DataError:  # not an id at all
             return None
-        return Skill(**row) if row is not None else None
+        return _skill(row) if row is not None else None
 
     async def update(self, skill_id: str, **fields: Any) -> None:
         _check(fields)
@@ -105,7 +164,7 @@ class SkillsRepository:
             return
         changes = ", ".join(f"{name} = ${i}" for i, name in enumerate(fields, start=2))
         await self._pool.execute(
-            f"UPDATE skills SET {changes}, updated_at = NOW() WHERE id = $1::uuid", skill_id, *fields.values()
+            f"UPDATE skills SET {changes}, updated_at = NOW() WHERE id = $1::uuid", skill_id, *_values(fields)
         )
 
     async def delete(self, user_id: str, skill_id: str) -> None:
@@ -124,7 +183,7 @@ class SkillsRepository:
             now,
             limit,
         )
-        return [Skill(**row) for row in rows]
+        return [_skill(row) for row in rows]
 
     async def advance(self, skill: Skill, next_run_at: datetime) -> bool:
         """Move on to the next run. False when another worker, or an edit, got there first."""
@@ -138,3 +197,99 @@ class SkillsRepository:
             next_run_at,
         )
         return found is not None
+
+    async def claim_triggers(self, now: datetime, lease: timedelta, limit: int) -> list[Skill]:
+        """Routines that are due a look, put off by `lease` so no other worker takes them too."""
+        rows = await self._pool.fetch(
+            f"""
+            UPDATE skills SET trigger_check_at = $2
+            WHERE id IN (
+                SELECT id FROM skills WHERE trigger IS NOT NULL AND NOT paused AND trigger_check_at <= $1
+                ORDER BY trigger_check_at LIMIT $3
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING {_COLUMNS}
+            """,
+            now,
+            now + lease,
+            limit,
+        )
+        return [_skill(row) for row in rows]
+
+    async def looked(self, skill: Skill, reached: datetime, next_look: datetime) -> bool:
+        """Everything up to `reached` is dealt with. False when the user changed or paused it meanwhile."""
+        found = await self._pool.fetchval(
+            """
+            UPDATE skills SET trigger_from = $3, trigger_check_at = $4
+            WHERE id = $1::uuid AND trigger_from = $2 AND trigger = $5::jsonb AND NOT paused RETURNING 1
+            """,
+            skill.id,
+            skill.trigger_from,
+            reached,
+            next_look,
+            json.dumps(skill.trigger),
+        )
+        return found is not None
+
+    async def known_events(self, skill_id: str, keys: Iterable[str]) -> set[str]:
+        rows = await self._pool.fetch(
+            "SELECT key FROM trigger_events WHERE skill_id = $1::uuid AND key = ANY($2::text[])", skill_id, list(keys)
+        )
+        return {row["key"] for row in rows}
+
+    async def add_events(self, skill_id: str, match: list[str], skip: list[str], now: datetime) -> None:
+        """In this order, so they start in it too. Also forgets the ones too old to be found again."""
+        rows = [(skill_id, key, status, now + timedelta(microseconds=i)) for i, (key, status) in enumerate(
+            [*((k, "waiting") for k in match), *((k, "skipped") for k in skip)]
+        )]
+        if not rows:
+            return
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "DELETE FROM trigger_events WHERE skill_id = $1::uuid AND status <> 'waiting' AND found_at < $2", skill_id, now - KEEP_EVENTS
+            )
+            await conn.executemany(
+                "INSERT INTO trigger_events (skill_id, key, status, found_at) VALUES ($1::uuid, $2, $3, $4) ON CONFLICT DO NOTHING", rows
+            )
+
+    async def waiting_events(self, skill_id: str, limit: int) -> list[str]:
+        rows = await self._pool.fetch(
+            "SELECT key FROM trigger_events WHERE skill_id = $1::uuid AND status = 'waiting' ORDER BY found_at LIMIT $2", skill_id, limit
+        )
+        return [row["key"] for row in rows]
+
+    async def started_events(self, skill_id: str, since: datetime) -> int:
+        return await self._pool.fetchval(
+            "SELECT count(*) FROM trigger_events WHERE skill_id = $1::uuid AND started_at > $2", skill_id, since
+        )
+
+    async def take_event(self, skill_id: str, key: str, now: datetime) -> bool:
+        found = await self._pool.fetchval(
+            """
+            UPDATE trigger_events SET status = 'started', started_at = $3
+            WHERE skill_id = $1::uuid AND key = $2 AND status = 'waiting' RETURNING 1
+            """,
+            skill_id,
+            key,
+            now,
+        )
+        return found is not None
+
+    async def put_back_event(self, skill_id: str, key: str) -> None:
+        await self._pool.execute(
+            "UPDATE trigger_events SET status = 'waiting', started_at = NULL WHERE skill_id = $1::uuid AND key = $2", skill_id, key
+        )
+
+    async def drop_events(self, skill_id: str) -> None:
+        """The ones still waiting won't start anything."""
+        await self._pool.execute(
+            "UPDATE trigger_events SET status = 'skipped' WHERE skill_id = $1::uuid AND status = 'waiting'", skill_id
+        )
+
+    async def expire_events(self, skill_id: str, before: datetime) -> int:
+        rows = await self._pool.fetch(
+            "UPDATE trigger_events SET status = 'skipped' WHERE skill_id = $1::uuid AND status = 'waiting' AND found_at < $2 RETURNING 1",
+            skill_id,
+            before,
+        )
+        return len(rows)

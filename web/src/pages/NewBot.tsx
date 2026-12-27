@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BotInputs, COLORS, Rules } from "../components/BotInputs";
-import { ScheduleFields } from "../components/Schedule";
+import { byItself, ScheduleFields, unfinished } from "../components/Schedule";
 import { Loading } from "../components/ui";
 import { buildBot, draftBot, fetchBots, PlanLimitError, UnauthorizedError, type BotSetup, type RoutineSetup } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -150,13 +150,13 @@ function Review({ start, color, busy, problem, onBack, onCreate }: ReviewProps) 
   const [routines, setRoutines] = useState(() => start.routines.map((r, key) => ({ ...r, key })));
   const [nextKey, setNextKey] = useState(start.routines.length);
   const change = (key: number, patch: Partial<RoutineSetup>) => setRoutines((all) => all.map((r) => (r.key === key ? { ...r, ...patch } : r)));
-  const ready = bot.name.trim() && routines.every((r) => r.name.trim() && r.instructions.trim() && r.schedule?.days.length !== 0);
+  const ready = bot.name.trim() && routines.every((r) => r.name.trim() && r.instructions.trim() && !unfinished(r));
 
   function submit(e: FormEvent) {
     e.preventDefault();
     onCreate(
       { ...bot, name: bot.name.trim(), job: bot.job.trim(), rules: Object.fromEntries(rules.map((r) => [r.id, r.choice])) },
-      routines.map((r) => ({ name: r.name.trim(), instructions: r.instructions.trim(), schedule: r.schedule })),
+      routines.map((r) => ({ name: r.name.trim(), instructions: r.instructions.trim(), schedule: r.schedule, trigger: r.trigger })),
     );
   }
 
@@ -201,7 +201,7 @@ function Review({ start, color, busy, problem, onBack, onCreate }: ReviewProps) 
               <span className="lbl">What to do</span>
               <textarea className="field" rows={5} maxLength={4000} required value={r.instructions} onChange={(e) => change(r.key, { instructions: e.target.value })} style={{ paddingTop: 12, resize: "vertical" }} />
             </label>
-            <ScheduleFields value={r.schedule} onChange={(schedule) => change(r.key, { schedule })} holidays={r.holidays} />
+            <ScheduleFields value={r} onChange={(when) => change(r.key, when)} holidays={r.holidays} />
           </section>
         ))}
         {routines.length < MAX_ROUTINES && (
@@ -210,7 +210,7 @@ function Review({ start, color, busy, problem, onBack, onCreate }: ReviewProps) 
             className="btn quiet"
             style={{ justifySelf: "start" }}
             onClick={() => {
-              setRoutines([...routines, { key: nextKey, name: "", instructions: "", schedule: null, holidays: "" }]);
+              setRoutines([...routines, { key: nextKey, name: "", instructions: "", schedule: null, trigger: null, holidays: "" }]);
               setNextKey(nextKey + 1);
             }}
           >
@@ -234,7 +234,7 @@ function Review({ start, color, busy, problem, onBack, onCreate }: ReviewProps) 
         {problem}
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <button className="btn go" type="submit" disabled={busy || !ready}>{busy ? "Creating…" : "Create bot"}</button>
-          {routines.some((r) => r.schedule) && <span className="muted small">Its schedule stays off. You try it on the next page, then turn it on.</span>}
+          {routines.some(byItself) && <span className="muted small">Its routine stays off. You try it on the next page, then turn it on.</span>}
         </div>
       </form>
     </main>

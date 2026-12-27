@@ -513,6 +513,8 @@ export const deleteBot = (id: string) => request<null>("DELETE", `/api/v1/bots/$
 
 /** days: 0 = Monday. time: HH:MM in the user's time zone. skip: days off, "2027-01-26 Republic Day". */
 export type Schedule = { days: number[]; time: string; skip: string[] };
+/** Starts a routine when an email arrives. Any of the senders (addresses or domains), and any of the subjects, and any of the words. */
+export type Trigger = { kind: "email"; from: string[]; subject: string[]; words: string[] };
 export type Skill = {
   id: string;
   bot_id: string | null;
@@ -520,6 +522,8 @@ export type Skill = {
   instructions: string;
   steps: string[];
   schedule: Schedule | null;
+  /** Instead of a schedule. Neither = only when asked. */
+  trigger: Trigger | null;
   paused: boolean;
   next_run_at: string | null;
   last_run_at: string | null;
@@ -527,7 +531,7 @@ export type Skill = {
   last_error: string | null;
   runs: number;
 };
-export type SkillFields = Pick<Skill, "name" | "instructions" | "steps" | "schedule">;
+export type SkillFields = Pick<Skill, "name" | "instructions" | "steps" | "schedule" | "trigger">;
 
 export const fetchSkills = () => request<Skill[]>("GET", "/api/v1/skills", "Couldn’t load your skills.");
 export const createSkill = (skill: SkillFields & { bot_id: string | null }) => request<Skill>("POST", "/api/v1/skills", "Couldn’t save that skill.", skill);
@@ -536,7 +540,7 @@ export const updateSkill = (id: string, patch: Partial<SkillFields & { paused: b
 export const deleteSkill = (id: string) => request<null>("DELETE", `/api/v1/skills/${encodeURIComponent(id)}`, "Couldn’t delete that skill.");
 // ---------- making a bot from a description ----------
 
-export type RoutineSetup = { name: string; instructions: string; schedule: Schedule | null; holidays: string };
+export type RoutineSetup = { name: string; instructions: string; schedule: Schedule | null; trigger: Trigger | null; holidays: string };
 /** A proposed bot to check. limits: what it can't do. setup: what the user must do first. */
 export type BotSetup = Omit<BotFields, "color"> & { rules: BotRule[]; routines: RoutineSetup[]; limits: string[]; setup: string[] };
 /** One of: questions to answer first, why it can't be done, or a setup. */
@@ -597,6 +601,8 @@ export type TaskItem = {
   bot_id: string | null;
   source: string;
   skill_id: string | null;
+  /** What started it, such as the email. */
+  input?: string | null;
   result: string | null;
   error: string | null;
   sources: string[];

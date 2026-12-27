@@ -4,10 +4,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { MAIN, saveRoutine, useStore, type RoutineFields } from "@/data/store";
-import type { Routine, Schedule } from "@/data/types";
+import type { Routine, Schedule, Trigger } from "@/data/types";
 import { findDaysOff } from "@/lib/api";
 import { DAY_NAMES, nextRun, shortDate, when } from "@/lib/format";
 import { otherClock } from "@/lib/zone";
@@ -33,7 +32,7 @@ export function RoutineSheet({ open, onOpenChange, routine, start }: Props) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="gap-0 sm:max-w-lg">
-        <SheetHeader className="border-b px-6 py-5"><SheetTitle className="text-lg">{routine ? "Edit routine" : "New routine"}</SheetTitle><SheetDescription>Say what to do and when. It still asks before it sends or buys anything.</SheetDescription></SheetHeader>
+        <SheetHeader className="border-b px-6 py-5"><SheetTitle className="text-lg">{routine ? "Edit routine" : "New routine"}</SheetTitle><SheetDescription>Say what to do and what starts it. It still asks before it sends or buys anything.</SheetDescription></SheetHeader>
         <Form key={routine?.id ?? "new"} routine={routine} start={start} close={() => onOpenChange(false)} />
       </SheetContent>
     </Sheet>
@@ -42,7 +41,7 @@ export function RoutineSheet({ open, onOpenChange, routine, start }: Props) {
 
 function Form({ routine, start, close }: { routine?: Routine | null; start?: Partial<RoutineFields>; close: () => void }) {
   const bots = useStore((s) => s.bots);
-  const [f, setF] = useState<RoutineFields>({ name: "", instructions: "", steps: [], bot_id: MAIN, schedule: { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] }, ...start, ...(routine ? { name: routine.name, instructions: routine.instructions, steps: routine.steps, bot_id: routine.bot_id, schedule: routine.schedule } : {}) });
+  const [f, setF] = useState<RoutineFields>({ name: "", instructions: "", steps: [], bot_id: MAIN, schedule: WEEKDAYS, trigger: null, ...start, ...(routine ? { name: routine.name, instructions: routine.instructions, steps: routine.steps, bot_id: routine.bot_id, schedule: routine.schedule, trigger: routine.trigger } : {}) });
   const [tried, setTried] = useState(false);
   const [steps, setSteps] = useState(f.steps.join("\n"));
   const [busy, setBusy] = useState(false);
@@ -50,7 +49,7 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
   const elsewhere = otherClock(zone);
   const stepList = steps.split("\n").map((x) => x.trim()).filter(Boolean);
   const s = f.schedule;
-  const errors = { name: f.name.trim() ? "" : "Give it a name.", instructions: f.instructions.trim() ? "" : "Say what it should do.", days: s && !s.days.length ? "Pick at least one day." : "", steps: stepList.length > 6 ? "Use at most 6 steps." : "" };
+  const errors = { name: f.name.trim() ? "" : "Give it a name.", instructions: f.instructions.trim() ? "" : "Say what it should do.", when: whenProblem(f), steps: stepList.length > 6 ? "Use at most 6 steps." : "" };
   // Only this device's clock is known here, so say nothing about the next run when routines follow another one.
   const next = s && s.days.length && !elsewhere ? nextRun(s) : null;
 
@@ -62,7 +61,7 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
     const ok = await saveRoutine({ ...f, name: f.name.trim(), instructions: f.instructions.trim(), steps: stepList }, routine?.id);
     setBusy(false);
     if (!ok) return;
-    toast.success(routine ? "Routine saved" : "Routine created", { description: next ? `Next run: ${when(next)}` : s ? undefined : "Start it yourself whenever you need it." });
+    toast.success(routine ? "Routine saved" : "Routine created", { description: next ? `Next run: ${when(next)}` : s ? undefined : f.trigger ? "It looks for new emails every minute." : "Start it yourself whenever you need it." });
     close();
   }
   return (
@@ -71,21 +70,62 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
         <Field label="Name" error={tried ? errors.name : ""}>{(p) => <Input {...p} autoFocus maxLength={80} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Bills due this week" />}</Field>
         <Field label="What to do" error={tried ? errors.instructions : ""} hint="Write it as you’d explain it to a person.">{(p) => <Textarea {...p} rows={4} className="min-h-28" maxLength={4000} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} placeholder="Find bills in my email that are due in the next 7 days. List each one with its amount and date." />}</Field>
         {bots.length > 1 && !routine && <Field label="Who does it">{(p) => <Pick {...p} className="w-full" value={f.bot_id} onChange={(bot_id) => setF({ ...f, bot_id })} options={bots.map((b) => [b.id, b.name] as const)} />}</Field>}
-        <div className="flex items-center justify-between gap-4 border-t pt-6">
-          <label htmlFor="r-sched"><span className="block font-medium">Run on a schedule</span><span className="text-muted-foreground">Turn off to start it by hand.</span></label>
-          <Switch id="r-sched" checked={s !== null} onCheckedChange={(on) => setF({ ...f, schedule: on ? { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] } : null })} />
-        </div>
-        {s && (
-          <ScheduleFields value={s} onChange={(schedule) => setF({ ...f, schedule })} error={tried ? errors.days : ""} />
-        )}
+        <div className="space-y-6 border-t pt-6"><WhenFields value={f} onChange={(w) => setF({ ...f, ...w })} error={tried ? errors.when : ""} /></div>
         <details className="group border-t pt-5" open={f.steps.length > 0 || undefined}>
           <summary className="flex cursor-pointer list-none items-center justify-between rounded-sm font-medium [&::-webkit-details-marker]:hidden">Steps, if you want to set them yourself<ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" /></summary>
           <Field label="One step per line, up to 6" className="mt-4" error={errors.steps} hint="With steps, a run skips the planning and costs less.">{(p) => <Textarea {...p} rows={3} value={steps} placeholder={"Read unread email\nWrite the summary"} onChange={(e) => setSteps(e.target.value)} />}</Field>
         </details>
       </div>
-      <SheetFooter className="flex-row items-center border-t px-6 py-4"><p className="mr-auto text-muted-foreground" aria-live="polite">{next ? `Next run: ${when(next)}` : s ? "" : "Runs when you start it"}</p><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button type="submit" disabled={busy}>{busy && <Loader className="animate-spin" />}{routine ? "Save" : "Create"}</Button></SheetFooter>
+      <SheetFooter className="flex-row items-center border-t px-6 py-4"><p className="mr-auto text-muted-foreground" aria-live="polite">{next ? `Next run: ${when(next)}` : s || f.trigger ? "" : "Runs when you start it"}</p><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button type="submit" disabled={busy}>{busy && <Loader className="animate-spin" />}{routine ? "Save" : "Create"}</Button></SheetFooter>
     </form>
   );
+}
+
+const WEEKDAYS: Schedule = { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] };
+const ANY_EMAIL: Trigger = { kind: "email", from: [], subject: [], words: [] };
+const SENDER = /^(?:[^@\s]+@)?[\w-]+(?:\.[\w-]+)+$/;
+type When = { schedule: Schedule | null; trigger: Trigger | null };
+
+/** What is still wrong with it, or "". */
+export function whenProblem({ schedule, trigger }: When): string {
+  if (schedule) return schedule.days.length ? "" : "Pick at least one day.";
+  if (!trigger) return "";
+  const wrong = trigger.from.find((s) => !SENDER.test(s.replace(/^@/, "")));
+  if (wrong) return `“${wrong}” isn’t an email address or a domain.`;
+  return trigger.from.length + trigger.subject.length + trigger.words.length ? "" : "Fill in at least one of these three.";
+}
+
+/** What starts it: the clock, an email, or only you. */
+export function WhenFields({ value, onChange, error, holidays }: { value: When; onChange: (w: When) => void; error?: string; holidays?: string }) {
+  const { schedule, trigger } = value;
+  return (
+    <>
+      <Field label="What starts it">{(p) => (
+        <Pick {...p} className="w-full" value={schedule ? "time" : trigger ? "email" : "hand"} onChange={(v) => onChange({ schedule: v === "time" ? WEEKDAYS : null, trigger: v === "email" ? ANY_EMAIL : null })}
+          options={[["time", "A set time"], ["email", "An email arrives"], ["hand", "Only you"]]} />
+      )}</Field>
+      {schedule && <ScheduleFields value={schedule} onChange={(s) => onChange({ schedule: s, trigger: null })} error={error} holidays={holidays} />}
+      {trigger && <EmailFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
+    </>
+  );
+}
+
+function EmailFields({ value: t, onChange, error }: { value: Trigger; onChange: (t: Trigger) => void; error?: string }) {
+  return (
+    <>
+      <ListField label="From" hint="Addresses or whole domains. Separate several with commas." placeholder="asha@example.com, example.com" value={t.from} onChange={(from) => onChange({ ...t, from })} />
+      <ListField label="Subject has" hint="One of several is enough. Separate them with commas." placeholder="invoice, payment due" value={t.subject} onChange={(subject) => onChange({ ...t, subject })} />
+      <ListField label="Email mentions" placeholder="refund" value={t.words} onChange={(words) => onChange({ ...t, words })} />
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      <p className="text-muted-foreground">An email must fit every box you fill in. The bot is shown each one, and works on up to 10 an hour. Each counts as one of your tasks for the day.</p>
+    </>
+  );
+}
+
+/** Keeps what you type as it is, commas included, and hands on the list. */
+function ListField({ label, hint, placeholder, value, onChange }: { label: string; hint?: string; placeholder: string; value: string[]; onChange: (list: string[]) => void }) {
+  const [text, setText] = useState(value.join(", "));
+  return <Field label={label} hint={hint}>{(p) => <Input {...p} autoCapitalize="none" value={text} placeholder={placeholder} onChange={(e) => { setText(e.target.value); onChange(e.target.value.split(",").map((x) => x.trim()).filter(Boolean)); }} />}</Field>;
 }
 
 /** Days, time and days off. holidays = whose to offer looking up, when the user asked to skip them. */

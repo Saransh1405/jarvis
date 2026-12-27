@@ -1,7 +1,7 @@
 // What the screens work with. The store turns the gateway's answers (lib/api.ts) into these.
 import type * as api from "@/lib/api";
 
-export type { Billing, BotRule, BotSetup, BrowserStatus, Finding, Improved, Plan, RuleChoice, Schedule, TaskStatus, UsageSummary } from "@/lib/api";
+export type { Billing, BotRule, BotSetup, BrowserStatus, Finding, Improved, Plan, RuleChoice, Schedule, TaskStatus, Trigger, UsageSummary } from "@/lib/api";
 export type Provider = api.ModelProvider;
 export type PlanId = api.Plan["id"];
 
@@ -12,7 +12,7 @@ export type PendingAction = { action_id: string; tool_name: string; arguments: R
 export type StepStatus = api.TaskStepItem["status"];
 export type TaskStep = { id: string; name: string; status: StepStatus; cost_inr: number };
 export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "goal" | "watching" | "created_at" | "updated_at"> & {
-  bot_id: string; routine_id: string | null; scheduled: boolean; steps: TaskStep[]; pending_action: PendingAction | null; cost_inr: number;
+  bot_id: string; routine_id: string | null; scheduled: boolean; input?: string | null; steps: TaskStep[]; pending_action: PendingAction | null; cost_inr: number;
 };
 
 export type Routine = Omit<api.Skill, "bot_id"> & { bot_id: string };

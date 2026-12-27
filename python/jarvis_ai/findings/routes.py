@@ -47,7 +47,7 @@ async def list_findings(
     findings = await request.app.state.findings.recent(user_id, scope, limit=SHOWN)
     return FindingsOut(
         reports=[
-            ReportOut(task_id=t.id, title=t.title, finished_at=t.finished_at, routine=t.source == "routine") for t in reports
+            ReportOut(task_id=t.id, title=t.title, finished_at=t.finished_at, routine=t.source in ("routine", "trigger")) for t in reports
         ],
         findings=[FindingOut(**{k: getattr(f, k) for k in FindingOut.model_fields}) for f in findings],
     )

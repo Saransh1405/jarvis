@@ -49,5 +49,6 @@ Chat / task / morning brief ──► tool ──► GoogleService ──► Goo
 ## What to know
 
 - **Data:** email text that Jarvis reads goes to your LLM provider, and is saved in that chat's or task's history. Tool logs leave the content out.
-- **Testing mode:** Google ends test users' access after 7 days, so you will need to reconnect weekly.
+- **Routines that start on an email:** the job worker (`python -m jarvis_ai.jobs`) looks for new email every minute. Email you send yourself never starts one.
+- **Testing mode:** Google ends test users' access after 7 days, so you will need to reconnect weekly. Until you do, no email starts a routine. Jarvis tells you, and catches up on the last day's email once you reconnect.
 - **Going public:** `gmail.readonly` is a restricted scope. Opening Jarvis to other people needs Google's verification and may need a security assessment.

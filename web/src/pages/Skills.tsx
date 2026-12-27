@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ScheduleFields, scheduleText } from "../components/Schedule";
+import { byItself, ScheduleFields, startText, unfinished } from "../components/Schedule";
 import { Chip, ErrorNote, Loading, Toast } from "../components/ui";
-import { createSkill, deleteSkill, fetchBots, fetchSettings, fetchSkills, PlanLimitError, runSkill, updateSettings, updateSkill, type Bot, type Schedule, type Skill, type SkillFields } from "../lib/api";
+import { createSkill, deleteSkill, fetchBots, fetchSettings, fetchSkills, PlanLimitError, runSkill, updateSettings, updateSkill, type Bot, type Skill, type SkillFields } from "../lib/api";
 import { when } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
 
@@ -60,7 +60,7 @@ export default function Skills() {
       <div className="between">
         <div>
           <h1>Skills</h1>
-          <p className="lead">Teach a bot how you like something done, then run it with one tap or put it on a schedule.</p>
+          <p className="lead">Teach a bot how you like something done, then run it with one tap, on a schedule, or when an email arrives.</p>
         </div>
         <button className="btn go" onClick={() => { setCreating(!creating); setProblem(null); }} aria-expanded={creating}>New skill</button>
       </div>
@@ -114,7 +114,7 @@ export default function Skills() {
                     <h2 style={{ overflowWrap: "anywhere" }}>{k.name}</h2>
                     <span className="muted">{bot?.name ?? "Jarvis"}</span>
                   </div>
-                  {k.schedule && <Chip tone={k.paused ? "fail" : "done"}>{k.paused ? "Paused" : "On"}</Chip>}
+                  {byItself(k) && <Chip tone={k.paused ? "fail" : "done"}>{k.paused ? "Paused" : "On"}</Chip>}
                 </div>
                 {editing === k.id ? (
                   <SkillForm
@@ -129,7 +129,7 @@ export default function Skills() {
                   <>
                     <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{k.instructions}</p>
                     <div className="small muted">
-                      <p>{k.schedule ? scheduleText(k.schedule) : "Only when you ask"}{k.next_run_at && !bot?.paused ? `. Next: ${when(k.next_run_at)}` : ""}</p>
+                      <p>{startText(k)}{k.next_run_at && !bot?.paused ? `. Next: ${when(k.next_run_at)}` : ""}</p>
                       {k.last_run_at && (
                         <p>
                           Last run: {when(k.last_run_at)} {k.last_task_id && <Link to={`/tasks/${k.last_task_id}`}>See result</Link>}
@@ -139,7 +139,7 @@ export default function Skills() {
                     {k.last_error && <p className="small" style={{ overflowWrap: "anywhere" }}>{k.last_error}</p>}
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: "auto" }}>
                       <button className="btn ink" disabled={busy} onClick={() => void run(k.id, async () => { const t = await runSkill(k.id); navigate(`/tasks/${t.id}`); })}>Run now</button>
-                      {k.schedule && (
+                      {byItself(k) && (
                         <button className="btn quiet" disabled={busy} onClick={() => void run(k.id, async () => put(await updateSkill(k.id, { paused: !k.paused })), k.paused ? "The routine is on again." : "The routine is paused.")}>
                           {k.paused ? "Turn on" : "Pause"}
                         </button>
@@ -149,7 +149,7 @@ export default function Skills() {
                     </div>
                     {removing === k.id && (
                       <div className="stack">
-                        <p>Delete “{k.name}”? {k.schedule ? "It will stop running. " : ""}Results it already made stay in Tasks.</p>
+                        <p>Delete “{k.name}”? {byItself(k) ? "It will stop running. " : ""}Results it already made stay in Tasks.</p>
                         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                           <button className="btn danger" disabled={busy} onClick={() => void run(k.id, async () => { await deleteSkill(k.id); setSkills((all) => all.filter((s) => s.id !== k.id)); }, "Deleted.")}>Yes, delete it</button>
                           <button className="btn quiet" onClick={() => setRemoving("")}>Keep it</button>
@@ -179,12 +179,12 @@ export function SkillForm({ start, bots, busy, onSave, onCancel }: FormProps) {
   const [instructions, setInstructions] = useState(start?.instructions ?? "");
   const [steps, setSteps] = useState((start?.steps ?? []).join("\n"));
   const [botId, setBotId] = useState("");
-  const [schedule, setSchedule] = useState<Schedule | null>(start?.schedule ?? null);
+  const [starts, setStarts] = useState<Pick<Skill, "schedule" | "trigger">>({ schedule: start?.schedule ?? null, trigger: start?.trigger ?? null });
   const stepList = steps.split("\n").map((s) => s.trim()).filter(Boolean);
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    void onSave({ name: name.trim(), instructions: instructions.trim(), steps: stepList, schedule }, botId || null);
+    void onSave({ name: name.trim(), instructions: instructions.trim(), steps: stepList, ...starts }, botId || null);
   }
 
   return (
@@ -205,14 +205,14 @@ export function SkillForm({ start, bots, busy, onSave, onCancel }: FormProps) {
           </select>
         </label>
       )}
-      <ScheduleFields value={schedule} onChange={setSchedule} />
+      <ScheduleFields value={starts} onChange={setStarts} />
       <details open={stepList.length > 0 || undefined}>
         <summary style={{ cursor: "pointer", lineHeight: "44px" }}>Steps (optional)</summary>
         <textarea className="field" rows={3} aria-label="Steps, one per line" placeholder={"Read unread email\nWrite the summary"} value={steps} onChange={(e) => setSteps(e.target.value)} style={{ paddingTop: 12, resize: "vertical" }} />
         <p className="small muted" style={{ marginTop: 6 }}>One per line, up to 6. With steps, a run skips the planning call and costs less.</p>
       </details>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <button className="btn go" type="submit" disabled={busy || !name.trim() || !instructions.trim() || stepList.length > 6 || schedule?.days.length === 0}>Save</button>
+        <button className="btn go" type="submit" disabled={busy || !name.trim() || !instructions.trim() || stepList.length > 6 || unfinished(starts)}>Save</button>
         <button className="btn quiet" type="button" onClick={onCancel}>Cancel</button>
       </div>
     </form>

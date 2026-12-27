@@ -128,7 +128,7 @@ async def lifespan(app: FastAPI):
         settings, pool, memory=memory, conversations=conversations, tasks=tasks_store, skills=saved_skills,
         findings=findings,
     )
-    skills = Skills(saved_skills, bots=bots, billing=billing, user_settings=user_settings)
+    skills = Skills(saved_skills, bots=bots, billing=billing, user_settings=user_settings, google=google)
     app.state.bots = bots
     app.state.skills = skills
     app.state.findings = findings

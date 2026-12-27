@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from jarvis_ai.apps.catalog import APPS, App
 from jarvis_ai.billing.plans import PlanLimitError
@@ -12,6 +13,7 @@ from jarvis_ai.llm.patience import patiently
 from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.skills.models import DAY_NAMES
 from jarvis_ai.tasks.planner import _json_object
+from jarvis_ai.triggers import TriggerError, tidy
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +55,11 @@ class RoutineDraft:
     days: list[int] = field(default_factory=list)  # empty = only when asked
     time: str = ""
     holidays: str = ""  # whose holidays to look up, e.g. "NSE stock market"
+    trigger: dict[str, Any] | None = None  # what starts it instead; see triggers/. Empty lists = the user still has to say which emails
+
+    @property
+    def unfinished(self) -> bool:
+        return self.trigger is not None and not (self.trigger["from"] or self.trigger["subject"] or self.trigger["words"])
 
 
 @dataclass
@@ -83,18 +90,20 @@ A bot is an AI assistant that can:
 - browser_submit: press send, post, buy or book on a website, after asking the user each time
 APPS- set reminders, save notes, remember what it told the user before
 - run by itself at a fixed time on chosen days of the week, each routine at most once a day, at most 3 routines
+- start a routine within a minute or two when an email arrives in the user's Gmail, chosen by who sent it, or words in its subject or text. The bot is shown that email
 - show its results in the app and as a notification, so it never needs email just to report to the user
 
 A bot can't yet:
 - connect to accounts in other apps, such as Slack, NOT_YETInstagram, X, WhatsApp or ad accounts. It can still search the web for what is public about them
-APPS_CANNOT- start the moment something happens. It checks at a set time instead
+APPS_CANNOT- start the moment anything else happens, such as a new post, a price change or a message in another app. It checks at a set time instead
+- start on every email there is. The user has to say which ones
 - run every hour, all day long, or on a day of the month
 - make or edit pictures, video or files, make phone calls, or trade or move money
 
 Reply with JSON only, in one of three shapes. Nearly every request gets shape 1.
 
 Shape 1, the setup:
-{"name": "", "job": "", "needs": [], "routines": [{"name": "", "instructions": "", "days": [], "time": "", "holidays": ""}], "limits": [], "daily_limit_inr": null}
+{"name": "", "job": "", "needs": [], "routines": [{"name": "", "instructions": "", "days": [], "time": "", "holidays": "", "email": null}], "limits": [], "daily_limit_inr": null}
 When the bot can do only part of the request, or can do it only less often or from public pages, still give the setup for the part it can do, and say the rest in limits.
 - name: 1 to 3 words that say what the bot is for.
 - job: who the bot is and how it always works, at most 400 characters, speaking to the bot as "you" and about "the user". Facts it always needs, such as the user's company, and standing rules, such as never emailing anyone. No days, times or spending limits, because those have their own fields.
@@ -103,6 +112,7 @@ When the bot can do only part of the request, or can do it only less often or fr
   - instructions: what to do in one run, complete enough to follow without having seen this conversation: what to find, for which names, how recent, how many, and what the report must contain. Keep every number, name and wish the user gave. Never invent one they didn't, such as a company, a price or a website. No days or times.
   - days and time: when it runs. If the user gave no time, choose a sensible one. 24-hour clock, the user's own time zone. When they want it only when they ask, an empty list and an empty string.
   - holidays: when the user says to skip holidays, whose they are, such as \"NSE stock market\" or \"India public holidays\". The app looks up the dates. Otherwise an empty string.
+  - email: only when the work starts because an email arrives, otherwise null. {"from": [], "subject": [], "words": []}, with days empty and time an empty string. from: the email addresses or domains, only ones the user gave. subject and words: short phrases that such an email has in its subject, or anywhere in it. One phrase of a list is enough, but each list that isn't empty must match. When the user names a kind of email, such as invoices, put its usual subject words in subject. When they mean certain people, such as clients, and gave no address or domain, that is a fact only the user knows, so ask for it with shape 2. Add read_email to needs. In the instructions call it "the email", and never tell the bot to search for it.
 - limits: only parts of the request it can't do, each with what it does instead, one short plain sentence to the user. An empty list when it can do everything asked. Never list things it can do, days it skips, or rules and spending limits the user set. When the work depends on what someone posts on Instagram, X, LinkedIn or similar, say that it only sees the posts a web search finds.
 - daily_limit_inr: only when the user names the most it may spend in rupees a day, otherwise null.
 
@@ -122,6 +132,9 @@ Request: post on our Pinterest the moment a new sari arrives in my shop
 
 The same request, after the user said: saripalace.example
 {"name": "Sari Posts", "job": "You help the user share new saris from their shop, saripalace.example, on Pinterest. Write warmly and never invent details about a sari.", "needs": ["web"], "routines": [{"name": "New arrivals", "instructions": "Read saripalace.example and find saris that were not in your last report. For each, give its name, price and link, and write a ready-to-use Pinterest title and description.", "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "time": "10:00", "holidays": ""}], "limits": ["It can't connect to Pinterest yet, so it writes each post for you to publish.", "It checks your shop once a day, not the moment something arrives."], "daily_limit_inr": null}
+
+Request: whenever acme.example mails me an order, draft an answer that says when it ships, our orders ship in 3 days
+{"name": "Order Replies", "job": "You answer order emails for the user. Orders ship in 3 days. Be short and polite.", "needs": ["read_email", "send_email"], "routines": [{"name": "Answer an order", "instructions": "Read the email. If it is an order, write a reply that thanks them, repeats what they ordered and says it ships in 3 days, and send it as a reply in the same conversation. If it isn't an order, say so in one line and send nothing.", "days": [], "time": "", "holidays": "", "email": {"from": ["acme.example"], "subject": [], "words": []}}], "limits": [], "daily_limit_inr": null}
 
 Request: help me get ready for job interviews
 {"name": "Interview Coach", "job": "You help the user practise for job interviews. Ask one question at a time, wait for the answer, then say what was good and what to improve. Ask which role they are applying for if you don't know it.", "needs": [], "routines": [], "limits": [], "daily_limit_inr": null}
@@ -200,12 +213,27 @@ def _sentences(text: str, limit: int) -> str:
     return text[: ends[-1]] if ends else _line(text, limit)
 
 
-def _routine(raw: object) -> RoutineDraft | None:
+def _email(raw: object, said: str | None) -> dict[str, Any] | None:
+    """What starts it. A sender the user never wrote is made up. said = None: checked elsewhere."""
+    if not isinstance(raw, dict):
+        return None
+    lists = {k: [v for v in ([raw[k]] if isinstance(raw.get(k), str) else raw.get(k) or []) if isinstance(v, str)][:10] for k in ("from", "subject", "words")}
+    if said is not None:
+        lists["from"] = [s for s in lists["from"] if s.strip().lstrip("@").lower() in said.lower()]
+    try:
+        return tidy({"kind": "email", **lists})
+    except TriggerError:  # nothing usable: the user fills it in
+        return {"kind": "email", "from": [], "subject": [], "words": []}
+
+
+def _routine(raw: object, said: str | None = None) -> RoutineDraft | None:
     if not isinstance(raw, dict):
         return None
     instructions = str(raw.get("instructions") or "").strip()[:MAX_INSTRUCTIONS]
     if not instructions:
         return None
+    if (trigger := _email(raw.get("email"), said)) is not None and not raw.get("days"):
+        return RoutineDraft(name=_line(raw.get("name"), 80) or "Its work", instructions=instructions, trigger=trigger)
     named = raw.get("days") if isinstance(raw.get("days"), list) else []
     days = sorted({DAY_NAMES.index(d) for d in (str(n).lower()[:3] for n in named) if d in DAY_NAMES})
     clock = _CLOCK.fullmatch(str(raw.get("time") or "").strip())
@@ -221,8 +249,8 @@ def _routine(raw: object) -> RoutineDraft | None:
     )
 
 
-def _routines(raw: object) -> list[RoutineDraft]:
-    found = [r for r in map(_routine, raw if isinstance(raw, list) else []) if r is not None][:MAX_ROUTINES]
+def _routines(raw: object, said: str) -> list[RoutineDraft]:
+    found = [r for r in (_routine(x, said) for x in (raw if isinstance(raw, list) else [])) if r is not None][:MAX_ROUTINES]
     names: set[str] = set()
     for routine in found:  # a bot can't have two skills with one name
         base, n = routine.name, 1
@@ -257,13 +285,16 @@ def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None
     job = _sentences(" ".join(str(data.get("job") or "").split()), MAX_JOB)
     needs = {n for n in _lines(data.get("needs"), 40, 20) if n in policy_rules.BY_ID}
     needs -= {a.id for app in APPS if app not in can.apps for a in app.actions}
-    routines = _routines(data.get("routines"))
+    routines = _routines(data.get("routines"), said)
+    if any(r.trigger for r in routines):
+        needs.add("read_email")  # it is shown the email
     if any(r.days for r in routines):
         job = _WHEN.sub("", job)
     if not name or not job:
         return None
     setup = list(dict.fromkeys(can.missing[n] for n in policy_rules.BY_ID if n in needs and n in can.missing))
-    if can.routines_full and any(r.days for r in routines):
+    setup += [f"Say which emails start “{r.name}”." for r in routines if r.unfinished]
+    if can.routines_full and any(r.days or r.trigger for r in routines):
         setup.append(can.routines_full)
     limit = data.get("daily_limit_inr")
     named = type(limit) is int and 1 <= limit <= 100_000 and re.search(rf"(?<!\d){limit}(?!\d)", said.replace(",", ""))

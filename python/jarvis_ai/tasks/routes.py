@@ -14,6 +14,7 @@ from jarvis_ai.apps.catalog import ask_words
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import BotUnavailable
 from jarvis_ai.tasks.models import FINAL_STATUSES, Task, TaskStep
+from jarvis_ai.tools.outside import inside
 from jarvis_ai.tasks.service import TaskConflict, TaskService
 
 router = APIRouter()
@@ -74,6 +75,7 @@ class TaskOut(BaseModel):
     bot_id: str | None = None
     source: str
     skill_id: str | None = None
+    input: str | None = None  # what started it, such as the email
     result: str | None = None
     error: str | None = None
     sources: list[str]
@@ -130,6 +132,7 @@ def task_out(task: Task) -> TaskOut:
         bot_id=task.bot_id,
         source=task.source,
         skill_id=task.skill_id,
+        input=inside(task.input) if task.input else None,
         result=task.result,
         error=task.error,
         sources=task.sources,
