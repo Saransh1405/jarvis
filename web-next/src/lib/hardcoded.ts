@@ -369,7 +369,7 @@ const events = (run: (send: (event: unknown) => void) => Promise<void>, signal?:
 };
 
 let files: StoredFile[] = [
-  { id: "file-rent", name: "Rent agreement.pdf", mime: "application/pdf", size: 1_240_000, pages: 6, created_at: ago(3 * DAY), conversation_id: "launch-email" },
+  { id: "file-rent", name: "Rent agreement.pdf", mime: "application/pdf", size: 1_240_000, pages: 6, created_at: ago(3 * DAY), conversation_id: "launch-email", made: false, version: 1 },
 ];
 
 function streamReply(message: string, conversationId: string | null, botId: string | null, fileIds: string[]): Response {
@@ -381,7 +381,11 @@ function streamReply(message: string, conversationId: string | null, botId: stri
     const limit = limitReached("messages");
     if (limit) return send({ type: "error", error: limit, status_code: 402 });
     used.messages += 1;
-    const { text, pending } = replyTo(message);
+    const wants = /\b(?:make|create)\b.*\b(spreadsheet|excel|slides|presentation|word|pdf)\b/i.exec(message)?.[1].toLowerCase();
+    const kind = wants && (/spread|excel/.test(wants) ? "xlsx" : /slides|pres/.test(wants) ? "pptx" : wants === "pdf" ? "pdf" : "docx");
+    const made: StoredFile[] = kind ? [{ id: newId("file"), name: `Monthly budget.${kind}`, mime: "", size: 18_400, pages: 1, created_at: ago(0), conversation_id: conversationId, made: true, version: 1 + files.filter((f) => f.name === `Monthly budget.${kind}`).length }] : [];
+    files = [...made, ...files];
+    const { text, pending } = kind ? { text: "I made your monthly budget, with rent, food and travel, and a total for each month.", pending: null } : replyTo(message);
     for (const word of text.match(/\S+\s*/g) ?? []) {
       send({ type: "token", content: word });
       await pause(35);
@@ -392,8 +396,8 @@ function streamReply(message: string, conversationId: string | null, botId: stri
       chats = [c, ...chats];
     }
     c.updated_at = ago(0);
-    c.messages.push({ id: newId("m"), role: "user", content: message, metadata: { files: files.filter((f) => fileIds.includes(f.id)) } }, { id: newId("m"), role: "assistant", content: text || "Before I do this, I need your OK." });
-    send({ type: pending ? "confirm_required" : "done", conversation_id: c.id, pending_action: pending ?? null });
+    c.messages.push({ id: newId("m"), role: "user", content: message, metadata: { files: files.filter((f) => fileIds.includes(f.id)) } }, { id: newId("m"), role: "assistant", content: text || "Before I do this, I need your OK.", metadata: { files: made } });
+    send({ type: pending ? "confirm_required" : "done", conversation_id: c.id, pending_action: pending ?? null, files: made });
   });
 }
 
@@ -472,7 +476,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       if (action === "link") return json({ url: "about:blank" });
       if (action === "done") return json(files.find((f) => f.id === id));
       if (method === "GET") return json({ on: true, largest: mine.file_mb * 1e6, space: mine.space_mb * 1e6, used: files.reduce((n, f) => n + f.size, 0), files });
-      const file: StoredFile = { id: newId("file"), name: String(body.name), mime: String(body.mime), size: Number(body.size), pages: 1, created_at: ago(0), conversation_id: null };
+      const file: StoredFile = { id: newId("file"), name: String(body.name), mime: String(body.mime), size: Number(body.size), pages: 1, created_at: ago(0), conversation_id: null, made: false, version: 1 };
       files = [file, ...files];
       return json({ id: file.id, upload: { url: "", headers: {} } }, 201);
     }

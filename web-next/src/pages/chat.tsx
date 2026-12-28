@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Copy, FileText, History, MessageSquarePlus, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronDown, Copy, History, MessageSquarePlus, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -13,7 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { answerInChat, botOf, loadMessages, MAIN, movedTo, retryMessage, sendMessage, stopAnswer, useAnswering, useStore } from "@/data/store";
 import type { Bot, Chat as ChatT, Message, Resource } from "@/data/types";
-import { HAND_OVER, openFile, type Edits, type FileRef } from "@/lib/api";
+import { FileChips } from "@/components/app/file-chips";
+import { HAND_OVER, type Edits, type FileRef } from "@/lib/api";
 import { ago, daysFromToday, text } from "@/lib/format";
 import { useScreen, useTitle } from "@/lib/screen";
 import { ListSkeleton, LoadError } from "@/components/app/page";
@@ -62,7 +63,7 @@ function CopyButton({ text }: { text: string }) {
 function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot; live: boolean }) {
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
-  if (m.role === "user") return <li className="flex flex-col items-end gap-2">{!!m.files?.length && <ul className="flex max-w-[86%] flex-wrap justify-end gap-2" aria-label="Files you sent">{m.files.map((f) => <li key={f.id} className="min-w-0"><Button size="sm" variant="outline" className="max-w-64" onClick={() => void openFile(f.id).catch((e: Error) => toast.error(e.message))}><FileText /><span className="truncate">{f.name}</span></Button></li>)}</ul>}<p className="max-w-[min(34rem,86%)] rounded-xl rounded-br-xs bg-bubble text-bubble-foreground px-4 py-2.5 text-base whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="sr-only">You: </span>{m.content}</p></li>;
+  if (m.role === "user") return <li className="flex flex-col items-end gap-2"><FileChips files={m.files} label="Files you sent" className="max-w-[86%] justify-end" /><p className="max-w-[min(34rem,86%)] rounded-xl rounded-br-xs bg-bubble text-bubble-foreground px-4 py-2.5 text-base whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="sr-only">You: </span>{m.content}</p></li>;
   const answer = async (yes: boolean, always = false, edits: Edits = {}) => {
     setBusy(true);
     const ok = await answerInChat(chat.id, m, yes, always, edits);
@@ -81,6 +82,7 @@ function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot
             {m.limit ? <Button asChild size="sm" variant="outline"><Link to="/settings/plan">See plans</Link></Button> : <Button size="sm" variant="outline" onClick={() => retryMessage(chat.id, m.id)}><RotateCcw />Try again</Button>}
           </div>
         ) : <RichText text={m.content} className="text-base" />}
+        <FileChips files={m.files} label="Files made for you" className="mt-3" />
         {m.made_bot && <Button asChild size="sm" variant="outline" className="mt-3"><Link to={`/bots/${encodeURIComponent(m.made_bot)}`}>Open the bot’s page</Link></Button>}
         {m.pending && !live && (m.answer ? (
           <p className="mt-3 flex items-center gap-2 text-muted-foreground">{m.answer === "approved" ? <Check className="size-4 text-success" aria-hidden="true" /> : <X className="size-4" aria-hidden="true" />}{m.answer === "approved" ? "You said yes" : "You said no"}{about && `: ${about}`}</p>

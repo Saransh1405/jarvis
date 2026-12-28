@@ -1,0 +1,160 @@
+"""Make real files: Word, PDF, Excel and PowerPoint. The model gives the content, office/ writes the file."""
+
+import asyncio
+import json
+import re
+from typing import Any
+
+from jarvis_ai.billing.plans import PlanLimitError
+from jarvis_ai.files.look import FileError
+from jarvis_ai.office import KINDS, MakeError, make
+from jarvis_ai.policy.policy import Tier
+from jarvis_ai.tools.base import Tool
+from jarvis_ai.tools.context import ToolContext
+from jarvis_ai.tools.outside import outside_text
+
+FILES_PROMPT = (
+    "You can make real files: create_document for Word and PDF, create_spreadsheet for Excel, create_presentation for PowerPoint. "
+    "Use them when the user asks for a file, document, PDF, spreadsheet, Excel sheet, slides or presentation, and only then. "
+    "Take every fact and number in a file from the user, their files or what you looked up, and never invent one to fill a gap. "
+    "Never do a sum yourself, you get them wrong: in a spreadsheet give the column a formula, elsewhere use calculator. "
+    "To change a file you made, make it again in full under the same name, which adds a version. If its content is not in this "
+    "conversation, read it first with open_made_file. "
+    "The user sees each file beside your answer, so say in a sentence or two what is in it, without a link and without repeating it all."
+)
+_at_once = asyncio.Semaphore(2)  # a long one takes a processor for some seconds
+
+
+def _name(args: dict[str, Any], kind: str) -> str:
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", str(args.get("name") or ""))
+    name = " ".join(re.sub(r"\.(?:docx?|pdf|xlsx?|pptx?)$", "", name.strip(), flags=re.IGNORECASE).split())[:80].strip(" .")
+    if not name:
+        raise MakeError("Give the file a short name.")
+    return f"{name}.{kind}"
+
+
+async def _create(kind: str, args: dict[str, Any], ctx: ToolContext) -> str:
+    if ctx.files is None or not ctx.user_id:
+        return "Error: files aren’t set up here."
+    content = {k: v for k, v in args.items() if k not in ("name", "format")}
+    shown: list[str] = []
+    try:
+        name = _name(args, kind)
+        async with _at_once:
+            data = await asyncio.to_thread(make, kind, name.rpartition(".")[0], content, shown)
+        file = await ctx.files.keep_made(
+            ctx.user_id, name, KINDS[kind], data, content, bot_id=ctx.bot_scope, conversation_id=ctx.conversation_id, task_id=ctx.task_id
+        )
+    except (MakeError, PlanLimitError, FileError) as exc:
+        return f"Error: {exc}"
+    ctx.made[:] = [f for f in ctx.made if f["name"] != file.name] + [file.ref]  # a second try takes the place of the first
+    again = f", version {file.version}. The earlier version is still in Files" if file.version > 1 else ""
+    worked = "\nWhat the formulas gave, to check and to use from here on:\n" + "\n\n".join(shown) if shown else ""
+    return f"Made “{file.name}”{again}. The user can open it beside your answer.{worked}"
+
+
+async def _document(args: dict[str, Any], ctx: ToolContext) -> str:
+    return await _create(str(args.get("format") or "docx").lower().strip("."), args, ctx)
+
+
+async def _spreadsheet(args: dict[str, Any], ctx: ToolContext) -> str:
+    return await _create("xlsx", args, ctx)
+
+
+async def _presentation(args: dict[str, Any], ctx: ToolContext) -> str:
+    return await _create("pptx", args, ctx)
+
+
+async def _open(args: dict[str, Any], ctx: ToolContext) -> str:
+    if ctx.files is None or not ctx.user_id:
+        return "Error: files aren’t set up here."
+    made = await ctx.files.made_by(ctx.user_id, ctx.bot_scope)
+    wanted = str(args.get("name") or "").strip().casefold()
+    match = next((f for f in made if f.name.casefold() == wanted), None) or next(
+        (f for f in made if wanted and wanted in f.name.casefold()), None
+    )
+    if match is None:
+        names = ", ".join(f"“{n}”" for n in list(dict.fromkeys(f.name for f in made))[:20])
+        return f"Error: there is no such file. {f'You made: {names}.' if names else 'You haven’t made any files yet.'}"
+    content = await ctx.files.content(ctx.user_id, match.id)
+    return f"“{match.name}”, version {match.version}, was made from:\n{outside_text(json.dumps(content, ensure_ascii=False))}"
+
+
+_NAME = {"type": "string", "description": "Short file name for the user, without an ending. The same name again makes a new version."}
+
+
+def _tool(name: str, description: str, properties: dict[str, Any], required: list[str], run) -> Tool:
+    # SAFE: it only adds a private file, and never replaces one.
+    return Tool(name=name, description=description, tier=Tier.SAFE, async_run=run,
+                parameters={"type": "object", "properties": properties, "required": required})
+
+
+def file_tools() -> list[Tool]:
+    text = {"type": "string"}
+    return [
+        _tool(
+            "create_document", "Make a Word or PDF file and give it to the user.",
+            {
+                "name": _NAME,
+                "format": {"type": "string", "enum": ["docx", "pdf"], "description": "docx = Word, which the user can edit. pdf = to print or send."},
+                "markdown": {"type": "string", "description": "The whole text, ready to use, in Markdown. Start with '# ' and the title. Headings, lists, tables, **bold** and links work."},
+            },
+            ["name", "format", "markdown"], _document,
+        ),
+        _tool(
+            "create_spreadsheet", "Make an Excel file and give it to the user.",
+            {
+                "name": _NAME,
+                "sheets": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": text,
+                        "columns": {"type": "array", "items": {
+                            "type": "object",
+                            "properties": {
+                                "heading": text,
+                                "type": {"type": "string", "enum": ["text", "number", "money", "percent", "date"],
+                                         "description": "What the cells hold. Phone, account and ID numbers are text."},
+                                "currency": {"type": "string", "description": "For money: its sign, such as ₹ or $."},
+                                "formula": {"type": "string", "description": (
+                                    "Needed for a column that follows from others, such as an amount or a share. Name columns by heading: "
+                                    "=[Quantity]*[Rate], =[Amount]*(1+[GST]), =[Amount]/SUM([Amount]). It fills every row, so leave those cells empty."
+                                )},
+                                "total": {"type": "boolean", "description": "true adds the column up in a last row. Never write a total row yourself."},
+                            },
+                            "required": ["heading", "type"],
+                        }},
+                        "rows": {"type": "array", "items": {"type": "array", "items": text}, "description": (
+                            "Each row has one cell for each column, as text: 1250.50, a percent with its sign such as 18%, dates as 2026-12-29, empty when not known. "
+                            "Copy values as they were given. Leave cells empty under a column with a formula."
+                        )},
+                    },
+                    "required": ["name", "columns", "rows"],
+                }},
+            },
+            ["name", "sheets"], _spreadsheet,
+        ),
+        _tool(
+            "create_presentation", "Make a PowerPoint file and give it to the user.",
+            {
+                "name": _NAME,
+                "title": {"type": "string", "description": "On the first slide, which is added for you."},
+                "subtitle": text,
+                "slides": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "What this slide says, in one line."},
+                        "points": {"type": "array", "items": text, "description": "3 to 6 short points."},
+                        "table": {"type": "array", "items": {"type": "array", "items": text}, "description": "Instead of points: rows of cells, the headings first."},
+                        "notes": {"type": "string", "description": "What to say while showing it."},
+                    },
+                    "required": ["title"],
+                }},
+            },
+            ["name", "title", "slides"], _presentation,
+        ),
+        _tool(
+            "open_made_file", "Read back the content of a file you made earlier, to change it or answer about it.",
+            {"name": {"type": "string", "description": "Its name, or part of it."}}, ["name"], _open,
+        ),
+    ]

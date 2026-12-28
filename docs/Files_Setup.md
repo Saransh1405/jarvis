@@ -1,6 +1,6 @@
 # Files setup (Cloudflare R2)
 
-Lets people attach images and PDFs in chats and on Telegram. Files stay off until this is done.
+Lets people attach images and PDFs in chats and on Telegram, and lets Jarvis make Word, Excel, PowerPoint and PDF files. Files stay off until this is done.
 
 ## 1. Make the bucket
 

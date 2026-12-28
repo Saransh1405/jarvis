@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,7 @@ class OutboundMessage:
     buttons: list[list[Button]] | None = None
     format: Literal["plain", "rich"] = "rich"
     reply_to: str | None = None
+    files: list[Any] = field(default_factory=list)  # what to send after the text, as a message names them
 
 
 @dataclass(frozen=True)

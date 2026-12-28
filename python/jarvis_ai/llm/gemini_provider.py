@@ -3,8 +3,8 @@
 import json
 from typing import Any
 
-from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
-from jarvis_ai.llm.openai_provider import OpenAIProvider, add_files
+from jarvis_ai.llm.agent_types import AgentTurn
+from jarvis_ai.llm.openai_provider import OpenAIProvider, add_files, read_calls
 from jarvis_ai.llm.usage import from_openai
 
 # https://ai.google.dev/gemini-api/docs/openai
@@ -97,17 +97,10 @@ class GeminiProvider(OpenAIProvider):
         if payloads and not _thought_signature_present(payloads):
             payloads = _inject_skip_thought_signature(payloads)
 
-        tool_calls: list[ToolCall] = []
-        if message.tool_calls:
-            for call in message.tool_calls:
-                args = json.loads(call.function.arguments or "{}")
-                tool_calls.append(
-                    ToolCall(
-                        id=call.id,
-                        name=call.function.name,
-                        arguments=args,
-                    )
-                )
+        tool_calls = read_calls(response.choices[0])
+        for payload, call in zip(payloads, tool_calls, strict=False):
+            if call.cut_off:  # sent back with the next request, which must hold whole JSON
+                payload["function"] = {**payload["function"], "arguments": json.dumps(call.arguments)}
 
         return AgentTurn(
             text=message.content,

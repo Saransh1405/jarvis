@@ -53,6 +53,7 @@ from jarvis_ai.tools.context import (
     ToolCallLogStore,
     ToolContext,
 )
+from jarvis_ai.tools.file_tools import FILES_PROMPT
 from jarvis_ai.tools.registry import ToolRegistry, build_default_registry
 from jarvis_ai.user_settings.formatting import format_datetime_local, now_local_iso
 from jarvis_ai.user_settings.models import UserSettings
@@ -161,7 +162,7 @@ class Orchestrator:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry(
-            google=google is not None, web=web is not None, bots=bot_chat is not None,
+            google=google is not None, web=web is not None, bots=bot_chat is not None, files=files is not None,
             apps=apps.apps if apps is not None else (),
         )
         self._policy = policy or PolicyEngine()
@@ -255,6 +256,7 @@ class Orchestrator:
             jobs=self._jobs,
             google=self._google,
             web=self._web,
+            files=self._files if user_id else None,
             billing=self._billing,
             skills=self._skills,
             findings=self._findings,
@@ -305,6 +307,8 @@ class Orchestrator:
             sections.append(apps_prompt)
         if self._web is not None:
             sections.append(WEB_PROMPT)
+        if self._files is not None and user_id:
+            sections.append(FILES_PROMPT)
         if self._browsers is not None and user_id and await self._browsers.enabled(user_id):
             sections.append(BROWSER_IN_CHAT)
         if self._skills is not None and user_id:
@@ -379,11 +383,17 @@ class Orchestrator:
         conversation_id: str,
         messages: list[dict[str, Any]],
         start_index: int,
+        files: list[dict[str, Any]] | None = None,
     ) -> None:
+        """files = what was made on the way. The last answer keeps them."""
         if self._conversations is None:
             return
-        for msg in messages[start_index:]:
+        new = messages[start_index:]
+        last = next((m for m in reversed(new) if m.get("role") == "assistant"), None)
+        for msg in new:
             role, content, metadata = llm_message_to_stored(msg)
+            if files and msg is last:
+                metadata["files"] = files
             if role not in ("user", "assistant", "tool"):
                 continue
             await self._conversations.append_message(
@@ -501,6 +511,7 @@ class Orchestrator:
             system_prompt = await self._build_system_prompt(
                 user_id, message, user_cfg, channel=channel, bot=bot, apps_prompt=apps_prompt(tool_ctx, [{"role": "user", "content": message}])
             )
+            tool_ctx.conversation_id = conv_id
             if files:
                 await self._files.attach(user_id, files, conv_id, bot.scope)
             with await self._open_files(user_id, [said], llm):
@@ -517,6 +528,7 @@ class Orchestrator:
                     tool_logger=self._tool_logger,
                     files=said.get("files"),
                 )
+            result.files = tool_ctx.made
             log_agent_tools_summary(user_id, conv_id, result.tools_used)
             return conv_id, result
 
@@ -567,6 +579,7 @@ class Orchestrator:
             await self._files.attach(user_id, files, conv_id, bot.scope)
         llm_messages.append(said)
         ctx = tool_ctx
+        ctx.conversation_id = conv_id
         # The shortcuts only read the words, so a message with files goes to the model.
         shortcut = None if files else await _try_calculator_shortcut(
             message, self._tools, ctx, self._tool_logger
@@ -615,7 +628,8 @@ class Orchestrator:
             )
         if result.pending_action is not None:
             apply_pending_confirm_to_messages(llm_messages, result.message)
-        await self._persist_llm_slice(user_id, conv_id, llm_messages, agent_start)
+        result.files = tool_ctx.made
+        await self._persist_llm_slice(user_id, conv_id, llm_messages, agent_start, result.files)
         log_agent_tools_summary(user_id, conv_id, result.tools_used)
         return conv_id, result
 
@@ -695,6 +709,7 @@ class Orchestrator:
             "source": self._source_label(result.tools_used, result.pending_action),
             "tools_used": result.tools_used or None,
             "pending_action": self._pending_action_payload(result.pending_action),
+            "files": result.files,
         }
 
     async def stream_chat(
@@ -750,6 +765,7 @@ class Orchestrator:
                 "source": self._source_label(result.tools_used, result.pending_action),
                 "tools_used": result.tools_used or None,
                 "pending_action": self._pending_action_payload(result.pending_action),
+                "files": result.files,
             }
         )
 
@@ -800,6 +816,7 @@ class Orchestrator:
                 await self._bots.always_allow(user_id, bot.scope, record.tool_name)
                 bot = await self._bots.resolve(user_id, bot.scope)
             tool_ctx = await self._with_apps(self._tool_context(user_id, user_cfg.timezone, bot))
+            tool_ctx.conversation_id = record.conversation_id
             with usage_scope(
                 "approval", user_id=user_id, conversation_id=record.conversation_id, bot_id=bot.scope
             ), await self._open_files(user_id, messages, llm):
@@ -830,7 +847,7 @@ class Orchestrator:
             apply_pending_confirm_to_messages(messages, result.message)
         conv_id = record.conversation_id or "conv-stub"
         if self._conversations is not None and record.conversation_id:
-            await self._persist_llm_slice(user_id, record.conversation_id, messages, resume_start)
+            await self._persist_llm_slice(user_id, record.conversation_id, messages, resume_start, tool_ctx.made)
 
         return {
             "message": result.message,
@@ -842,6 +859,7 @@ class Orchestrator:
             "pending_action": self._pending_action_payload(result.pending_action),
             "action_id": action_id,
             "bot_id": tool_ctx.bot_id,
+            "files": tool_ctx.made,
             "status": "executed",
         }
 

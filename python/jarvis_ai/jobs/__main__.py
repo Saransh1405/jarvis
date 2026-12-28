@@ -63,7 +63,7 @@ async def _loop() -> None:
     browsers = build_browsers(settings, pool, billing)
     files = build_files(settings, pool, billing)
     stack = build_delivery_stack(
-        pool, settings, user_settings, reminders, pending, meter, google, model_keys
+        pool, settings, user_settings, reminders, pending, meter, google, model_keys, files
     )
     embedder = build_embedder(settings, meter)
     memory = PostgresMemoryStore(pool, embedder=embedder)
@@ -71,11 +71,11 @@ async def _loop() -> None:
     bots = build_bots(settings, pool)
     skills = Skills(
         skills_store(pool), bots=bots, billing=billing, user_settings=user_settings, notifier=stack.notifier,
-        google=google, web=web, apps=apps,
+        google=google, web=web, apps=apps, files=files,
     )
     task_handlers = _task_handlers(
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-        bots, skills, browsers, apps,
+        bots, skills, browsers, apps, files,
     )
     watcher = ReplyWatcher(
         TasksRepository(pool),
@@ -166,7 +166,7 @@ async def _loop() -> None:
 
 def _task_handlers(
     settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-    bots, skills, browsers, apps,
+    bots, skills, browsers, apps, files,
 ) -> dict:
     planner = stack.briefs._llm
     if planner is None:
@@ -194,6 +194,7 @@ def _task_handlers(
         findings=findings_store(pool),
         browsers=browsers,
         apps=apps,
+        files=files,
     )
     skills.tasks = TaskService(tasks, runner, pending, JobDispatcher(stack.jobs), billing, bots)
     return {TASK_JOB_KIND: TaskRunHandler(runner)}

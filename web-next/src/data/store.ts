@@ -513,7 +513,7 @@ async function answer(chatId: string, text: string, botId: string, files: api.Fi
     }, apiBot(botId), stream.stop.signal, files);
     if (mine !== session) return;
     const pending = api.withActionId(res.pendingAction, res.message) as PendingAction | null;
-    write({ content: pending ? NEEDS_OK : res.message || "I don’t have anything to add.", ...(pending ? { pending } : {}) });
+    write({ content: pending ? NEEDS_OK : res.message || "I don’t have anything to add.", files: res.files, ...(pending ? { pending } : {}) });
     real = res.conversationId ?? chatId;
   } catch (e) {
     if (mine !== session || e instanceof api.UnauthorizedError) return;
@@ -536,14 +536,14 @@ async function answer(chatId: string, text: string, botId: string, files: api.Fi
 export async function answerInChat(chatId: string, m: Message, yes: boolean, always = false, edits: api.Edits = {}): Promise<boolean> {
   const mark = (a: Message["answer"]) => editChat(chatId, (c) => ({ ...c, messages: c.messages?.map((x) => (x.id === m.id ? { ...x, answer: a } : x)) ?? null }));
   mark(yes ? "approved" : "declined");
-  const r = await change<{ message?: string; bot_id?: string | null; pending_action?: api.PendingAction | null }>(yes ? "That didn’t go through" : "That wasn’t cancelled", () => (yes ? api.approveAction(m.pending!.action_id, always, edits) : api.rejectAction(m.pending!.action_id)));
+  const r = await change<{ message?: string; bot_id?: string | null; pending_action?: api.PendingAction | null; files?: api.FileRef[] }>(yes ? "That didn’t go through" : "That wasn’t cancelled", () => (yes ? api.approveAction(m.pending!.action_id, always, edits) : api.rejectAction(m.pending!.action_id)));
   if (!r.ok) {
     mark(undefined);
     return false;
   }
   const reply = r.value.message || (yes ? "Done." : "Okay, I won’t do that.");
   const next = api.withActionId(r.value.pending_action ?? null, reply) as PendingAction | null;
-  addMessage(chatId, { id: newId("m"), role: "assistant", content: next ? NEEDS_OK : reply, at: now(), ...(next ? { pending: next } : {}), ...(r.value.bot_id ? { made_bot: r.value.bot_id } : {}) });
+  addMessage(chatId, { id: newId("m"), role: "assistant", content: next ? NEEDS_OK : reply, at: now(), files: r.value.files, ...(next ? { pending: next } : {}), ...(r.value.bot_id ? { made_bot: r.value.bot_id } : {}) });
   void refresh("bots", "tasks", "reminders", "routines");
   return true;
 }

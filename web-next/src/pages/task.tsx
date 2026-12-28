@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
+import { FileChips } from "@/components/app/file-chips";
 import { askWords, TaskAsk } from "@/components/app/ask-card";
 import { useConfirm } from "@/components/app/confirm";
 import { useStartTask } from "@/components/app/new-task";
@@ -92,6 +93,7 @@ export default function TaskPage() {
           {t.watching && (
             <div className="flex gap-3.5 rounded-xl bg-muted p-5"><Clock className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden="true" /><div><h2 className="text-base font-semibold">Waiting for {t.watching.senders.join(" or ")} to reply</h2><p className="mt-0.5 text-muted-foreground">Jarvis carries on as soon as the email arrives. It stops waiting {when(t.watching.until).replace(/^(Today|Tomorrow)/, (d) => d.toLowerCase())}.</p></div></div>
           )}
+          {!!t.files?.length && <Section title="Files"><FileChips files={t.files} label="Files made for you" /></Section>}
           {t.result && (
             <Section title={t.status === "done" ? "Result" : "What it has so far"} action={<span className="flex"><Button size="sm" variant="ghost" onClick={() => { download(fileName(t.title), t.result!, "text/markdown"); toast.success("Result downloaded"); }}><Download />Download</Button><Button size="sm" variant="ghost" onClick={() => void navigator.clipboard.writeText(t.result!).then(() => toast.success("Result copied"), () => toast.error("Your browser blocked copying"))}><Copy />Copy</Button></span>}>
               <RichText text={t.result!} className="max-w-[68ch] text-base" />

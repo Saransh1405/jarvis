@@ -100,6 +100,9 @@ class ToolContext:
     apps: Any | None = None  # AppsService, when set up
     apps_prompt: str = ""  # what the model must know about the user's connected apps
     apps_to_open: dict[str, Any] = field(default_factory=dict)  # the main chat's connected apps, a Brief by id: their tools wait for open_app
+    files: Any | None = None  # Files, when set up
+    conversation_id: str | None = None  # the chat this is in
+    made: list[dict[str, Any]] = field(default_factory=list)  # filled by the file tools: what to show beside the answer
     billing: Any | None = None  # Billing, for daily limits
     skills: Any | None = None  # Skills service
     findings: Any | None = None  # what its bots found in earlier tasks

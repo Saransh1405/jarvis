@@ -52,12 +52,13 @@ def _now() -> datetime:
 
 
 class Skills:
-    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None, google=None, web=None, apps=None) -> None:
+    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None, google=None, web=None, apps=None, files=None) -> None:
         self._store = store
         self._bots = bots
         self._billing = billing
         self._settings = user_settings
         self._notifier = notifier
+        self._files = files
         self._sources = build_sources(google, web, store, apps)  # what can start a routine besides the clock
         self.tasks = None  # TaskService; set after both exist, since tasks can use skills too
 
@@ -339,7 +340,7 @@ class Skills:
             await self._store.update(skill.id, failures=0, **({} if skill.trigger else {"last_error": None}))
             text = task.result or "Done."
             text = text if len(text) <= RESULT_LIMIT else text[:RESULT_LIMIT].rstrip() + "… Open Tasks to read the rest."
-            await self.tell(skill, text, f"{task.id}:done", rich=True, task=task)
+            await self.tell(skill, text, f"{task.id}:done", rich=True, task=task, files=await self._made_by(task))
         elif task.status == "waiting":
             waiting = task.waiting_step()
             ask = (waiting.ask or {}).get("tool_name", "something") if waiting else "something"
@@ -359,14 +360,24 @@ class Skills:
             await self._store.update(skill.id, **fields)
             await self.tell(skill, text, f"{task.id}:failed:{failures}", task=task)
 
-    async def tell(self, skill: Skill, text: str, key: str, rich: bool = False, task: Task | None = None) -> None:
+    async def _made_by(self, task: Task) -> list:
+        """The files it made, for a channel that can send them."""
+        if self._files is None or self._notifier is None:
+            return []
+        try:
+            return (await self._files.for_tasks(task.user_id, [task.id])).get(task.id, [])
+        except Exception:
+            logger.exception("could not look up the files of task %s", task.id)
+            return []
+
+    async def tell(self, skill: Skill, text: str, key: str, rich: bool = False, task: Task | None = None, files: list | None = None) -> None:
         if self._notifier is None:
             return
         try:  # the user chose this time, so quiet hours don't apply
             await self._notifier.notify(
                 skill.user_id,
                 "routine",
-                OutboundMessage(text=f"{task.title if task and task.input else skill.name}\n{text}", format="rich" if rich else "plain"),
+                OutboundMessage(text=f"{task.title if task and task.input else skill.name}\n{text}", format="rich" if rich else "plain", files=files or []),
                 dedupe_key=f"routine:{skill.id}:{key}",
                 bypass_quiet_hours=True,
                 ref_id=task.id if task else skill.last_task_id,

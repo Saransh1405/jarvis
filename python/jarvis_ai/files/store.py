@@ -1,14 +1,26 @@
 """The record of each file. Contents are in storage.py."""
 
 import asyncio
+import json
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from uuid import uuid4
 
 import asyncpg
 
 UPLOAD_TIME = timedelta(hours=1)  # longer than an upload link works, so nothing arrives after its record is gone
 UNUSED_TIME = timedelta(hours=24)  # attached in the message box and never sent
+
+
+@dataclass(frozen=True)
+class Made:
+    """What to keep about a file Jarvis makes. content = what it was made from."""
+
+    content: dict[str, Any]
+    bot_id: str | None = None
+    conversation_id: str | None = None
+    task_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -24,6 +36,8 @@ class File:
     created_at: datetime
     bot_id: str | None = None
     conversation_id: str | None = None
+    task_id: str | None = None
+    version: int = 1
 
     @property
     def ref(self) -> dict:
@@ -38,14 +52,19 @@ def _now() -> datetime:
 class InMemoryFiles:
     def __init__(self) -> None:
         self.rows: dict[str, File] = {}
+        self._content: dict[str, dict[str, Any]] = {}
         self._lock = asyncio.Lock()
 
-    async def add(self, user_id: str, name: str, mime: str, size: int, source: str, space: int | None) -> File | None:
+    async def add(self, user_id: str, name: str, mime: str, size: int, source: str, space: int | None, made: Made | None = None) -> File | None:
         """Hold a place for it. None when it doesn't fit in the user's space (in bytes; None = no limit)."""
         async with self._lock:
             if space is not None and await self.used(user_id) + size > space:
                 return None
             row = File(str(uuid4()), user_id, name, mime, size, 1, source, "waiting", _now())
+            if made is not None:
+                before = [f.version for f in self.rows.values() if (f.user_id, f.source, f.bot_id, f.name) == (user_id, source, made.bot_id, name)]
+                row = replace(row, bot_id=made.bot_id, conversation_id=made.conversation_id, task_id=made.task_id, version=max(before, default=0) + 1)
+                self._content[row.id] = made.content
             self.rows[row.id] = row
             return row
 
@@ -60,6 +79,13 @@ class InMemoryFiles:
         """Newest first."""
         mine = [f for f in self.rows.values() if f.user_id == user_id and f.status == "ready"]
         return sorted(mine, key=lambda f: f.created_at, reverse=True)
+
+    async def for_tasks(self, user_id: str, task_ids: list[str]) -> list[File]:
+        """Oldest first."""
+        return [f for f in reversed(await self.list(user_id)) if f.task_id in task_ids]
+
+    async def content(self, user_id: str, file_id: str) -> dict[str, Any] | None:
+        return self._content.get(file_id) if await self.get(user_id, file_id) else None
 
     async def ready(self, file_id: str, mime: str, pages: int) -> File | None:
         row = self.rows.get(file_id)
@@ -98,7 +124,7 @@ class InMemoryFiles:
         self.rows.pop(file_id, None)
 
 
-_COLUMNS = "id::text, user_id, name, mime, size, pages, source, status, created_at, bot_id, conversation_id"
+_COLUMNS = "id::text, user_id, name, mime, size, pages, source, status, created_at, bot_id, conversation_id, task_id, version"
 
 
 def _row(row: asyncpg.Record | None) -> File | None:
@@ -109,16 +135,25 @@ class FilesRepository:
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
 
-    async def add(self, user_id: str, name: str, mime: str, size: int, source: str, space: int | None) -> File | None:
+    async def add(self, user_id: str, name: str, mime: str, size: int, source: str, space: int | None, made: Made | None = None) -> File | None:
         """Hold a place for it. None when it doesn't fit in the user's space (in bytes; None = no limit)."""
+        kept = made or Made({})
         async with self._pool.acquire() as conn, conn.transaction():
             # One at a time per user, so two uploads can't both take the last of the space.
             await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('files:' || $1, 0))", user_id)
             if space is not None and await self._used(conn, user_id) + size > space:
                 return None
             return _row(await conn.fetchrow(
-                f"INSERT INTO files (user_id, name, mime, size, source) VALUES ($1, $2, $3, $4, $5) RETURNING {_COLUMNS}",
-                user_id, name, mime, size, source,
+                f"""
+                INSERT INTO files (user_id, name, mime, size, source, bot_id, conversation_id, task_id, content, version)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, CASE WHEN $5 = 'made' THEN (
+                    SELECT COALESCE(MAX(version), 0) + 1 FROM files
+                    WHERE user_id = $1 AND source = 'made' AND name = $2 AND bot_id IS NOT DISTINCT FROM $6
+                ) ELSE 1 END)
+                RETURNING {_COLUMNS}
+                """,
+                user_id, name, mime, size, source, kept.bot_id, kept.conversation_id, kept.task_id,
+                json.dumps(kept.content) if made is not None else None,
             ))
 
     @staticmethod
@@ -139,6 +174,20 @@ class FilesRepository:
             f"SELECT {_COLUMNS} FROM files WHERE user_id = $1 AND status = 'ready' ORDER BY created_at DESC", user_id
         )
         return [File(**dict(r)) for r in rows]
+
+    async def for_tasks(self, user_id: str, task_ids: list[str]) -> list[File]:
+        """Oldest first."""
+        rows = await self._pool.fetch(
+            f"SELECT {_COLUMNS} FROM files WHERE user_id = $1 AND task_id = ANY($2::text[]) AND status = 'ready' ORDER BY created_at",
+            user_id, task_ids,
+        )
+        return [File(**dict(r)) for r in rows]
+
+    async def content(self, user_id: str, file_id: str) -> dict[str, Any] | None:
+        found = await self._pool.fetchval(
+            "SELECT content FROM files WHERE id::text = $1 AND user_id = $2 AND status <> 'deleted'", file_id, user_id
+        )
+        return json.loads(found) if isinstance(found, str) else found
 
     async def ready(self, file_id: str, mime: str, pages: int) -> File | None:
         return _row(await self._pool.fetchrow(

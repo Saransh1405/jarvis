@@ -16,7 +16,7 @@ import { agoInline } from "@/lib/format";
 const NEED: Resource[] = ["tasks", "bots"];
 const save = (t: Task) => { download(fileName(t.title), t.result!, "text/markdown"); toast.success("Downloaded", { description: fileName(t.title) }); };
 
-/** What you attached, and what finished tasks wrote. The second is no file store: each one is a task's result. */
+/** What you attached, what Jarvis made, and what finished tasks wrote. The last is no file store: each one is a task's result. */
 export default function Files() {
   const tasks = useStore((s) => s.tasks);
   const bots = useStore((s) => s.bots);
@@ -30,9 +30,10 @@ export default function Files() {
   const f = open ?? last;
 
   return (
-    <Page title="Files" need={NEED} width="narrow" description="What you attached in chats, and what your finished tasks wrote.">
+    <Page title="Files" need={NEED} width="narrow" description="What you attached, what Jarvis made for you, and what your finished tasks wrote.">
       <YourFiles />
-      {files.length === 0 ? <EmptyState icon={FileText} title="No files yet" action={<Button onClick={() => newTask({ text: "Compare three running shoes under ₹8,000 in a table" })}>Ask for a table</Button>}>When a task finishes, what it wrote lands here for you to read or download.</EmptyState> : (
+      <h2 className="mb-3 text-lg font-semibold">Written by your tasks</h2>
+      {files.length === 0 ? <EmptyState icon={FileText} title="Nothing written yet" action={<Button onClick={() => newTask({ text: "Compare three running shoes under ₹8,000 in a table" })}>Ask for a table</Button>}>When a task finishes, what it wrote lands here for you to read or download.</EmptyState> : (
         <Rows>
           {files.map((t) => (
             <li key={t.id} className="relative flex items-center gap-4 py-3 pr-3 pl-4 hover:bg-muted">

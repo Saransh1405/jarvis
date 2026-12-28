@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 
 from anthropic import AsyncAnthropic
@@ -176,5 +177,7 @@ class AnthropicProvider(LLMProvider):
                     )
                 )
 
+        if getattr(response, "stop_reason", None) == "max_tokens" and tool_calls and response.content[-1].type == "tool_use":
+            tool_calls[-1] = replace(tool_calls[-1], cut_off=True)
         text = "".join(text_parts) if text_parts else None
         return AgentTurn(text=text, tool_calls=tool_calls)

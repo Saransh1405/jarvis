@@ -47,7 +47,7 @@ def _reply(result: dict) -> OutboundMessage:
     pending = result.get("pending_action") or {}
     action_id = pending.get("action_id")
     if not action_id:
-        return OutboundMessage(text=str(result.get("message") or ""))
+        return OutboundMessage(text=str(result.get("message") or ""), files=result.get("files") or [])
     return OutboundMessage(
         text="I need your OK first.\n\n"
         + describe_action(str(pending.get("tool_name") or ""), pending.get("arguments") or {}),
@@ -56,6 +56,7 @@ def _reply(result: dict) -> OutboundMessage:
             Button(text="❌ Reject", callback_data=f"r:{action_id}"),
         ]],
         format="plain",
+        files=result.get("files") or [],
     )
 
 
@@ -396,6 +397,8 @@ class TelegramService:
             await self._telegram.edit_message(external_id, message_id, outcome)
         if result.get("pending_action"):  # the next step needs its own yes
             await self._send(row, _reply(result))
+        elif result.get("files") and self._telegram is not None:
+            await self._telegram.send_files(row, result["files"])
 
     async def _memory_page(self, user_id: str, arg: str) -> OutboundMessage:
         if self._memory is None or not hasattr(self._memory, "list"):

@@ -1,4 +1,4 @@
-"""Files people attach: private storage, a record of each, and limits per plan."""
+"""Files people attach and Jarvis makes: private storage, a record of each, and limits per plan."""
 
 from jarvis_ai.files.look import FileError
 from jarvis_ai.files.service import Files

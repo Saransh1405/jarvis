@@ -39,6 +39,20 @@ def _content(message: dict[str, Any]) -> list[dict[str, Any]]:
     return parts
 
 
+def read_calls(choice) -> list[ToolCall]:
+    """The tools it wants. One whose arguments stop in the middle is marked, since half an email must not be sent."""
+    calls = choice.message.tool_calls or []
+    found = []
+    for n, call in enumerate(calls, 1):
+        cut_off = n == len(calls) and getattr(choice, "finish_reason", None) == "length"
+        try:
+            arguments = json.loads(call.function.arguments or "{}")
+        except ValueError:
+            arguments, cut_off = {}, True
+        found.append(ToolCall(call.id, call.function.name, arguments if isinstance(arguments, dict) else {}, cut_off))
+    return found
+
+
 class OpenAIProvider(LLMProvider):
     """OpenAI Chat Completions API (streaming + tool calling)."""
 
@@ -119,15 +133,5 @@ class OpenAIProvider(LLMProvider):
         )
         await self._record_usage("agent_turn", from_openai(response.usage))
         message = response.choices[0].message
-        tool_calls: list[ToolCall] = []
-        if message.tool_calls:
-            for call in message.tool_calls:
-                args = json.loads(call.function.arguments or "{}")
-                tool_calls.append(
-                    ToolCall(
-                        id=call.id,
-                        name=call.function.name,
-                        arguments=args,
-                    )
-                )
+        tool_calls = read_calls(response.choices[0])
         return AgentTurn(text=message.content, tool_calls=tool_calls)

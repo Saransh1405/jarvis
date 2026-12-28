@@ -32,6 +32,7 @@ def build_delivery_stack(
     meter: UsageMeter | None = None,
     google=None,
     model_keys=None,
+    files=None,
 ) -> DeliveryStack:
     channels = _channels(pool)
     notifications = NotificationsRepository(pool)
@@ -39,7 +40,7 @@ def build_delivery_stack(
     telegram_client = None
     if settings.telegram_bot_token:
         telegram_client = HttpxTelegramClient(settings.telegram_bot_token)
-        adapters["telegram"] = TelegramAdapter(telegram_client)
+        adapters["telegram"] = TelegramAdapter(telegram_client, files)
     notifier = NotifyService(user_settings, notifications, adapters, channels)
     jobs = JobsRepository(pool)
     briefs = BriefService(

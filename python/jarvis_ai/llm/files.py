@@ -13,8 +13,6 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
-from jarvis_ai.tools.outside import outside_text
-
 
 @dataclass(frozen=True)
 class OpenFile:
@@ -45,6 +43,8 @@ def files_open(files: dict[str, OpenFile]) -> Iterator[None]:
 
 def with_files(message: dict[str, Any]) -> tuple[list[OpenFile], str]:
     """(the files to send as they are, the words to send with them)"""
+    from jarvis_ai.tools.outside import outside_text  # here, since tools use files
+
     sent, notes = [], []
     for ref in message.get("files") or ():
         file = _open.get().get(ref["id"])

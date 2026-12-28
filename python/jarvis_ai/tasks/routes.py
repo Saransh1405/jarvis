@@ -14,6 +14,7 @@ from jarvis_ai.actions.edit import editable
 from jarvis_ai.apps.catalog import ask_words
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import BotUnavailable
+from jarvis_ai.tasks.runner import FILES_LABEL
 from jarvis_ai.tasks.models import FINAL_STATUSES, Task, TaskStep
 from jarvis_ai.tools.outside import inside
 from jarvis_ai.tasks.service import TaskConflict, TaskService
@@ -101,6 +102,7 @@ class TaskOut(BaseModel):
     goal: GoalOut | None = None  # open-ended tasks only
     watching: Watching | None = None  # whose email it is waiting for
     notes: list[NoteOut] = []  # what the user added while it was going
+    files: list[dict[str, Any]] = []  # what it made: {id, name, mime, pages}
     created_at: str
     updated_at: str
     started_at: str | None = None
@@ -166,6 +168,14 @@ def task_out(task: Task) -> TaskOut:
     )
 
 
+async def _shown(request: Request, user_id: str, tasks: list[Task]) -> list[TaskOut]:
+    """With the files they made."""
+    files = getattr(request.app.state, "files", None)
+    makers = [t.id for t in tasks if FILES_LABEL in t.sources]
+    found = await files.for_tasks(user_id, makers) if files is not None and makers else {}
+    return [task_out(t).model_copy(update={"files": found.get(t.id, [])}) for t in tasks]
+
+
 def _service(request: Request) -> TaskService:
     service = getattr(request.app.state, "tasks", None)
     if service is None:
@@ -203,7 +213,7 @@ async def create_task(
         raise HTTPException(status_code=404, detail="bot not found") from None
     except BotUnavailable as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
-    return task_out(task)
+    return (await _shown(request, user_id, [task]))[0]
 
 
 @router.get("/api/v1/tasks", response_model=list[TaskOut])
@@ -215,7 +225,7 @@ async def list_tasks(
 ) -> list[TaskOut]:
     user_id = _user(request, x_user_id)
     rows = await _service(request).list(user_id, status=status, limit=limit)
-    return [task_out(t) for t in rows]
+    return await _shown(request, user_id, rows)
 
 
 @router.get("/api/v1/tasks/{task_id}", response_model=TaskOut)
@@ -225,7 +235,7 @@ async def get_task(
     x_user_id: str | None = Header(default=None, alias="X-User-ID"),
 ) -> TaskOut:
     user_id = _user(request, x_user_id)
-    return task_out(await _get_or_404(_service(request), user_id, task_id))
+    return (await _shown(request, user_id, [await _get_or_404(_service(request), user_id, task_id)]))[0]
 
 
 @router.post("/api/v1/tasks/{task_id}/cancel", response_model=TaskOut)
@@ -236,7 +246,7 @@ async def cancel_task(
 ) -> TaskOut:
     user_id = _user(request, x_user_id)
     try:
-        return task_out(await _service(request).cancel(user_id, task_id))
+        return (await _shown(request, user_id, [await _service(request).cancel(user_id, task_id)]))[0]
     except LookupError:
         raise HTTPException(status_code=404, detail="task not found") from None
     except TaskConflict as exc:
@@ -253,7 +263,7 @@ async def add_note(
     """Change or add something while the task is going."""
     user_id = _user(request, x_user_id)
     try:
-        return task_out(await _service(request).add_note(user_id, task_id, body.text))
+        return (await _shown(request, user_id, [await _service(request).add_note(user_id, task_id, body.text)]))[0]
     except LookupError:
         raise HTTPException(status_code=404, detail="task not found") from None
     except TaskConflict as exc:
@@ -268,7 +278,7 @@ async def retry_task(
 ) -> TaskOut:
     user_id = _user(request, x_user_id)
     try:
-        return task_out(await _service(request).retry(user_id, task_id))
+        return (await _shown(request, user_id, [await _service(request).retry(user_id, task_id)]))[0]
     except PlanLimitError as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from None
     except BotUnavailable as exc:
@@ -298,7 +308,7 @@ async def stream_task(
             if task is None:
                 yield f"data: {json.dumps({'type': 'error', 'error': 'task not found'})}\n\n"
                 return
-            snapshot = task_out(task).model_dump_json()
+            snapshot = (await _shown(request, user_id, [task]))[0].model_dump_json()
             if snapshot != last:
                 last = snapshot
                 yield f'data: {{"type": "task", "task": {snapshot}}}\n\n'

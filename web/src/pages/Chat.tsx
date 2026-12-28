@@ -17,6 +17,7 @@ import {
   type ChatMessage,
   type Conversation,
   type Edits,
+  type FileRef,
   type PendingAction,
 } from "../lib/api";
 import FileChips from "../components/FileChips";
@@ -117,7 +118,7 @@ export default function Chat({ botId }: { botId: string }) {
         sent,
       );
       const pending = withActionId(res.pendingAction, res.message);
-      setLines((l) => l.map((x) => (x.id === replyId ? { ...x, content: res.message || x.content, pending } : x)));
+      setLines((l) => l.map((x) => (x.id === replyId ? { ...x, content: res.message || x.content, pending, metadata: { files: res.files } } : x)));
       if (res.conversationId && res.conversationId !== convId.current) {
         convId.current = res.conversationId;
         createdHere.current = res.conversationId;
@@ -141,9 +142,9 @@ export default function Chat({ botId }: { botId: string }) {
     if (!a?.action_id) return;
     setLines((l) => l.map((x) => (x.id === line.id ? { ...x, content: `${askTitle(a)} You said ${yes ? "yes" : "no"}.`, pending: null } : x)));
     try {
-      const res: { message?: string; bot_id?: string | null; pending_action?: PendingAction | null } = yes ? await approveAction(a.action_id, always, line.edits ?? {}) : await rejectAction(a.action_id);
+      const res: { message?: string; bot_id?: string | null; pending_action?: PendingAction | null; files?: FileRef[] } = yes ? await approveAction(a.action_id, always, line.edits ?? {}) : await rejectAction(a.action_id);
       const reply = res.message ?? (yes ? "Done." : "Okay, I won’t do that.");
-      setLines((l) => [...l, { id: `r${Date.now()}`, role: "assistant", content: reply, pending: res.pending_action ?? null, madeBot: res.bot_id }]);
+      setLines((l) => [...l, { id: `r${Date.now()}`, role: "assistant", content: reply, pending: res.pending_action ?? null, madeBot: res.bot_id, metadata: { files: res.files } }]);
       if (res.bot_id) fetchBots().then(setBots).catch(() => {}); // it may be new, or have a new name
     } catch (e) {
       setLines((l) => l.map((x) => (x.id === line.id ? { ...x, pending: a } : x)));
@@ -211,7 +212,7 @@ export default function Chat({ botId }: { botId: string }) {
             )}
             {lines.map((m) => (
               <div key={m.id} style={{ display: "contents" }}>
-                {!!m.metadata?.files?.length && <FileChips files={m.metadata.files} onError={fail} />}
+                {m.role === "user" && !!m.metadata?.files?.length && <FileChips files={m.metadata.files} onError={fail} />}
                 <div className={`msg ${m.role === "user" ? "me" : "bot"}`}>
                   {(m.pending ? "Before I do this, I need your OK." : m.role === "user" ? m.content : m.content && <Linked text={m.content} />) || (
                     <span className="typing" aria-label="Jarvis is typing">
@@ -221,6 +222,7 @@ export default function Chat({ botId }: { botId: string }) {
                     </span>
                   )}
                 </div>
+                {m.role !== "user" && !!m.metadata?.files?.length && <FileChips files={m.metadata.files} mine={false} onError={fail} />}
                 {m.madeBot && <Link to={`/bots/${encodeURIComponent(m.madeBot)}`} className="btn quiet" style={{ alignSelf: "flex-start" }}>Open the bot’s page</Link>}
                 {m.pending && (
                   <div className="card alert page" style={{ alignSelf: "flex-start", maxWidth: 520, padding: 22 }}>

@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
-    llm_max_tokens: int = Field(default=4096, ge=1, le=200000)
+    llm_max_tokens: int = Field(default=8192, ge=1, le=200000)
 
     telegram_bot_token: str = ""
     telegram_bot_username: str = ""

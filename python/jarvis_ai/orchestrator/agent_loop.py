@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
+from jarvis_ai.llm.agent_types import CUT_OFF, AgentTurn, ToolCall
 from jarvis_ai.llm.base import LLMProvider
 from jarvis_ai.llm.messages import append_assistant_turn, append_tool_results, initial_messages
 from jarvis_ai.policy.decisions import PolicyDecision
@@ -51,6 +51,7 @@ class AgentResult:
     message: str
     tools_used: list[str] = field(default_factory=list)
     pending_action: PendingAction | None = None
+    files: list[dict[str, Any]] = field(default_factory=list)  # what it made, for the user to open
 
 
 def _policy_denied_message(tool_name: str, turned_off: bool = False) -> str:
@@ -206,6 +207,9 @@ async def _agent_loop(
             append_assistant_turn(messages, turn)
             results: list[str] = []
             for index, call in enumerate(turn.tool_calls):
+                if call.cut_off:
+                    results.append(CUT_OFF)
+                    continue
                 tool = registry.get(call.name)
                 if tool is not None and tool.interactive and ctx.browser is not None and await ctx.browser.held(ctx.task_id):
                     # The user took control, so whatever the bot wanted next becomes waiting for them.

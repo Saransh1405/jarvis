@@ -48,18 +48,21 @@ jobs:
       - run: pip install -e . pytest pytest-asyncio
       - run: python -m pytest tests -q
 
-  web:
+  web: # web-next is the live one
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: [web, web-next]
     defaults:
       run:
-        working-directory: web
+        working-directory: ${{ matrix.app }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: ${{ matrix.app }}/package-lock.json
       - run: npm ci
       - run: npm run build
 

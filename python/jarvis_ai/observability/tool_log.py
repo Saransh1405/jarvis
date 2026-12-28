@@ -32,8 +32,12 @@ _PRIVATE_RESULTS = {
     "browser_fill",
     "browser_hand_over",
     "browser_submit",
+    "create_document",
+    "create_spreadsheet",
+    "create_presentation",
+    "open_made_file",
 }
-_PRIVATE_ARGS = {"body", "description", "fields", "filled_in", "left_empty", "bot_says"}
+_PRIVATE_ARGS = {"body", "description", "fields", "filled_in", "left_empty", "bot_says", "markdown", "sheets", "slides"}
 
 
 def redact(tool_name: str, arguments: dict[str, Any], result: str) -> tuple[dict[str, Any], str]:

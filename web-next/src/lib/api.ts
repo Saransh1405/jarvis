@@ -49,7 +49,7 @@ export type PendingAction = {
 export type Edits = Record<string, string>;
 export type AskWords = { title: string; yes: string; no: string; done: string; declined: string };
 
-export type StreamResult = { conversationId: string | null; message: string; pendingAction: PendingAction | null };
+export type StreamResult = { conversationId: string | null; message: string; pendingAction: PendingAction | null; /** What it made. */ files: FileRef[] };
 
 export type BriefSections = { reminders: boolean; calendar: boolean; email: boolean; weather: boolean };
 
@@ -232,7 +232,7 @@ export const updateSettings = (patch: UserSettingsPatch) =>
 
 /** What a message keeps about a file it came with. */
 export type FileRef = { id: string; name: string; mime: string };
-export type StoredFile = FileRef & { size: number; pages: number; created_at: string; conversation_id: string | null };
+export type StoredFile = FileRef & { size: number; pages: number; created_at: string; conversation_id: string | null; /** By Jarvis, not attached. */ made: boolean; version: number };
 /** on = this server keeps files. Sizes are in bytes; space null = no limit. */
 export type FilesInfo = { on: boolean; largest: number; space: number | null; used: number; files: StoredFile[] };
 
@@ -249,7 +249,8 @@ export async function uploadFile(file: File, signal?: AbortSignal): Promise<Stor
   );
   if (upload.url) { // the sample UI has nowhere to send it
     const sent = await fetch(upload.url, { method: "PUT", headers: upload.headers, body: file, signal }).catch(() => null);
-    if (!sent?.ok) throw new Error("The upload didn’t finish. Check your connection and try again.");
+    // Storage that refuses a file looks the same here as a lost connection, so only blame the connection when it is down.
+    if (!sent?.ok) throw new Error(navigator.onLine ? "I couldn’t save that file right now. Try again in a minute." : "You’re offline. Connect and try again.");
   }
   return request<StoredFile>("POST", `/api/v1/files/${encodeURIComponent(id)}/done`, "I couldn’t open that file.", {});
 }
@@ -330,6 +331,7 @@ export async function streamChat(
   let full = "";
   let convId = conversationId;
   let pendingAction: PendingAction | null = null;
+  let made: FileRef[] = [];
   let finished = false;
 
   for (;;) {
@@ -341,7 +343,7 @@ export async function streamChat(
     for (const block of blocks) {
       const line = block.split("\n").find((l) => l.startsWith("data: "));
       if (!line) continue;
-      let ev: { type: string; content?: string; conversation_id?: string; error?: string; status_code?: number; pending_action?: unknown };
+      let ev: { type: string; content?: string; conversation_id?: string; error?: string; status_code?: number; pending_action?: unknown; files?: FileRef[] };
       try {
         ev = JSON.parse(line.slice(6));
       } catch {
@@ -354,6 +356,7 @@ export async function streamChat(
         finished = true;
         if (ev.conversation_id) convId = ev.conversation_id;
         pendingAction = asPending(ev.pending_action) ?? pendingAction;
+        made = ev.files ?? made;
       } else if (ev.type === "error") {
         const text = ev.error ?? "Jarvis hit an error.";
         throw ev.status_code === 402 ? new PlanLimitError(text) : new Error(text);
@@ -361,12 +364,12 @@ export async function streamChat(
     }
   }
   if (!finished) throw new Error("The reply was cut off. Try again.");
-  return { conversationId: convId, message: full, pendingAction };
+  return { conversationId: convId, message: full, pendingAction, files: made };
 }
 
 /** always = also stop asking about this kind of action, for the bot that asked. */
 export const approveAction = (id: string, always = false, edits: Edits = {}) =>
-  request<{ message: string; conversation_id: string; task_id?: string | null; bot_id?: string | null; pending_action?: PendingAction | null }>(
+  request<{ message: string; conversation_id: string; task_id?: string | null; bot_id?: string | null; pending_action?: PendingAction | null; files?: FileRef[] }>(
     "POST",
     `/api/v1/actions/${encodeURIComponent(id)}/approve`,
     "Couldn’t approve that.",
@@ -671,6 +674,8 @@ export type TaskItem = {
   result: string | null;
   error: string | null;
   sources: string[];
+  /** What it made. */
+  files?: FileRef[];
   tokens: number;
   cost_usd: number | null;
   steps: TaskStepItem[];

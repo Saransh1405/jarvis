@@ -23,7 +23,7 @@ from jarvis_ai.browser.providers import BrowserError
 from jarvis_ai.findings import about
 from jarvis_ai.apps.catalog import app_tool, title as app_title
 from jarvis_ai.google import GOOGLE_PROMPT
-from jarvis_ai.llm.agent_types import ToolCall
+from jarvis_ai.llm.agent_types import CUT_OFF, ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT
 from jarvis_ai.llm.patience import patiently
 from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
@@ -57,6 +57,7 @@ from jarvis_ai.tasks.report import (
 )
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.base import NotPossible
+from jarvis_ai.tools.file_tools import FILES_PROMPT
 from jarvis_ai.tools.outside import OUTSIDE_END, outside_text
 from jarvis_ai.tools.web_tools import PAGE_LINKS
 from jarvis_ai.user_settings.formatting import now_local_iso
@@ -301,6 +302,9 @@ def upgrade(goal: dict[str, Any]) -> None:
     goal["instead"] = {k: v for k, v in goal["instead"].items() if isinstance(v, list)}
 
 
+_MAKES = {"create_document": "Write", "create_spreadsheet": "Make the spreadsheet", "create_presentation": "Make the slides", "open_made_file": "Open"}
+
+
 def describe(name: str, args: dict[str, Any]) -> str:
     """One action, for the user's list."""
     def short(value: Any, limit: int = 80) -> str:
@@ -312,6 +316,8 @@ def describe(name: str, args: dict[str, Any]) -> str:
     if name in ("read_page", "browser_open"):
         parts = urlsplit(str(args.get("url") or ""))
         return f"{'Read' if name == 'read_page' else 'Open'} {short(parts.netloc.removeprefix('www.') + parts.path.rstrip('/')) or 'a page'}"
+    if name in _MAKES:
+        return f"{_MAKES[name]} “{short(args.get('name'))}”"
     if name == "past_findings":
         return "Look up what I found before"
     if name == "send_email":
@@ -495,7 +501,7 @@ class GoalRun:
 
         calls = answer.tool_calls[:CALLS_AT_ONCE]
         old, goal["fresh"] = goal["fresh"], []
-        finish = next((c for c in calls if c.name == FINISH), None)
+        finish = next((c for c in calls if c.name == FINISH and not c.cut_off), None)
         draft = str(finish.arguments.get("result") or "").strip() if finish else "" if calls else (answer.text or "").strip()
         findings = read_findings(finish.arguments.get("findings")) if finish else []
         await r._store.update(task.id, goal=goal)
@@ -531,6 +537,8 @@ class GoalRun:
         if widened:
             args["recent"] = widened
         label = describe(name, args)
+        if call.cut_off:
+            return await self._refuse(task, label, CUT_OFF, tally)
         decision = r._policy.evaluate(tool, name, task.user_id, ctx.rules)
         if tool is None or name in ctx.hidden or decision == PolicyDecision.DENY:
             return await self._refuse(task, label, f"Error: you can’t use {name} here. Find another way.", tally)
@@ -1292,6 +1300,7 @@ class GoalRun:
             ctx.apps_prompt,
             WEB_PROMPT if r._web is not None else "",
             BROWSER_PROMPT if ctx.browser is not None else "",
+            FILES_PROMPT if ctx.files is not None else "",
             f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}",
         ]))
 

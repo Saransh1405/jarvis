@@ -12,7 +12,7 @@ export const DAILY: NavItem[] = [
 /** What Jarvis knows and can reach. */
 export const LIBRARY: NavItem[] = [
   { to: "/memory", label: "Memory", icon: BrainCircuit, key: "m", about: "What Jarvis remembers about you" },
-  { to: "/files", label: "Files", icon: FileText, key: "f", about: "What your finished tasks wrote" },
+  { to: "/files", label: "Files", icon: FileText, key: "f", about: "What you attached and what Jarvis made" },
   { to: "/browser", label: "Browser", icon: Globe, key: "w", about: "Watch or take over the bots’ browser" },
   { to: "/apps", label: "Apps", icon: Blocks, key: "a", about: "Google, GitHub, Telegram and other connections" },
 ];

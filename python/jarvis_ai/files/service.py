@@ -1,4 +1,4 @@
-"""Keep, open and delete the files a user attaches, within their plan."""
+"""Keep, open and delete the files a user attaches and the ones Jarvis makes, within their plan."""
 
 import asyncio
 import logging
@@ -8,7 +8,7 @@ from typing import Any
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.files.look import IMAGES, PDF, TEXT_CHARS, FileError, check_image, kind_of, read_pdf, shrink
 from jarvis_ai.files.storage import StorageError
-from jarvis_ai.files.store import File
+from jarvis_ai.files.store import File, Made
 from jarvis_ai.llm.files import OpenFile
 
 logger = logging.getLogger(__name__)
@@ -36,9 +36,9 @@ class Files:
 
     # ---------- adding ----------
 
-    async def _add(self, user_id: str, name: str, mime: str, size: int, source: str) -> File:
+    async def _add(self, user_id: str, name: str, mime: str, size: int, source: str, made: Made | None = None) -> File:
         name = " ".join("".join(c for c in name if c.isprintable()).split())[:MAX_NAME] or "File"
-        if mime not in IMAGES and mime != PDF:
+        if made is None and mime not in IMAGES and mime != PDF:
             raise FileError(f"I can’t read that kind of file yet. {NOT_READABLE}")
         if size < 1:
             raise FileError("That file is empty.")
@@ -46,7 +46,7 @@ class Files:
         more = "" if limits.plan.id == "pro" else " You can change plan in Settings, Plans."
         if size > limits.largest:
             raise PlanLimitError(f"Files can be up to {size_words(limits.largest)} on the {limits.plan.name} plan.{more}")
-        row = await self._store.add(user_id, name, mime, size, source, limits.space)
+        row = await self._store.add(user_id, name, mime, size, source, limits.space, made)
         if row is None:
             raise PlanLimitError(f"That doesn’t fit in your {size_words(limits.space)} of space. Delete some in Files.{more}")
         return row
@@ -92,6 +92,20 @@ class Files:
             await self.delete(user_id, row.id)
             raise FileError(STORAGE_DOWN, 503) from None
 
+    async def keep_made(
+        self, user_id: str, name: str, mime: str, data: bytes, content: dict[str, Any], *,
+        bot_id: str | None = None, conversation_id: str | None = None, task_id: str | None = None,
+    ) -> File:
+        """Keep a file our own code wrote (office/). The same name again is a new version."""
+        row = await self._add(user_id, name, mime, len(data), "made", Made(content, bot_id, conversation_id, task_id))
+        try:
+            await self.storage.write(row.id, row.name, row.mime, data)
+        except StorageError as exc:
+            logger.error("could not keep a made file: %s", exc)
+            await self.delete(user_id, row.id)
+            raise FileError(STORAGE_DOWN, 503) from None
+        return await self._store.ready(row.id, mime, 1) or row
+
     async def _check(self, row: File, data: bytes) -> File:
         kind, pages = kind_of(data), 1
         if kind is None:
@@ -121,6 +135,8 @@ class Files:
         rows = [await self.get(user_id, i) for i in dict.fromkeys(ids)]
         if len(rows) > MAX_ATTACHED:
             raise LookupError(f"You can attach up to {MAX_ATTACHED} files at a time.")
+        if any(r.mime != PDF and r.mime not in IMAGES for r in rows):
+            raise LookupError(NOT_READABLE)
         if any(r.status != "ready" for r in rows):
             raise LookupError("A file is still uploading. Try again in a moment.")
         limits = await self._billing.file_limits(user_id)
@@ -181,6 +197,29 @@ class Files:
     async def link(self, user_id: str, file_id: str) -> str:
         row = await self.get(user_id, file_id)
         return self.storage.link(row.id)
+
+    async def read(self, user_id: str, file_id: str) -> tuple[File, bytes]:
+        row = await self.get(user_id, file_id)
+        try:
+            return row, await self.storage.read(row.id)
+        except StorageError as exc:
+            logger.error("could not read a file: %s", exc)
+            raise FileError(STORAGE_DOWN, 503) from None
+
+    async def made_by(self, user_id: str, bot_id: str | None) -> list[File]:
+        """What one bot made, newest first."""
+        return [f for f in await self._store.list(user_id) if f.source == "made" and f.bot_id == bot_id]
+
+    async def content(self, user_id: str, file_id: str) -> dict[str, Any] | None:
+        """What a made file was made from."""
+        return await self._store.content(user_id, file_id)
+
+    async def for_tasks(self, user_id: str, task_ids: list[str]) -> dict[str, list[dict]]:
+        """What these tasks made, by task, as a message names it. Only the latest of each name."""
+        found: dict[str, dict[str, dict]] = {}
+        for row in await self._store.for_tasks(user_id, task_ids):
+            found.setdefault(row.task_id, {})[row.name] = row.ref
+        return {task: list(files.values()) for task, files in found.items()}
 
     async def delete(self, user_id: str, file_id: str) -> None:
         if not await self._store.hide(user_id, file_id):

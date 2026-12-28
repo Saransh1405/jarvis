@@ -11,7 +11,7 @@ export type Bot = api.Bot;
 export type PendingAction = { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: api.AskWords | null; editable?: string[] };
 export type StepStatus = api.TaskStepItem["status"];
 export type TaskStep = { id: string; name: string; status: StepStatus; cost_inr: number };
-export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "goal" | "watching" | "notes" | "created_at" | "updated_at"> & {
+export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "files" | "goal" | "watching" | "notes" | "created_at" | "updated_at"> & {
   bot_id: string; routine_id: string | null; scheduled: boolean; input?: string | null; steps: TaskStep[]; pending_action: PendingAction | null; cost_inr: number;
 };
 
@@ -22,6 +22,7 @@ export type Message = {
   pending?: PendingAction; answer?: "approved" | "declined"; error?: boolean;
   /** The plan has run out, so trying again won't help. */
   limit?: boolean;
+  /** What came with it, or what it made. */
   files?: api.FileRef[];
   /** The bot this just made or changed. */
   made_bot?: string;

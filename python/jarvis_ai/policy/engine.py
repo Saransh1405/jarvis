@@ -1,9 +1,15 @@
 """Policy engine — decides if a tool may run before execution."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.policy import Tier
 from jarvis_ai.policy.rules import ALLOW, ASK, NEVER, choice
-from jarvis_ai.tools.base import Tool
+
+if TYPE_CHECKING:  # tools use the policy, so not at run time
+    from jarvis_ai.tools.base import Tool
 
 
 class PolicyEngine:

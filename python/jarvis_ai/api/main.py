@@ -115,7 +115,7 @@ async def lifespan(app: FastAPI):
         conversations = ConversationsRepository(pool)
         user_settings = UserSettingsRepository(pool)
         stack = build_delivery_stack(
-            pool, settings, user_settings, reminders, pending, meter, google, model_keys
+            pool, settings, user_settings, reminders, pending, meter, google, model_keys, files
         )
         jobs = stack.jobs
         tasks_store = TasksRepository(pool)
@@ -201,6 +201,7 @@ async def lifespan(app: FastAPI):
         findings=findings,
         browsers=browsers,
         apps=apps,
+        files=files,
     )
     # With a database the job worker runs tasks; without one they run in this process.
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
@@ -296,6 +297,7 @@ class ChatResponse(BaseModel):
     pending_action: PendingActionResponse | None = None
     task_id: str | None = None
     bot_id: str | None = None  # the bot that was just made or changed, to link to
+    files: list[dict] = []  # what it made: {id, name, mime, pages}
 
 
 class NotificationItem(BaseModel):
@@ -519,6 +521,7 @@ async def approve_action(
         tools_used=result.get("tools_used"),
         pending_action=result.get("pending_action"),
         bot_id=result.get("bot_id"),
+        files=result.get("files") or [],
     )
 
 

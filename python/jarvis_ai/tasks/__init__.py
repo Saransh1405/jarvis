@@ -37,6 +37,7 @@ def build_task_runner(settings: Settings, planner: LLMProvider, meter=None, **st
             web=stores.get("web") is not None,
             browser=stores.get("browsers") is not None,
             tasks=True,
+            files=stores.get("files") is not None,
             apps=stores["apps"].apps if stores.get("apps") is not None else (),
         ),
         usd_inr=settings.usd_inr,

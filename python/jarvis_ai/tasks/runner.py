@@ -56,6 +56,7 @@ from jarvis_ai.tasks.planner import (
 from jarvis_ai.tasks.watch import FIRST_CHECK, REPLY_ASK, WAIT_TOOL, wait_ask
 from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.context import ToolContext
+from jarvis_ai.tools.file_tools import FILES_PROMPT
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.dates import period_start
 from jarvis_ai.tools.registry import ToolRegistry
@@ -95,6 +96,8 @@ NOT_OPENED = (
     "website, do it now, starting with browser_open. If it doesn't, give your answer again without claiming otherwise."
 )
 BROWSER_TOOLS = ("browser_open", "browser_look", "browser_click", "browser_fill", "browser_submit", "browser_hand_over")
+FILE_TOOLS = ("create_document", "create_spreadsheet", "create_presentation", "open_made_file")
+FILES_LABEL = "Your files"
 _SOURCE_LABELS = {
     "get_note": "Your notes",
     "save_note": "Your notes",
@@ -113,6 +116,7 @@ _SOURCE_LABELS = {
     "wait_for_reply": "Your Gmail",
     "web_search": "The web",
     "read_page": "The web",
+    **dict.fromkeys(FILE_TOOLS, FILES_LABEL),
     **dict.fromkeys(BROWSER_TOOLS, "Its browser"),
 }
 _CUT_OFF = "Error: this was interrupted, so it may or may not have happened. Check before doing it again."
@@ -216,6 +220,7 @@ class TaskRunner:
         skills=None,
         findings=None,
         browsers=None,
+        files=None,
         max_turns: int = DEFAULT_MAX_TURNS,
         usd_inr: float = 88,
     ) -> None:
@@ -240,6 +245,7 @@ class TaskRunner:
         self._skills = skills
         self._findings = findings
         self._browsers = browsers
+        self._files = files
         self._max_turns = max_turns
         self._goals = GoalRun(self, Decimal(str(usd_inr)))
 
@@ -666,6 +672,8 @@ class TaskRunner:
             sections.append(ctx.apps_prompt)
         if self._web is not None:
             sections.append(WEB_PROMPT)
+        if ctx.files is not None:
+            sections.append(FILES_PROMPT)
         if ctx.browser is not None:
             sections.append(BROWSER_PROMPT)
         elif self._browsers is not None:
@@ -761,6 +769,7 @@ class TaskRunner:
             jobs=self._jobs,
             google=self._google,
             web=self._web,
+            files=self._files,
             billing=self._billing,
             skills=self._skills,
             findings=self._findings,

@@ -13,6 +13,7 @@ from jarvis_ai.channels.base import (
     UserChannel,
 )
 from jarvis_ai.channels.render import render_telegram_html, split_telegram_messages
+from jarvis_ai.files.look import FileError
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +36,9 @@ class HttpxTelegramClient:
         if self._owns_client:
             await self._client.aclose()
 
-    async def call(self, method: str, payload: dict[str, Any]) -> dict[str, Any]:
-        response = await self._client.post(f"{self._base}/{method}", json=payload)
+    async def call(self, method: str, payload: dict[str, Any], files: dict[str, Any] | None = None) -> dict[str, Any]:
+        body = {"data": payload, "files": files, "timeout": 120} if files else {"json": payload}
+        response = await self._client.post(f"{self._base}/{method}", **body)
         data: dict[str, Any]
         try:
             data = response.json()
@@ -98,8 +100,9 @@ class TelegramAdapter:
         supports_markdown=False,
     )
 
-    def __init__(self, client: HttpxTelegramClient) -> None:
+    def __init__(self, client: HttpxTelegramClient, files=None) -> None:
         self._client = client
+        self._files = files
 
     async def send(self, user_channel: UserChannel | None, msg: OutboundMessage) -> SendResult:
         if user_channel is None:
@@ -127,7 +130,21 @@ class TelegramAdapter:
             if not result.ok:
                 return result
             last_id = result.message_id
+        await self.send_files(user_channel, msg.files)
         return SendResult(ok=True, message_id=last_id)
+
+    async def send_files(self, user_channel: UserChannel, files: list[dict[str, Any]]) -> None:
+        """Files Jarvis made. One that can't be sent is still in the app, so say so."""
+        for ref in files if self._files is not None else ():
+            try:
+                file, data = await self._files.read(user_channel.user_id, ref["id"])
+                sent = await self._post("sendDocument", {"chat_id": user_channel.external_id}, {"document": (file.name, data, file.mime)})
+            except (FileError, LookupError, httpx.HTTPError) as exc:  # an address in the message would hold our token
+                logger.warning("could not send a file to telegram: %s", type(exc).__name__)
+                sent = SendResult(ok=False)
+            if not sent.ok:
+                text = f"I couldn’t send “{ref['name']}” here. It’s in Jarvis, under Files."
+                await self._post("sendMessage", {"chat_id": user_channel.external_id, "text": text})
 
     async def edit_message(
         self,
@@ -162,14 +179,14 @@ class TelegramAdapter:
     async def send_typing(self, chat_id: str) -> None:
         await self._post("sendChatAction", {"chat_id": chat_id, "action": "typing"})
 
-    async def _post(self, method: str, payload: dict[str, Any]) -> SendResult:
+    async def _post(self, method: str, payload: dict[str, Any], files: dict[str, Any] | None = None) -> SendResult:
         try:
-            result = await self._client.call(method, payload)
+            result = await self._client.call(method, payload, **({"files": files} if files else {}))
         except TelegramAPIError as exc:
             if exc.status_code == 429 and exc.retry_after:
                 await asyncio.sleep(min(exc.retry_after, 30))
                 try:
-                    result = await self._client.call(method, payload)
+                    result = await self._client.call(method, payload, **({"files": files} if files else {}))
                 except TelegramAPIError as retry_exc:
                     return _send_result_from_error(retry_exc)
             else:

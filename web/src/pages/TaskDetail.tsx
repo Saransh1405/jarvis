@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import FileChips from "../components/FileChips";
 import TaskAsk from "../components/TaskAsk";
 import TaskNotes from "../components/TaskNotes";
 import { Bar, Chip, ErrorNote, Loading, Report, Toast } from "../components/ui";
@@ -158,6 +159,12 @@ export default function TaskDetail() {
               <h2>I stopped</h2>
               <p style={{ margin: "6px 0 16px" }}>{t.error ?? "Something went wrong."}</p>
               <button className="btn white" disabled={busy} onClick={() => act(() => retryTask(t.id))}>Try again</button>
+            </section>
+          )}
+          {!!t.files?.length && (
+            <section className="card">
+              <h2 style={{ marginBottom: 10 }}>Files</h2>
+              <FileChips files={t.files} mine={false} onError={(e) => show(e instanceof Error ? e.message : "Something went wrong.")} />
             </section>
           )}
           {(t.status === "done" || t.status === "cancelled") && t.result && (
