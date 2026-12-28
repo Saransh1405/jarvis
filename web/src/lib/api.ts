@@ -499,9 +499,11 @@ export type PageTrigger = { kind: "page"; url: string; watch: "new" | "price" | 
 export type WebhookTrigger = { kind: "webhook" };
 /** An issue in Linear is made, is assigned to the user, or reaches `status`. team = its name or key. words = any of them in the title. */
 export type LinearTrigger = { kind: "linear"; watch: "new" | "assigned" | "status"; status: string; team: string; words: string[] };
+/** Something happens on GitHub. repo = owner/name, or "" for all the user picked. branch = only for failed checks. words = any of them in the title. */
+export type GitHubTrigger = { kind: "github"; watch: "pull" | "review_asked" | "review" | "issue" | "assigned" | "comment" | "failed"; repo: string; branch: string; words: string[] };
 /** Something new is in a Notion database, a Notion page changes, or someone comments on one. */
 export type NotionTrigger = { kind: "notion"; watch: "new" | "change" | "comment"; url: string };
-export type Trigger = EmailTrigger | PageTrigger | WebhookTrigger | LinearTrigger | NotionTrigger;
+export type Trigger = EmailTrigger | PageTrigger | WebhookTrigger | GitHubTrigger | LinearTrigger | NotionTrigger;
 export type Skill = {
   id: string;
   bot_id: string | null;

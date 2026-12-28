@@ -2,17 +2,17 @@
 
 from typing import Any
 
-from jarvis_ai.triggers import email, linear, notion, page, webhook
+from jarvis_ai.triggers import email, github, linear, notion, page, webhook
 from jarvis_ai.triggers.base import Event, Found, NotConnected, Source, TriggerError
 
-_KINDS = {"email": email, "page": page, "webhook": webhook, "linear": linear, "notion": notion}
+_KINDS = {"email": email, "page": page, "webhook": webhook, "github": github, "linear": linear, "notion": notion}
 
 
 def build_sources(google=None, web=None, store=None, apps=None) -> dict[str, Source]:
-    """store = where the calls to a routine's address are kept."""
+    """store = where the calls to a routine's address, and what GitHub tells us, are kept."""
     return {
         "email": email.EmailSource(google), "page": page.PageSource(web), "webhook": webhook.WebhookSource(store),
-        "linear": linear.LinearSource(apps), "notion": notion.NotionSource(apps),
+        "github": github.GitHubSource(apps, store), "linear": linear.LinearSource(apps), "notion": notion.NotionSource(apps),
     }
 
 

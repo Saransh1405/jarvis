@@ -59,7 +59,7 @@ type Config struct {
 }
 
 // Webhooks carry no JWT; each one is checked by its own secret or signature.
-var webhookPaths = []string{"/api/v1/channels/telegram/webhook", "/api/v1/billing/webhook"}
+var webhookPaths = []string{"/api/v1/channels/telegram/webhook", "/api/v1/billing/webhook", "/api/v1/apps/github/webhook"}
 
 // HooksPrefix starts the private addresses that other apps call to start a routine. What follows is a secret.
 const HooksPrefix = "/api/v1/hooks/"

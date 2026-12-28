@@ -44,6 +44,7 @@ class AppLogin:
     client_secret: str
     redirect_uri: str
     slug: str = ""
+    hook_secret: str = ""  # what the app signs its webhooks with
     made: AppRegistration | None = None  # set when Jarvis registered itself
 
     @property
@@ -250,12 +251,19 @@ class AppsService:
         paths = {tool.rename.get(name, name): value for name, value in args.items()}
         said = await self._call(user_id, app, tool.remote, _shaped({**paths, **tool.fixed}), tool.reads)
         if not tool.reads:
-            await self._remember(user_id, app, " ".join([said, *(str(args[a.arg]) for a in tool.about if a.arg in args)]))
+            await self._remember(user_id, app, " ".join([said, *(str(args[a.arg]) for a in tool.about if a.arg in args)]), await self._numbered(user_id, app, said, args))
         return said
 
-    async def _remember(self, user_id: str, app: App, said: str) -> None:
+    async def _numbered(self, user_id: str, app: App, said: str, args: dict[str, Any]) -> list[str]:
+        """GitHub's things have no id that both sides know, so: owner/repo#number@who."""
+        if not {"owner", "repo"} <= set(args):
+            return []
+        number = args.get("number") or next(iter(re.findall(r"/(?:issues|pull)/(\d+)", said)), None)
+        return [f"{args['owner']}/{args['repo']}#{number}@{await self.account(user_id, app)}".lower()] if number else []
+
+    async def _remember(self, user_id: str, app: App, said: str, more: list[str] | None = None) -> None:
         """What Jarvis changed itself must not start its routines, or they could go on forever."""
-        things = list(dict.fromkeys(found.replace("-", "") for found in _THING.findall(said.lower())))[:50]
+        things = list(dict.fromkeys(found.replace("-", "") for found in _THING.findall(said.lower())))[:50] + (more or [])
         try:
             await self._store.add_changes(user_id, app.id, things)
         except Exception:  # the change itself went through
@@ -267,6 +275,49 @@ class AppsService:
         for thing, at in await self._store.list_changes(user_id, app.id, since):
             found.setdefault(thing, []).append(at)
         return found
+
+    async def changed_by_anyone(self, app: App, things: set[str], since: datetime) -> dict[str, list[datetime]]:
+        """The same, whoever's Jarvis did it: two users' bots must not answer each other forever."""
+        found: dict[str, list[datetime]] = {}
+        for thing, at in await self._store.find_changes(app.id, things, since):
+            found.setdefault(thing, []).append(at)
+        return found
+
+    async def account(self, user_id: str, app: App) -> str | None:
+        conn = (await self._active(user_id)).get(app.id)
+        return conn.account if conn else None
+
+    def hook_secret(self, app: App) -> str:
+        login = self._logins.get(app.id)
+        return login.hook_secret if login else ""
+
+    def is_ours(self, app: App, via: dict[str, Any]) -> bool:
+        """via = what the app says about the integration that did something."""
+        login = self._logins.get(app.id)
+        return login is not None and bool(via) and (via.get("client_id") == login.client_id or bool(login.slug) and via.get("slug") == login.slug)
+
+    async def api(self, user_id: str, app: App, path: str, params: dict[str, Any] | None = None) -> tuple[int, Any]:
+        """Read something from the app's web API as the user, for our code. (status, answer). Raises AppError when it can't answer now."""
+        self._check(app)
+        stale = None
+        for _attempt in range(2):
+            token = await self._token(user_id, app, stale)
+            try:
+                resp = await self._http.get(f"{app.api_url}{path}", params=params or {}, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}, follow_redirects=True)
+            except httpx.HTTPError as exc:
+                raise AppError(f"Couldn’t reach {app.name}. Try again in a moment.") from exc
+            if resp.status_code == 401:
+                stale = token  # withdrawn or too old: renew once, then give up
+                continue
+            if resp.status_code == 429 or resp.status_code == 403 and (resp.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in resp.headers):
+                raise AppError(f"{app.name} is limiting requests. Try again in a few minutes.")
+            if resp.status_code >= 500:
+                raise AppError(f"{app.name} had a problem. Try again in a moment.")
+            try:
+                return resp.status_code, resp.json()
+            except ValueError:
+                return resp.status_code, None
+        raise AppError(_reconnect(app))
 
     async def connected(self, user_id: str, app: App) -> bool:
         return app.id in await self._active(user_id)

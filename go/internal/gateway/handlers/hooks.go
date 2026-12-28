@@ -28,3 +28,15 @@ func receiveHook(p *proxy.Client) gin.HandlerFunc {
 		p.ForwardWith(c, "/api/v1/hooks", headers)
 	}
 }
+
+// githubWebhook passes on what our GitHub App is told, with the headers that say what it is and prove who sent it.
+func githubWebhook(p *proxy.Client) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		headers := http.Header{}
+		for _, name := range []string{"X-GitHub-Event", "X-Hub-Signature-256"} {
+			headers.Set(name, c.GetHeader(name))
+		}
+		c.Request.URL.RawQuery = ""
+		p.ForwardWith(c, "/api/v1/apps/github/webhook", headers)
+	}
+}

@@ -1,7 +1,7 @@
 // What the screens work with. The store turns the gateway's answers (lib/api.ts) into these.
 import type * as api from "@/lib/api";
 
-export type { Billing, BotRule, BotSetup, BrowserStatus, Finding, Improved, Plan, RuleChoice, Schedule, TaskStatus, PageTrigger, EmailTrigger, LinearTrigger, NotionTrigger, Trigger, UsageSummary } from "@/lib/api";
+export type { Billing, BotRule, BotSetup, BrowserStatus, Finding, Improved, Plan, RuleChoice, Schedule, TaskStatus, PageTrigger, EmailTrigger, GitHubTrigger, LinearTrigger, NotionTrigger, Trigger, UsageSummary } from "@/lib/api";
 export type Provider = api.ModelProvider;
 export type PlanId = api.Plan["id"];
 

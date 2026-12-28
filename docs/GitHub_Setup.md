@@ -8,7 +8,7 @@ Bots can read repositories, issues and pull requests, and post reviews, comments
 2. Give it a name and your web address. The name becomes the end of its address, `github.com/apps/<slug>`.
 3. **Callback URL**, exactly: `http://localhost:5173/apps/github`. On the live server, use your own address with `/apps/github`. It must be `WEB_APP_URL` followed by `/apps/github`.
 4. Keep **Expire user authorization tokens** on. Leave **Request user authorization (OAuth) during installation** off: sign-in must start in Jarvis.
-5. Under **Webhook**, untick **Active**.
+5. Under **Webhook**, untick **Active**. You can turn it on later, see below.
 6. Under **Repository permissions**, choose:
    - **Contents**: Read-only
    - **Issues**: Read and write
@@ -29,6 +29,17 @@ Bots can read repositories, issues and pull requests, and post reviews, comments
 10. Restart, open **Apps** and press **Connect**. Then follow the link to choose repositories. Without that step Jarvis sees only public ones.
 
 The new web app runs on port 5174. To connect from there, add its address as a second callback URL and set `GITHUB_REDIRECT_URI=http://localhost:5174/apps/github`, which is used instead of `WEB_APP_URL` for GitHub.
+
+## Let routines start from GitHub (optional)
+
+GitHub must be able to reach the server, so this works on the live server and not on localhost.
+
+1. Make a secret: `openssl rand -hex 32`. Put it in the server's env file as `GITHUB_WEBHOOK_SECRET`, and restart the API and the job worker.
+2. In the GitHub App, under **General → Webhook**: tick **Active**, set **Webhook URL** to `https://<your API address>/api/v1/apps/github/webhook`, paste the same secret in **Secret**, keep SSL verification on, and save.
+3. Under **Permissions & events → Subscribe to events**, tick **Check suite**, **Issue comment**, **Issues**, **Pull request**, **Pull request review** and **Pull request review comment**, and save. They need only the permissions above.
+4. Under **Advanced → Recent Deliveries**, the `ping` should show a green tick and the answer 202. A 401 means the two secrets differ.
+
+An event is read only when GitHub's signature is right, and kept, for a week, only when some routine watches for it. Before a routine starts, Jarvis asks GitHub as that user whether the app is installed there and whether they can open the repository. A routine starts about a minute after the event. What Jarvis posts itself, and comments and reviews by other bots, start nothing. Failed checks are those that use GitHub's Checks, such as GitHub Actions, and not older commit statuses.
 
 ## How it works
 

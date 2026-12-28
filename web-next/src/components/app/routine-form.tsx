@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { MAIN, saveRoutine, useStore, type RoutineFields } from "@/data/store";
-import type { EmailTrigger, LinearTrigger, NotionTrigger, PageTrigger, Routine, Schedule, Trigger } from "@/data/types";
+import type { EmailTrigger, GitHubTrigger, LinearTrigger, NotionTrigger, PageTrigger, Routine, Schedule, Trigger } from "@/data/types";
 import { findDaysOff } from "@/lib/api";
 import { DAY_NAMES, nextRun, shortDate, when } from "@/lib/format";
 import { otherClock } from "@/lib/zone";
@@ -100,6 +100,7 @@ const EMPTY: Record<Trigger["kind"], Trigger> = {
   email: { kind: "email", from: [], subject: [], words: [] },
   page: { kind: "page", url: "", watch: "new", words: [], below: null },
   webhook: { kind: "webhook" },
+  github: { kind: "github", watch: "pull", repo: "", branch: "", words: [] },
   linear: { kind: "linear", watch: "new", status: "", team: "", words: [] },
   notion: { kind: "notion", watch: "new", url: "" },
 };
@@ -107,10 +108,12 @@ const SAVED: Record<Trigger["kind"], string> = {
   email: "It looks for new emails every minute.",
   page: "It looks at the page every 15 minutes.",
   webhook: "It starts when its address is called.",
+  github: "It starts about a minute after GitHub reports something.",
   linear: "It looks in Linear every 2 minutes.",
   notion: "It looks in Notion every 2 minutes.",
 };
 const NOTION_LINK = /^(https?:\/\/)?([\w-]+\.)*notion\.(so|com|site)\/\S*[0-9a-f]{4}-?[0-9a-f]{12}/i;
+const REPO = /^((https?:\/\/)?(www\.)?github\.com\/)?[a-z0-9][a-z0-9-]{0,38}\/[\w.-]{1,100}(\/.*)?$/i;
 const SENDER = /^(?:[^@\s]+@)?[\w-]+(?:\.[\w-]+)+$/;
 type When = { schedule: Schedule | null; trigger: Trigger | null };
 
@@ -120,6 +123,7 @@ export function whenProblem({ schedule, trigger }: When): string {
   if (!trigger) return "";
   if (trigger.kind === "page") return !trigger.url.trim() ? "Give the address of the page." : /^(https?:\/\/)?[^\s/]+\.[^\s/]+(\/\S*)?$/i.test(trigger.url.trim()) ? "" : "That isn’t a web address. Copy the whole address from your browser.";
   if (trigger.kind === "webhook") return "";
+  if (trigger.kind === "github") return !trigger.repo.trim() || REPO.test(trigger.repo.trim()) ? "" : "Write it as owner/name, such as acme/web.";
   if (trigger.kind === "linear") return trigger.watch === "status" && !trigger.status.trim() ? "Say which status." : "";
   if (trigger.kind === "notion") return !trigger.url.trim() ? "Paste its link." : NOTION_LINK.test(trigger.url.trim()) ? "" : "That isn’t a link to a page or database in Notion.";
   const wrong = trigger.from.find((s) => !SENDER.test(s.replace(/^@/, "")));
@@ -127,18 +131,19 @@ export function whenProblem({ schedule, trigger }: When): string {
   return trigger.from.length + trigger.subject.length + trigger.words.length ? "" : "Fill in at least one of these three.";
 }
 
-/** What starts it: the clock, an email, a web page, Linear, Notion, another app, or only you. */
+/** What starts it: the clock, an email, a web page, GitHub, Linear, Notion, another app, or only you. */
 export function WhenFields({ value, onChange, error, holidays }: { value: When; onChange: (w: When) => void; error?: string; holidays?: string }) {
   const { schedule, trigger } = value;
   return (
     <>
       <Field label="What starts it">{(p) => (
         <Pick {...p} className="w-full" value={schedule ? "time" : (trigger?.kind ?? "hand")} onChange={(v) => onChange({ schedule: v === "time" ? WEEKDAYS : null, trigger: v === "time" || v === "hand" ? null : EMPTY[v as Trigger["kind"]] })}
-          options={[["time", "A set time"], ["email", "An email arrives"], ["page", "A web page or price changes"], ["linear", "An issue in Linear"], ["notion", "Something in Notion"], ["webhook", "Another app calls it"], ["hand", "Only you"]]} />
+          options={[["time", "A set time"], ["email", "An email arrives"], ["page", "A web page or price changes"], ["github", "Something on GitHub"], ["linear", "An issue in Linear"], ["notion", "Something in Notion"], ["webhook", "Another app calls it"], ["hand", "Only you"]]} />
       )}</Field>
       {schedule && <ScheduleFields value={schedule} onChange={(s) => onChange({ schedule: s, trigger: null })} error={error} holidays={holidays} />}
       {trigger?.kind === "page" && <PageFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
       {trigger?.kind === "webhook" && <p className="text-muted-foreground">For any app or website that can send a webhook, such as a shop, a form, Sentry or Zapier. The bot is shown what was sent, and works on up to 10 an hour. Each counts as one of your tasks for the day.</p>}
+      {trigger?.kind === "github" && <GitHubFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
       {trigger?.kind === "linear" && <LinearFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
       {trigger?.kind === "notion" && <NotionFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
       {trigger?.kind === "email" && <EmailFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
@@ -157,6 +162,21 @@ function PageFields({ value: t, onChange, error }: { value: PageTrigger; onChang
       {t.watch === "new" && <ListField label="Only if the new part mentions" hint="Optional. One of several is enough. Separate them with commas." placeholder="in stock, designer" value={t.words} onChange={(words) => onChange({ ...t, words })} />}
       {t.watch === "drop" && <Field label="To this price or less" hint="Optional. In the currency the page shows. Leave empty for any lower price.">{(p) => <Input {...p} type="number" min="0.01" step="any" inputMode="decimal" value={t.below ?? ""} placeholder="65000" onChange={(e) => onChange({ ...t, below: Number(e.target.value) > 0 ? Number(e.target.value) : null })} />}</Field>}
       <p className="text-muted-foreground">Jarvis looks every 15 minutes. {t.watch === "new" ? "Changed numbers and dates alone don’t count, unless they are beside your words." : "Once it’s on, the routine shows the price Jarvis found. Check that it’s the right one."} Each start counts as one of your tasks for the day.</p>
+    </>
+  );
+}
+
+function GitHubFields({ value: t, onChange, error }: { value: GitHubTrigger; onChange: (t: GitHubTrigger) => void; error?: string }) {
+  return (
+    <>
+      <Field label="Start when">{(p) => (
+        <Pick {...p} className="w-full" value={t.watch} onChange={(v) => onChange({ ...t, watch: v as GitHubTrigger["watch"], branch: "", words: v === "failed" ? [] : t.words })}
+          options={[["pull", "A pull request is opened"], ["review_asked", "Someone asks for your review"], ["review", "Someone reviews a pull request"], ["issue", "A new issue is made"], ["assigned", "An issue is assigned to you"], ["comment", "Someone comments"], ["failed", "Checks fail, such as tests"]]} />
+      )}</Field>
+      <Field label="Only in this repository" error={error} hint="Optional. Leave empty for all the ones you chose in Apps.">{(p) => <Input {...p} autoCapitalize="none" autoCorrect="off" maxLength={300} value={t.repo} placeholder="acme/web" onChange={(e) => onChange({ ...t, repo: e.target.value })} />}</Field>
+      {t.watch === "failed" ? <Field label="Only on this branch" hint="Optional.">{(p) => <Input {...p} autoCapitalize="none" autoCorrect="off" maxLength={200} value={t.branch} placeholder="main" onChange={(e) => onChange({ ...t, branch: e.target.value })} />}</Field>
+        : <ListField label="Only if the title mentions" hint="Optional. One of several is enough. Separate them with commas." placeholder="bug, crash" value={t.words} onChange={(words) => onChange({ ...t, words })} />}
+      <p className="text-muted-foreground">Needs GitHub connected in Apps, with the repository chosen there. It starts within about a minute. {t.watch === "review" || t.watch === "comment" ? "Comments by other bots don’t count. " : ""}{t.watch === "pull" ? "A draft counts once it’s ready for review. " : ""}{t.watch === "assigned" || t.watch === "review_asked" || t.watch === "failed" ? "" : "In a public repository, anyone can start it. "}{OWN}</p>
     </>
   );
 }

@@ -96,4 +96,5 @@ class AppKeys(BaseSettings):
     client_id: str = ""
     client_secret: str = ""
     redirect_uri: str = ""  # only when it isn't <web_app_url>/apps/<app>
+    webhook_secret: str = ""  # GitHub: signs what it tells us, so routines can start from it
     app_slug: str = ""  # GitHub: the end of github.com/apps/<slug>, for the link where users pick repositories

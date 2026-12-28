@@ -186,6 +186,8 @@ func RegisterRoutes(
 		})
 		// Public: the address itself is the secret, and the Python service checks it.
 		api.POST("/hooks/:key", receiveHook(chatProxy))
+		// Public: GitHub signs the body and the Python service checks that signature.
+		api.POST("/apps/github/webhook", githubWebhook(chatProxy))
 		api.POST("/skills/:id/run", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/skills/"+url.PathEscape(c.Param("id"))+"/run")
 		})

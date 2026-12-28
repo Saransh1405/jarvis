@@ -19,7 +19,7 @@ def build_apps(settings, pool=None) -> AppsService | None:
     for app in APPS:
         keys = AppKeys(_env_prefix=f"{app.id}_")
         if keys.client_id and keys.client_secret:
-            logins[app.id] = AppLogin(keys.client_id, keys.client_secret, keys.redirect_uri or f"{base}/apps/{app.id}", keys.app_slug)
+            logins[app.id] = AppLogin(keys.client_id, keys.client_secret, keys.redirect_uri or f"{base}/apps/{app.id}", keys.app_slug, keys.webhook_secret)
     try:
         apps = AppsService(
             AppsRepository(pool) if pool is not None else InMemoryAppsStore(), logins,

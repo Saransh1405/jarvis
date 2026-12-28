@@ -95,6 +95,7 @@ class App:
     scope: str = ""
     register_url: str = ""  # the app lets Jarvis register itself here, so no keys are needed
     headers: dict[str, str] = field(default_factory=dict)
+    api_url: str = ""  # its ordinary web API, for our own code
     revoke_url: str = ""  # with {client_id} in it: GitHub's own way. Otherwise the standard one (RFC 7009)
     manage_url: str = ""  # where the user picks what we may see. {slug} is filled in
 
@@ -128,6 +129,7 @@ GITHUB = App(
     headers={"X-MCP-Toolsets": "context,repos,issues,pull_requests"},
     authorize_url="https://github.com/login/oauth/authorize",
     token_url="https://github.com/login/oauth/access_token",
+    api_url="https://api.github.com",
     revoke_url="https://api.github.com/applications/{client_id}/grant",
     manage_url="https://github.com/apps/{slug}/installations/new",
     manage_label="Choose repositories",

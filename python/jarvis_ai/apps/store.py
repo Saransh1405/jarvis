@@ -112,6 +112,10 @@ class InMemoryAppsStore:
     async def list_changes(self, user_id: str, app: str, since: datetime) -> list[tuple[str, datetime]]:
         return [(thing, at) for user, name, thing, at in self.changes if (user, name) == (user_id, app) and at >= since]
 
+    async def find_changes(self, app: str, things: Iterable[str], since: datetime) -> list[tuple[str, datetime]]:
+        """The same for certain things, whoever's Jarvis did it."""
+        return [(thing, at) for _, name, thing, at in self.changes if name == app and thing in set(things) and at >= since]
+
 
 _COLUMNS = "user_id, app, account, tokens_enc, status"
 
@@ -201,5 +205,11 @@ class AppsRepository:
     async def list_changes(self, user_id: str, app: str, since: datetime) -> list[tuple[str, datetime]]:
         rows = await self._pool.fetch(
             "SELECT thing, changed_at FROM app_changes WHERE user_id = $1 AND app = $2 AND changed_at >= $3", user_id, app, since
+        )
+        return [(row["thing"], row["changed_at"]) for row in rows]
+
+    async def find_changes(self, app: str, things: Iterable[str], since: datetime) -> list[tuple[str, datetime]]:
+        rows = await self._pool.fetch(
+            "SELECT thing, changed_at FROM app_changes WHERE app = $1 AND thing = ANY($2::text[]) AND changed_at >= $3", app, list(things), since
         )
         return [(row["thing"], row["changed_at"]) for row in rows]

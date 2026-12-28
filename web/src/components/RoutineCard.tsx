@@ -147,7 +147,7 @@ export default function RoutineCard({ skill, bot, onChange, show }: { skill: Ski
           </div>
         </div>
       )}
-      {!task && !loading && <p>{skill.trigger?.kind === "webhook" ? "Send a test from your other app, then try it on what was sent. The result shows up here." : skill.trigger?.kind === "linear" ? "Try it on the newest issue that fits. The result shows up here." : skill.trigger?.kind === "notion" ? "Try it on what is in Notion now. The result shows up here." : skill.trigger?.kind === "page" ? "Try it on the page as it is now. The result shows up here." : skill.trigger ? "Try it on the newest email that fits. The result shows up here." : skill.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>}
+      {!task && !loading && <p>{skill.trigger?.kind === "webhook" ? "Send a test from your other app, then try it on what was sent. The result shows up here." : skill.trigger?.kind === "github" ? "Try it on the newest one that fits. The result shows up here." : skill.trigger?.kind === "linear" ? "Try it on the newest issue that fits. The result shows up here." : skill.trigger?.kind === "notion" ? "Try it on what is in Notion now. The result shows up here." : skill.trigger?.kind === "page" ? "Try it on the page as it is now. The result shows up here." : skill.trigger ? "Try it on the newest email that fits. The result shows up here." : skill.schedule ? "Try it once before you turn it on. The result shows up here." : "Try it. The result shows up here."}</p>}
 
       {tried && !working && !offer && !editing && (
         <form onSubmit={ask} style={{ display: "grid", gap: 10 }}>

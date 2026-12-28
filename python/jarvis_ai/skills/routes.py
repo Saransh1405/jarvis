@@ -67,6 +67,16 @@ class LinearTrigger(BaseModel):
     words: list[Annotated[str, Field(max_length=80)]] = Field(default=[], max_length=10)
 
 
+class GitHubTrigger(BaseModel):
+    """Something happens on GitHub. repo = owner/name, or "" for all the user picked. branch = only for failed checks. words = any of them in the title."""
+
+    kind: Literal["github"]
+    watch: Literal["pull", "review_asked", "review", "issue", "assigned", "comment", "failed"] = "pull"
+    repo: str = Field(default="", max_length=300)
+    branch: str = Field(default="", max_length=200)
+    words: list[Annotated[str, Field(max_length=80)]] = Field(default=[], max_length=10)
+
+
 class NotionTrigger(BaseModel):
     """Something new is in a Notion database, or in the one view of it that the link opens, a page changes, or someone comments on one."""
 
@@ -75,7 +85,7 @@ class NotionTrigger(BaseModel):
     url: str = Field(max_length=500)
 
 
-Trigger = PageTrigger | WebhookTrigger | LinearTrigger | NotionTrigger | EmailTrigger  # what starts it instead of the clock
+Trigger = PageTrigger | WebhookTrigger | GitHubTrigger | LinearTrigger | NotionTrigger | EmailTrigger  # what starts it instead of the clock
 
 
 class SkillCreate(BaseModel):
@@ -246,3 +256,19 @@ async def receive_call(
     except TooManyCalls:
         raise HTTPException(status_code=429, detail="Too many calls are waiting. Try again later.") from None
     return {"ok": True, "started": started}
+
+
+@router.post("/api/v1/apps/github/webhook", status_code=202)
+async def github_told_us(
+    request: Request,
+    x_github_event: str = Header(default="", alias="X-GitHub-Event"),
+    x_hub_signature_256: str = Header(default="", alias="X-Hub-Signature-256"),
+):
+    """Our GitHub App's webhook. Public, so only what GitHub signed is read."""
+    try:
+        kept = await _skills(request).sources["github"].received(x_github_event, await request.body(), x_hub_signature_256)
+    except PermissionError:
+        raise HTTPException(status_code=401, detail="The signature is missing or wrong.") from None
+    except ValueError:
+        raise HTTPException(status_code=400, detail="That isn’t JSON.") from None
+    return {"ok": True, "kept": kept}

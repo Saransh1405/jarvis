@@ -13,7 +13,7 @@ from jarvis_ai.llm.patience import patiently
 from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.skills.models import DAY_NAMES
 from jarvis_ai.tasks.planner import _json_object
-from jarvis_ai.triggers import TriggerError, linear, notion, tidy, unfinished
+from jarvis_ai.triggers import TriggerError, github, linear, notion, tidy, unfinished
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +153,16 @@ Request: i need an HR bot
 
 # What starts a routine in an app: (what it can do, the field for it). Only said when the server is set up for the app.
 _STARTS = {
+    "github": (
+        "start a routine within a few minutes when something happens on GitHub in repositories the user picked: a pull request is opened, a review is asked from the user or is given, "
+        "an issue is made or assigned to the user, someone comments, or checks (tests, builds) fail. The bot is shown it",
+        'github: only when the work starts because of something on GitHub, otherwise null. {"watch": "pull", "repo": "", "branch": "", "words": []}, with days empty and time an '
+        'empty string. watch: "pull" when a pull request is opened, "review_asked" when the user is asked to review one, "review" when someone has reviewed one, "issue" when an '
+        'issue is made, "assigned" when one is given to the user, "comment" when someone comments, "failed" when checks, tests or a build fail. repo: owner/name, only when the user '
+        'wrote it, otherwise an empty string, which means all repositories they picked, so that is never a question to the user: "answer comments on my GitHub issues" is complete, with {"watch": "comment", "repo": "", "branch": "", "words": []}. branch: only with "failed", when the user named one. words: short phrases when only ones '
+        'with one of them in the title count. Never use webhook or email for GitHub. Add github_read to needs, and github_review only when the bot should post a review or comment. '
+        'In the instructions say "the pull request", "the issue", "the comment" or "the failed checks" and what to do with it, and never tell the bot to look for new ones. To judge code it must read the pull request\'s diff, so say that.',
+    ),
     "linear": (
         "start a routine within a few minutes when an issue in the user's Linear is made, is assigned to the user, or reaches a status such as Done. The bot is shown that issue",
         'linear: only when the work starts because of an issue in Linear, otherwise null. {"watch": "new", "status": "", "team": "", "words": []}, with days empty and '
@@ -297,6 +307,18 @@ def _linear(raw: object, said: str) -> dict[str, Any] | None:
         return tidy(trigger | {"status": "x"}) | {"status": ""}
 
 
+def _github(raw: object, said: str) -> dict[str, Any] | None:
+    """What starts it. A repository or branch the user never named is made up."""
+    if not isinstance(raw, dict):
+        return None
+    repo, branch = github.repo_name(raw.get("repo")), raw.get("branch") if isinstance(raw.get("branch"), str) else ""
+    words = [w for w in raw["words"] if isinstance(w, str)][:10] if isinstance(raw.get("words"), list) else []
+    return tidy({
+        "kind": "github", "watch": raw.get("watch") if raw.get("watch") in github.WATCH else "pull", "words": words,
+        "repo": repo if repo.lower() in said.lower() else "", "branch": branch if branch.lower() in said.lower() else "",
+    })
+
+
 def _notion(raw: object, said: str) -> dict[str, Any] | None:
     """What starts it. Only a link the user wrote."""
     if not isinstance(raw, dict):
@@ -325,7 +347,7 @@ _OPEN_LIST = re.compile(r'\}\s*,(\s*"limits"\s*:)')  # models forget to close th
 
 
 def _trigger(raw: dict, said: str) -> dict[str, Any] | None:
-    kinds = (("linear", _linear), ("notion", _notion), ("page", _page), ("email", _email))
+    kinds = (("github", _github), ("linear", _linear), ("notion", _notion), ("page", _page), ("email", _email))
     if not raw.get("notion") and isinstance(page := raw.get("page"), dict) and notion.is_link(url := str(page.get("url") or "")):
         # Models put a link to Notion here, but it needs the user's connection.
         raw = raw | {"page": None, "notion": {"watch": "comment" if _COMMENTED.search(said) else "new" if "?v=" in url or _INTO.search(f"{raw.get('instructions')} {said}") else "change", "url": url}}
@@ -405,7 +427,7 @@ def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None
     needs = {n for n in _lines(data.get("needs"), 40, 20) if n in policy_rules.BY_ID}
     needs -= {a.id for app in APPS if app not in can.apps for a in app.actions}
     routines = _routines(data.get("routines"), said)
-    shown = {"email": "read_email", "page": "web", "linear": "linear_read", "notion": "notion_read"}  # it is shown what started it
+    shown = {"email": "read_email", "page": "web", "github": "github_read", "linear": "linear_read", "notion": "notion_read"}  # it is shown what started it
     needs |= {shown[r.trigger["kind"]] for r in routines if r.trigger and r.trigger["kind"] in shown}
     if any(r.days for r in routines):
         job = _WHEN.sub("", job)

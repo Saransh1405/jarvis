@@ -1,4 +1,4 @@
-import type { LinearTrigger, NotionTrigger, PageTrigger, Schedule, Trigger } from "./api";
+import type { GitHubTrigger, LinearTrigger, NotionTrigger, PageTrigger, Schedule, Trigger } from "./api";
 
 const LOCALE = "en-IN";
 /** Rupees per US dollar. The server counts costs in dollars; its own limits use the same setting. */
@@ -60,6 +60,12 @@ function linearText({ watch, status, team, words }: LinearTrigger): string {
   return `${what}${team ? ` in the team ${team}` : ""}${words.length ? ` with ${words.map((w) => `“${w}”`).join(" or ")} in the title` : ""}`;
 }
 
+/** Such as: When a pull request is opened on GitHub, in acme/web */
+function githubText({ watch, repo, branch, words }: GitHubTrigger): string {
+  const what = { pull: "a pull request is opened on GitHub", review_asked: "someone asks for your review on GitHub", review: "someone reviews a pull request on GitHub", issue: "a new issue is made on GitHub", assigned: "an issue on GitHub is assigned to you", comment: "someone comments on an issue or pull request on GitHub", failed: "checks fail on GitHub" }[watch];
+  return `When ${what}${branch ? ` on the branch ${branch}` : ""}${words.length ? ` with ${words.map((w) => `“${w}”`).join(" or ")} in the title` : ""}${repo ? `, in ${repo}` : ""}`;
+}
+
 /** Such as: When something new is in “Leads” in Notion. The name is in the link. */
 function notionText({ watch, url }: NotionTrigger): string {
   const last = decodeURI(url.replace(/%(?![0-9a-f]{2})/gi, "%25")).split(/[?#]/)[0]!.split("/").pop() ?? "";
@@ -71,6 +77,7 @@ function notionText({ watch, url }: NotionTrigger): string {
 /** Such as: When an email arrives from acme.com, with “invoice” in the subject */
 export function triggerText(t: Trigger): string {
   if (t.kind === "page") return pageText(t);
+  if (t.kind === "github") return githubText(t);
   if (t.kind === "linear") return linearText(t);
   if (t.kind === "notion") return notionText(t);
   if (t.kind === "webhook") return "When another app calls its address";

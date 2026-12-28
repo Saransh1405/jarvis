@@ -6,13 +6,18 @@ import json
 from collections.abc import Iterable
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import asyncpg
 
 from jarvis_ai.skills.models import Skill
 from jarvis_ai.triggers.base import Event
+
+if TYPE_CHECKING:
+    from jarvis_ai.triggers.github import Happened
+
+KEEP_GITHUB = timedelta(days=7)
 
 FIELDS = frozenset(
     {"name", "instructions", "steps", "days", "at_time", "skip", "paused", "next_run_at", "last_run_at", "last_task_id",
@@ -41,6 +46,7 @@ class InMemorySkillsStore:
         self._skills: dict[str, Skill] = {}
         self._events: dict[tuple[str, str], tuple[str, datetime, datetime | None]] = {}  # (skill, key) -> (status, found, started)
         self._kept: dict[tuple[str, str], Event] = {}
+        self._github: dict[str, Happened] = {}
 
     async def create(self, user_id: str, bot_id: str | None, **fields: Any) -> Skill:
         _check(fields)
@@ -61,6 +67,27 @@ class InMemorySkillsStore:
     async def last_call(self, skill_id: str) -> Event | None:
         last = self._skills[skill_id].hook_last
         return Event(**last) if last is not None else None
+
+    async def add_github(self, one: Happened) -> bool:
+        """Keep it when a routine watches for such a thing there, also one that is off, to try it on. False = nobody does."""
+        now = datetime.now(timezone.utc)
+        self._github = {k: x for k, x in self._github.items() if x.at > now - KEEP_GITHUB}
+        wanted = any(
+            s.trigger and s.trigger["kind"] == "github" and s.trigger["watch"] == one.watch and s.trigger["repo"].lower() in ("", one.repo.lower())
+            for s in self._skills.values()
+        )
+        if wanted:
+            self._github.setdefault(one.key, replace(one, at=now))
+        return wanted
+
+    async def list_github(
+        self, watch: str, repo: str, since: datetime, until: datetime, installations: list[int] | None = None, limit: int = 1000
+    ) -> list[Happened]:
+        """Oldest first. repo "" = any. installations None = any, which is only for asking whether there is anything at all."""
+        return sorted((
+            x for x in self._github.values()
+            if x.watch == watch and repo.lower() in ("", x.repo.lower()) and since <= x.at <= until and (installations is None or x.installation in installations)
+        ), key=lambda x: x.at)[:limit]
 
     async def update(self, skill_id: str, **fields: Any) -> None:
         _check(fields)
@@ -230,6 +257,42 @@ class SkillsRepository:
             next_run_at,
         )
         return found is not None
+
+    async def add_github(self, one: Happened) -> bool:
+        await self._pool.execute("DELETE FROM github_events WHERE at < $1", datetime.now(timezone.utc) - KEEP_GITHUB)
+        wanted = await self._pool.fetchval(
+            """
+            SELECT 1 FROM skills WHERE trigger ->> 'kind' = 'github' AND trigger ->> 'watch' = $1
+                AND lower(trigger ->> 'repo') IN ('', lower($2)) LIMIT 1
+            """,
+            one.watch, one.repo,
+        )
+        if wanted is None:
+            return False
+        await self._pool.execute(
+            """
+            INSERT INTO github_events (key, watch, installation, repo, facts, event) VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
+            ON CONFLICT DO NOTHING
+            """,
+            one.key, one.watch, one.installation, one.repo, json.dumps(one.facts), json.dumps(asdict(one.event)),
+        )
+        return True
+
+    async def list_github(
+        self, watch: str, repo: str, since: datetime, until: datetime, installations: list[int] | None = None, limit: int = 1000
+    ) -> list[Happened]:
+        from jarvis_ai.triggers.github import Happened
+
+        rows = await self._pool.fetch(
+            """
+            SELECT key, watch, installation, repo, facts, event, at FROM github_events
+            WHERE watch = $1 AND ($2 = '' OR lower(repo) = lower($2)) AND at >= $3 AND at <= $4
+                AND ($5::bigint[] IS NULL OR installation = ANY($5)) ORDER BY at LIMIT $6
+            """,
+            watch, repo, since, until, installations, limit,
+        )
+        read = lambda raw: json.loads(raw) if isinstance(raw, str) else raw  # noqa: E731
+        return [Happened(**{**dict(r), "facts": read(r["facts"]), "event": Event(**read(r["event"]))}) for r in rows]
 
     async def claim_triggers(self, now: datetime, lease: timedelta, limit: int) -> list[Skill]:
         """Routines that are due a look, put off by `lease` so no other worker takes them too."""
