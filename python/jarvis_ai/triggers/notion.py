@@ -27,6 +27,7 @@ _TAG = r'\b((?:[^>"]|"[^"]*")*)>'
 _THREAD = re.compile(rf"<discussion{_TAG}(.*?)</discussion>", re.DOTALL)
 _COMMENT = re.compile(rf"<comment{_TAG}(.*?)</comment>", re.DOTALL)
 _LEFT_OUT = re.compile(rf"<omitted-discussion{_TAG}")
+_LAYOUT = re.compile(r"</?(?:p|br)\s*/?>", re.IGNORECASE)  # with them, a line that only moved would look new
 _HOSTS = ("notion.so", "notion.com", "notion.site")
 
 
@@ -109,7 +110,7 @@ def _lines(page: dict[str, Any]) -> list[str]:
     if values is None and content is None:
         lines = text.splitlines()[1:]
     else:
-        lines = (_properties(values[1]) if values else []) + (content[1].splitlines() if content else [])
+        lines = (_properties(values[1]) if values else []) + (_LAYOUT.sub("\n", content[1]).splitlines() if content else [])
     return list(dict.fromkeys(filter(None, (" ".join(line.split()) for line in lines))))
 
 

@@ -404,6 +404,16 @@ async def test_a_page_that_changes(w) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_line_that_only_moved_is_not_new(w) -> None:
+    w.apps.page(PAGE, "Jarvis test", "Changed from chat.\nAdded at the end.")
+    w.apps.now += LOOK
+    await w.watch(on_notion("change"))
+    w.apps.page(PAGE, "Jarvis test", "Changed from chat.\n<p>\nAdded at the end.<br />did it work\n</p>\n<p />\nOne more")
+    assert await w.look() == ["Watch: Jarvis test"]
+    assert "New or changed:\ndid it work\nOne more\n[End" in (await w.tasks.list("u"))[0].input
+
+
+@pytest.mark.asyncio
 async def test_the_wrong_kind_of_link_is_said(w) -> None:
     w.apps.page(PAGE, "Launch plan", "x")
     with pytest.raises(SkillError, match="is a page, not a database"):
