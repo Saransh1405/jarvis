@@ -61,11 +61,11 @@ async def _loop() -> None:
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
     browsers = build_browsers(settings, pool, billing)
-    files = build_files(settings, pool, billing)
+    embedder = build_embedder(settings, meter)
+    files = build_files(settings, pool, billing, embedder)
     stack = build_delivery_stack(
         pool, settings, user_settings, reminders, pending, meter, google, model_keys, files
     )
-    embedder = build_embedder(settings, meter)
     memory = PostgresMemoryStore(pool, embedder=embedder)
     conversations = ConversationsRepository(pool)
     bots = build_bots(settings, pool)
@@ -130,6 +130,7 @@ async def _loop() -> None:
                     triggers.poke()
                 if files is not None:
                     await files.sweep()
+                    await files.embed_parts()
                 await lane.fill()
                 watcher.poke()
                 claimed = await run_once(

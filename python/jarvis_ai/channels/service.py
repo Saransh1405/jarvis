@@ -190,7 +190,7 @@ class TelegramService:
             await self._chat_with_files(row, text, sent)
             return
         if sent or not text.strip():
-            can = "text, images and PDFs" if self._files is not None else "text"
+            can = "text, images, PDFs and Office files" if self._files is not None else "text"
             await self._reply(external_id, f"I can only read {can} right now.")
             return
         if command:

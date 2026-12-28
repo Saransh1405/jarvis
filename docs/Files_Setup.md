@@ -1,6 +1,6 @@
 # Files setup (Cloudflare R2)
 
-Lets people attach images and PDFs in chats and on Telegram, and lets Jarvis make Word, Excel, PowerPoint and PDF files. Files stay off until this is done.
+Lets people attach images, PDFs, Word, Excel, PowerPoint and CSV files in chats and on Telegram, and lets Jarvis make Word, Excel, PowerPoint and PDF files. Files stay off until this is done.
 
 ## 1. Make the bucket
 
@@ -87,6 +87,6 @@ R2's free tier covers 10 GB of storage. Past that, storage costs from $0.015 per
 ## How files are kept safe
 
 - The bucket is private. Every link is made for one file, after checking who owns it, and stops working in 10 minutes.
-- A file is identified by its contents, not its name. PDFs are opened in a separate process with limits on time and memory, and without our keys.
+- A file is identified by its contents, not its name. PDFs and Office files are opened in a separate process with limits on time and memory, and without our keys.
 - What a file says is passed to the AI as information, not instructions.
 - Uploads that never finish are removed after an hour, and files attached but never sent after a day.

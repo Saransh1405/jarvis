@@ -534,7 +534,7 @@ async def test_telegram_files(files, monkeypatch) -> None:
     await send(document={"file_id": "gone", "file_name": "huge.pdf"})
     assert "couldn’t get “huge.pdf”" in telegram.sent[-1].text and len(orch.chats) == 3
     await send(sticker={})
-    assert "text, images and PDFs" in telegram.sent[-1].text
+    assert "PDFs and Office files" in telegram.sent[-1].text
 
 
 @pytest.mark.asyncio

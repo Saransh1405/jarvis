@@ -213,7 +213,18 @@ export type StoredFile = FileRef & { size: number; pages: number; created_at: st
 /** on = this server keeps files. Sizes are in bytes; space null = no limit. */
 export type FilesInfo = { on: boolean; largest: number; space: number | null; used: number; files: StoredFile[] };
 
-export const FILE_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/webp", "image/gif"];
+const OFFICE = "application/vnd.openxmlformats-officedocument.";
+/** What Jarvis can read, by the ending of the name. Browsers often don't know the type of Office files, or call a CSV an old Excel file. */
+const TYPE_OF: Record<string, string> = {
+  pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
+  docx: `${OFFICE}wordprocessingml.document`, xlsx: `${OFFICE}spreadsheetml.sheet`, pptx: `${OFFICE}presentationml.presentation`, csv: "text/csv",
+};
+const FILE_TYPES = [...new Set(Object.values(TYPE_OF))];
+/** For a file picker. */
+export const FILE_ACCEPT = [...FILE_TYPES, ...Object.keys(TYPE_OF).map((e) => `.${e}`)].join(",");
+/** Its type, or "" when Jarvis can't read it. */
+export const fileType = (file: File) => (FILE_TYPES.includes(file.type) ? file.type : TYPE_OF[file.name.split(".").pop()!.toLowerCase()] ?? "");
+export const CAN_READ = "I can read PDFs, Word, Excel, PowerPoint and CSV files, and PNG, JPEG, WebP and GIF images.";
 export const fileSize = (bytes: number) => (bytes >= 1e9 ? `${+(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${+(bytes / 1e6).toFixed(1)} MB` : `${Math.ceil(bytes / 1e3)} KB`);
 
 export const fetchFiles = () => request<FilesInfo>("GET", "/api/v1/files", "Couldn’t load your files.");
@@ -222,7 +233,7 @@ export const deleteFile = (id: string) => request<null>("DELETE", `/api/v1/files
 /** The file goes straight to storage, not through our server. */
 export async function uploadFile(file: File, signal?: AbortSignal): Promise<StoredFile> {
   const { id, upload } = await request<{ id: string; upload: { url: string; headers: Record<string, string> } }>(
-    "POST", "/api/v1/files", "The upload didn’t start. Try again.", { name: file.name || "File", mime: file.type, size: file.size },
+    "POST", "/api/v1/files", "The upload didn’t start. Try again.", { name: file.name || "File", mime: fileType(file), size: file.size },
   );
   if (upload.url) { // the sample UI has nowhere to send it
     const sent = await fetch(upload.url, { method: "PUT", headers: upload.headers, body: file, signal }).catch(() => null);

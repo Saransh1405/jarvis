@@ -104,13 +104,14 @@ async def lifespan(app: FastAPI):
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
     browsers = build_browsers(settings, pool, billing)
-    files = build_files(settings, pool, billing)
+    embedder = build_embedder(settings, meter)
+    files = build_files(settings, pool, billing, embedder)
 
     if pool is not None:
         notes = NotesRepository(pool)
         pending = PendingActionsRepository(pool)
         reminders = RemindersRepository(pool)
-        memory = PostgresMemoryStore(pool, embedder=build_embedder(settings, meter))
+        memory = PostgresMemoryStore(pool, embedder=embedder)
         tool_logger = ToolCallLogger(pool)
         conversations = ConversationsRepository(pool)
         user_settings = UserSettingsRepository(pool)

@@ -7,6 +7,7 @@ from typing import Any
 
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.files.look import FileError
+from jarvis_ai.files.storage import StorageError
 from jarvis_ai.office import KINDS, MakeError, make
 from jarvis_ai.policy.policy import Tier
 from jarvis_ai.tools.base import Tool
@@ -20,6 +21,7 @@ FILES_PROMPT = (
     "Never do a sum yourself, you get them wrong: in a spreadsheet give the column a formula, elsewhere use calculator. "
     "To change a file you made, make it again in full under the same name, which adds a version. If its content is not in this "
     "conversation, read it first with open_made_file. "
+    "Files the user attached open by themselves. Use search_file to find more in a long Word, Excel, PowerPoint or CSV file. "
     "The user sees each file beside your answer, so say in a sentence or two what is in it, without a link and without repeating it all."
 )
 _at_once = asyncio.Semaphore(2)  # a long one takes a processor for some seconds
@@ -78,6 +80,21 @@ async def _open(args: dict[str, Any], ctx: ToolContext) -> str:
         return f"Error: there is no such file. {f'You made: {names}.' if names else 'You haven’t made any files yet.'}"
     content = await ctx.files.content(ctx.user_id, match.id)
     return f"“{match.name}”, version {match.version}, was made from:\n{outside_text(json.dumps(content, ensure_ascii=False))}"
+
+
+async def _search(args: dict[str, Any], ctx: ToolContext) -> str:
+    if ctx.files is None or not ctx.user_id:
+        return "Error: files aren’t set up here."
+    words = str(args.get("words") or "").strip()
+    if not words:
+        return "Error: say what to look for."
+    try:
+        found = await ctx.files.search(ctx.user_id, ctx.bot_scope, str(args.get("name") or ""), words[:500])
+    except (LookupError, FileError, StorageError) as exc:
+        return f"Error: {exc}"
+    if not found:
+        return "Nothing in that file matches. Try other words before you say it isn’t there."
+    return f"The parts that match best. There may be more:\n{outside_text(found)}"
 
 
 _NAME = {"type": "string", "description": "Short file name for the user, without an ending. The same name again makes a new version."}
@@ -156,5 +173,13 @@ def file_tools() -> list[Tool]:
         _tool(
             "open_made_file", "Read back the content of a file you made earlier, to change it or answer about it.",
             {"name": {"type": "string", "description": "Its name, or part of it."}}, ["name"], _open,
+        ),
+        _tool(
+            "search_file", "Look for something in a Word, Excel, PowerPoint or CSV file the user attached or you made.",
+            {
+                "name": {"type": "string", "description": "Its name, or part of it."},
+                "words": {"type": "string", "description": "What to look for, in the words the file is likely to use."},
+            },
+            ["name", "words"], _search,
         ),
     ]

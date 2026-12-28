@@ -243,8 +243,7 @@ async def test_the_tools(files, monkeypatch) -> None:
     assert "no such file" in await tool("open_made_file").async_run({"name": "budget"}, ToolContext(user_id="v", files=files))
     assert "short name" in await tool("create_document").async_run({"name": "/", "format": "pdf", "markdown": "Hi"}, ctx)
     assert (await tool("create_presentation").async_run({"name": "x", "slides": []}, ctx)).startswith("Error")
-    with pytest.raises(LookupError):
-        await files.pick("u", [ctx.made[0]["id"]])  # the AI can't open an Excel file
+    assert await files.pick("u", [ctx.made[0]["id"]]) == [row]  # the AI can read back what it made
     with pytest.raises(PlanLimitError):
         await files.keep_made("u", "big.pdf", KINDS["pdf"], b"x" * 11_000_000, {})
 

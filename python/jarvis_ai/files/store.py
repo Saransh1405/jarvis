@@ -24,6 +24,19 @@ class Made:
 
 
 @dataclass(frozen=True)
+class Part:
+    """A piece of an Office file. The one with n = 0 says what is in the whole file."""
+
+    n: int
+    heading: str
+    words: str
+
+    @property
+    def text(self) -> str:
+        return f"{self.heading}\n{self.words}".strip()
+
+
+@dataclass(frozen=True)
 class File:
     id: str
     user_id: str
@@ -53,6 +66,9 @@ class InMemoryFiles:
     def __init__(self) -> None:
         self.rows: dict[str, File] = {}
         self._content: dict[str, dict[str, Any]] = {}
+        self._parts: dict[str, list[Part]] = {}
+        self._waiting: set[tuple[str, int]] = set()
+        self._vectors: dict[tuple[str, int], list[float]] = {}
         self._lock = asyncio.Lock()
 
     async def add(self, user_id: str, name: str, mime: str, size: int, source: str, space: int | None, made: Made | None = None) -> File | None:
@@ -122,6 +138,35 @@ class InMemoryFiles:
 
     async def forget(self, file_id: str) -> None:
         self.rows.pop(file_id, None)
+        self._parts.pop(file_id, None)
+        self._waiting = {k for k in self._waiting if k[0] != file_id}
+        self._vectors = {k: v for k, v in self._vectors.items() if k[0] != file_id}
+
+    async def keep_parts(self, file_id: str, parts: list[Part], search: bool) -> None:
+        """search = long enough to need embeddings."""
+        if file_id in self.rows and file_id not in self._parts:
+            self._parts[file_id] = parts
+            self._waiting |= {(file_id, p.n) for p in parts if search and p.n}
+
+    async def parts(self, file_id: str) -> list[Part]:
+        return self._parts.get(file_id, [])
+
+    async def without_embedding(self, limit: int) -> list[tuple[str, str, Part]]:
+        """(user, file, part)"""
+        return [
+            (self.rows[f].user_id, f, p) for f, n in sorted(self._waiting) if self.rows[f].status == "ready"
+            for p in self._parts[f] if p.n == n
+        ][:limit]
+
+    async def keep_embeddings(self, found: list[tuple[str, int, list[float]]]) -> None:
+        for file_id, n, vector in found:
+            self._vectors[file_id, n] = vector
+            self._waiting.discard((file_id, n))
+
+    async def nearest(self, file_id: str, vector: list[float], limit: int) -> list[int]:
+        """Its parts closest in meaning, best first. Empty until the worker has made the embeddings."""
+        mine = [(sum(a * b for a, b in zip(v, vector, strict=True)), n) for (f, n), v in self._vectors.items() if f == file_id]
+        return [n for _, n in sorted(mine, reverse=True)][:limit]
 
 
 _COLUMNS = "id::text, user_id, name, mime, size, pages, source, status, created_at, bot_id, conversation_id, task_id, version"
@@ -227,6 +272,50 @@ class FilesRepository:
 
     async def forget(self, file_id: str) -> None:
         await self._pool.execute("DELETE FROM files WHERE id = $1::uuid AND status = 'deleted'", file_id)
+
+    async def keep_parts(self, file_id: str, parts: list[Part], search: bool) -> None:
+        """search = long enough to need embeddings."""
+        await self._pool.execute(
+            """
+            INSERT INTO file_parts (file_id, n, heading, words, waiting)
+            SELECT f.id, p.n, p.heading, p.words, $5 AND p.n > 0
+            FROM files f, unnest($2::int[], $3::text[], $4::text[]) AS p (n, heading, words)
+            WHERE f.id = $1::uuid
+            ON CONFLICT DO NOTHING
+            """,
+            file_id, [p.n for p in parts], [p.heading for p in parts], [p.words for p in parts], search,
+        )
+
+    async def parts(self, file_id: str) -> list[Part]:
+        rows = await self._pool.fetch("SELECT n, heading, words FROM file_parts WHERE file_id = $1::uuid ORDER BY n", file_id)
+        return [Part(**dict(r)) for r in rows]
+
+    async def without_embedding(self, limit: int) -> list[tuple[str, str, Part]]:
+        """(user, file, part)"""
+        rows = await self._pool.fetch(
+            """
+            SELECT f.user_id, p.file_id::text, p.n, p.heading, p.words
+            FROM file_parts p JOIN files f ON f.id = p.file_id
+            WHERE p.waiting AND f.status = 'ready'
+            ORDER BY f.created_at, p.file_id, p.n LIMIT $1
+            """,
+            limit,
+        )
+        return [(r["user_id"], r["file_id"], Part(r["n"], r["heading"], r["words"])) for r in rows]
+
+    async def keep_embeddings(self, found: list[tuple[str, int, list[float]]]) -> None:
+        await self._pool.executemany(
+            "UPDATE file_parts SET embedding = $3::text::vector, waiting = FALSE WHERE file_id = $1::uuid AND n = $2",
+            [(file_id, n, json.dumps(vector)) for file_id, n, vector in found],
+        )
+
+    async def nearest(self, file_id: str, vector: list[float], limit: int) -> list[int]:
+        """Its parts closest in meaning, best first. Empty until the worker has made the embeddings."""
+        rows = await self._pool.fetch(
+            "SELECT n FROM file_parts WHERE file_id = $1::uuid AND embedding IS NOT NULL ORDER BY embedding <=> $2::text::vector LIMIT $3",
+            file_id, json.dumps(vector), limit,
+        )
+        return [r["n"] for r in rows]
 
 
 def files_store(pool: asyncpg.Pool | None):

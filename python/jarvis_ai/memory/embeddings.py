@@ -34,6 +34,8 @@ class EmbeddingProvider(Protocol):
 
     async def embed(self, text: str) -> list[float]: ...
 
+    async def embed_many(self, texts: list[str]) -> list[list[float]]: ...
+
 
 def _normalize(values: list[float]) -> list[float]:
     norm = math.sqrt(sum(value * value for value in values))
@@ -65,6 +67,9 @@ class HashEmbeddingProvider:
                     values[_token_index("topic:" + topic)] += 3.0
         return _normalize(values)
 
+    async def embed_many(self, texts: list[str]) -> list[list[float]]:
+        return [await self.embed(t) for t in texts]
+
 
 class OpenAIEmbeddingProvider:
     def __init__(
@@ -80,10 +85,13 @@ class OpenAIEmbeddingProvider:
         self._client = AsyncOpenAI(api_key=api_key)
 
     async def embed(self, text: str) -> list[float]:
+        return (await self.embed_many([text]))[0]
+
+    async def embed_many(self, texts: list[str]) -> list[list[float]]:
         try:
             response = await self._client.embeddings.create(
                 model=self.model,
-                input=text[:8000],
+                input=[text[:8000] for text in texts],
             )
         except Exception as exc:
             raise EmbeddingError(str(exc)) from exc
@@ -94,12 +102,15 @@ class OpenAIEmbeddingProvider:
             model=self.model,
             usage=from_openai(response.usage),
         )
-        vector = list(response.data[0].embedding)
-        if len(vector) != EMBEDDING_DIM:
-            raise EmbeddingError(
-                f"expected {EMBEDDING_DIM} dimensions from {self.model}, got {len(vector)}"
-            )
-        return vector
+        vectors = [list(d.embedding) for d in sorted(response.data, key=lambda d: d.index)]
+        for vector in vectors:
+            if len(vector) != EMBEDDING_DIM:
+                raise EmbeddingError(
+                    f"expected {EMBEDDING_DIM} dimensions from {self.model}, got {len(vector)}"
+                )
+        if len(vectors) != len(texts):
+            raise EmbeddingError(f"asked for {len(texts)} embeddings, got {len(vectors)}")
+        return vectors
 
 
 def build_embedder(settings, meter: UsageMeter | None = None) -> EmbeddingProvider | None:

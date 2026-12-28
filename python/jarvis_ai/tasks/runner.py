@@ -96,7 +96,7 @@ NOT_OPENED = (
     "website, do it now, starting with browser_open. If it doesn't, give your answer again without claiming otherwise."
 )
 BROWSER_TOOLS = ("browser_open", "browser_look", "browser_click", "browser_fill", "browser_submit", "browser_hand_over")
-FILE_TOOLS = ("create_document", "create_spreadsheet", "create_presentation", "open_made_file")
+FILE_TOOLS = ("create_document", "create_spreadsheet", "create_presentation", "open_made_file", "search_file")
 FILES_LABEL = "Your files"
 _SOURCE_LABELS = {
     "get_note": "Your notes",

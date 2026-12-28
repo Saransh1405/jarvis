@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FILE_TYPES, deleteFile, fetchFiles, fileSize, uploadFile, type FileRef } from "./api";
+import { CAN_READ, deleteFile, fetchFiles, fileSize, fileType, uploadFile, type FileRef } from "./api";
 
 /** One file next to the message box. ref = it has arrived and can be sent. */
 export type Attachment = { key: number; name: string; ref?: FileRef; error?: string };
@@ -29,7 +29,8 @@ export function useAttachments(wanted = true) {
       const key = ++made;
       const set = (part: Partial<Attachment>) => setItems((l) => l.map((a) => (a.key === key ? { ...a, ...part } : a)));
       const problem = room-- < 1 ? `You can attach up to ${MOST} files at a time.`
-        : !FILE_TYPES.includes(file.type) ? "I can read PDFs and PNG, JPEG, WebP and GIF images."
+        : /\.(doc|xls|ppt)$/i.test(file.name) ? "That’s an older Office format. Save it as .docx, .xlsx or .pptx and attach that."
+        : !fileType(file) ? CAN_READ
         : file.size > largest.current ? `Files can be up to ${fileSize(largest.current)} on your plan.` : "";
       setItems((l) => [...l, { key, name: file.name || "File", ...(problem ? { error: problem } : {}) }]);
       if (problem) continue;

@@ -23,7 +23,7 @@ export default function YourFiles() {
         <span className="muted">{fileSize(data.used)} {data.space ? `of ${fileSize(data.space)}` : "used"}</span>
       </div>
       {problem && <p role="alert" className="error">{problem}</p>}
-      {data.files.length === 0 && <p className="muted">Images and PDFs you attach, and files Jarvis makes for you, are kept here.</p>}
+      {data.files.length === 0 && <p className="muted">Files you attach, and the ones Jarvis makes for you, are kept here.</p>}
       {data.files.map((f) => (
         <div key={f.id} className="list-row" style={{ flexWrap: "wrap" }}>
           <div style={{ flex: "1 1 220px", minWidth: 0 }}>

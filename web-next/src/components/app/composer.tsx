@@ -2,7 +2,7 @@ import { ArrowUp, Paperclip, Square, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { FILE_TYPES, type FileRef } from "@/lib/api";
+import { FILE_ACCEPT, type FileRef } from "@/lib/api";
 import { aboutFiles, useAttachments } from "@/lib/attachments";
 import { cn } from "@/lib/utils";
 
@@ -46,8 +46,8 @@ export function Composer({ onSend, examples, label, autoFocus, busy, onStop, dis
       <div className="flex items-end">
       {files.on && (
         <div className="py-2 pl-2">
-          <input ref={picker} type="file" multiple hidden accept={FILE_TYPES.join(",")} onChange={(e) => { files.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
-          <Button type="button" size="icon" variant="ghost" disabled={disabled} aria-label="Attach images or PDFs" title="Attach images or PDFs. You can also paste or drop them." onClick={() => picker.current?.click()}><Paperclip /></Button>
+          <input ref={picker} type="file" multiple hidden accept={FILE_ACCEPT} onChange={(e) => { files.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+          <Button type="button" size="icon" variant="ghost" disabled={disabled} aria-label="Attach files" title="Attach images, PDFs or Office files. You can also paste or drop them." onClick={() => picker.current?.click()}><Paperclip /></Button>
         </div>
       )}
       <div className="relative min-w-0 flex-1">

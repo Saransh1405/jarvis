@@ -2,14 +2,18 @@
 
 import asyncio
 import logging
+import math
 import time
 from typing import Any
 
 from jarvis_ai.billing.plans import PlanLimitError
-from jarvis_ai.files.look import IMAGES, PDF, TEXT_CHARS, FileError, check_image, kind_of, read_pdf, shrink
+from jarvis_ai.files.look import IMAGES, OFFICE, OLD_OFFICE, PDF, READABLE, TEXT_CHARS, FileError, check_image, is_old_office, kind_of, read_office, read_pdf, shrink
 from jarvis_ai.files.storage import StorageError
-from jarvis_ai.files.store import File, Made
+from jarvis_ai.files.store import File, Made, Part
 from jarvis_ai.llm.files import OpenFile
+from jarvis_ai.llm.usage import usage_scope
+from jarvis_ai.memory.embeddings import EmbeddingError
+from jarvis_ai.rag.pipeline import by_words, fill, together, written
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +22,16 @@ MAX_ATTACHED = 5  # in one message
 MAX_NAME = 200
 SENT_BYTES = 20 * MB  # of files in one request to a model; bigger PDFs go as text
 SWEEP_SECONDS = 300
-NOT_READABLE = "I can read PDFs and PNG, JPEG, WebP and GIF images."
+PAGE_CHARS = 3000  # an Office file has no pages of its own, so this much text counts as one
+WHOLE_CHARS = 18_000  # an Office file up to this long goes to the model whole; of a longer one, what fits the question
+EMBED_AT_ONCE = 64
+EMBED_AGAIN_SECONDS = 300
+NOT_READABLE = "I can read PDFs, Word, Excel, PowerPoint and CSV files, and PNG, JPEG, WebP and GIF images."
+SUMS = "The sums were worked out by code from every row, so use them and never add rows up yourself."
+LONG = (
+    "It is long, so you only see what is in it and the parts that best match the question. Use search_file to look for more before you "
+    "say that something isn’t there, and never count or add up from the parts you see."
+)
 STORAGE_DOWN = "Files aren’t working right now. Try again in a minute."
 
 
@@ -26,11 +39,22 @@ def size_words(size: int) -> str:
     return f"{size / 1000 / MB:g} GB" if size >= 1000 * MB else f"{size / MB:.1f} MB".replace(".0 ", " ")
 
 
+def _is_long(parts: list[Part]) -> bool:
+    return sum(len(p.text) for p in parts) > WHOLE_CHARS
+
+
+def _pages(parts: list[Part]) -> int:
+    """What it takes up in one request. Never more than its whole length or what a long one is cut to."""
+    return max(1, math.ceil(min(sum(len(p.text) for p in parts), WHOLE_CHARS) / PAGE_CHARS))
+
+
 class Files:
-    def __init__(self, store, storage, billing) -> None:
+    def __init__(self, store, storage, billing, embedder=None) -> None:
         self._store = store
         self.storage = storage
         self._billing = billing
+        self._embedder = embedder
+        self._embed_after = -float(EMBED_AGAIN_SECONDS)
         self._looking = asyncio.Semaphore(2)  # whole files are in memory while they are looked at
         self._swept = -float(SWEEP_SECONDS)
 
@@ -38,7 +62,7 @@ class Files:
 
     async def _add(self, user_id: str, name: str, mime: str, size: int, source: str, made: Made | None = None) -> File:
         name = " ".join("".join(c for c in name if c.isprintable()).split())[:MAX_NAME] or "File"
-        if made is None and mime not in IMAGES and mime != PDF:
+        if made is None and mime not in READABLE:
             raise FileError(f"I can’t read that kind of file yet. {NOT_READABLE}")
         if size < 1:
             raise FileError("That file is empty.")
@@ -79,7 +103,9 @@ class Files:
 
     async def save(self, user_id: str, name: str, data: bytes, source: str) -> File:
         """Keep a file that is already here, such as one from Telegram."""
-        row = await self._add(user_id, name, kind_of(data) or "", len(data), source)
+        if is_old_office(data):
+            raise FileError(OLD_OFFICE)
+        row = await self._add(user_id, name, kind_of(data, name) or "", len(data), source)
         try:
             async with self._looking:
                 await self.storage.write(row.id, row.name, row.mime, data)
@@ -107,7 +133,9 @@ class Files:
         return await self._store.ready(row.id, mime, 1) or row
 
     async def _check(self, row: File, data: bytes) -> File:
-        kind, pages = kind_of(data), 1
+        kind, pages = kind_of(data, row.name), 1
+        if is_old_office(data):
+            raise FileError(OLD_OFFICE)
         if kind is None:
             raise FileError(f"That file isn’t what its name says. {NOT_READABLE}")
         if kind == PDF:
@@ -115,6 +143,8 @@ class Files:
             limits = await self._billing.file_limits(row.user_id)
             if pages > limits.pages:
                 raise PlanLimitError(f"That PDF has {pages} pages. I can read up to {limits.pages} at a time on your plan.")
+        elif kind in OFFICE:
+            pages = _pages(await self._read_parts(row, kind, data))
         else:
             await asyncio.to_thread(check_image, data)
         if kind != row.mime:  # a PNG named .jpg, say. Its link has to open it as what it is.
@@ -135,7 +165,7 @@ class Files:
         rows = [await self.get(user_id, i) for i in dict.fromkeys(ids)]
         if len(rows) > MAX_ATTACHED:
             raise LookupError(f"You can attach up to {MAX_ATTACHED} files at a time.")
-        if any(r.mime != PDF and r.mime not in IMAGES for r in rows):
+        if any(r.mime not in READABLE for r in rows):
             raise LookupError(NOT_READABLE)
         if any(r.status != "ready" for r in rows):
             raise LookupError("A file is still uploading. Try again in a moment.")
@@ -153,6 +183,7 @@ class Files:
 
         pdfs = the model opens PDFs itself. Otherwise it gets their text.
         """
+        question = next((str(m.get("content") or "") for m in reversed(messages) if m.get("role") == "user"), "")
         wanted = [ref for m in reversed(messages) for ref in m.get("files") or ()]
         if not wanted or not user_id:
             return {}
@@ -164,7 +195,7 @@ class Files:
                 continue
             try:
                 async with self._looking:
-                    file = await self._open(row, pdfs, room)
+                    file = await (self._open_office(row, question) if row.mime in OFFICE else self._open(row, pdfs, room))
             except (FileError, StorageError) as exc:
                 logger.warning("could not open file %s: %s", row.id, exc)
                 continue
@@ -184,6 +215,71 @@ class Files:
             return OpenFile(row.name, PDF, data)
         text = (await read_pdf(data, TEXT_CHARS))["text"]
         return OpenFile(row.name, PDF, text=text or "(No text was found. It may be a scan, which this model can’t read.)")
+
+    # ---------- Office files ----------
+
+    async def _read_parts(self, row: File, mime: str, data: bytes) -> list[Part]:
+        found = await read_office(data, mime)
+        if not any(words.strip() for _, words in found["parts"]):
+            raise FileError("I couldn’t find any text in that file.")
+        parts = [Part(0, "", found["about"]), *(Part(n, h, w) for n, (h, w) in enumerate(found["parts"], 1))]
+        await self._store.keep_parts(row.id, parts, _is_long(parts))
+        return parts
+
+    async def _parts(self, row: File) -> list[Part]:
+        """Read once, when it arrives. One that Jarvis made is read when it is first needed."""
+        return await self._store.parts(row.id) or await self._read_parts(row, row.mime, await self.storage.read(row.id))
+
+    async def _open_office(self, row: File, question: str) -> OpenFile:
+        parts = await self._parts(row)
+        about, rest = parts[0].words, parts[1:]
+        notes = [SUMS] if ", sum " in about else []
+        if _is_long(parts):
+            notes.append(LONG)
+            best = await self._best(row, rest, question)
+            rest = fill([1, *best, *(p.n for p in rest[:3])], rest, WHOLE_CHARS - len(about))
+        return OpenFile(row.name, row.mime, text=f"{about}\n\n{written(rest)}".strip(), note=" ".join(notes))
+
+    async def _best(self, row: File, parts: list[Part], question: str) -> list[int]:
+        near: list[int] = []
+        if self._embedder is not None and question.strip():
+            try:
+                with usage_scope("file_search", user_id=row.user_id):
+                    near = await self._store.nearest(row.id, await self._embedder.embed(question), 12)
+            except EmbeddingError as exc:
+                logger.warning("searching a file by its words only: %s", exc)
+        return together(near, (await asyncio.to_thread(by_words, question, parts))[:12])
+
+    async def search(self, user_id: str, bot_id: str | None, name: str, question: str) -> str:
+        """What a file says about something, for the model. Raises LookupError, worded for it."""
+        mine = [f for f in await self._store.list(user_id) if f.bot_id == bot_id and f.mime in OFFICE]
+        wanted = name.strip().casefold()
+        row = next((f for f in mine if f.name.casefold() == wanted), None) or next((f for f in mine if wanted and wanted in f.name.casefold()), None)
+        if row is None:
+            names = ", ".join(f"“{n}”" for n in list(dict.fromkeys(f.name for f in mine))[:20])
+            raise LookupError(f"there is no such file. {f'You can search: {names}.' if names else 'There are no Word, Excel, PowerPoint or CSV files.'}")
+        async with self._looking:
+            parts = await self._parts(row)
+        found = fill(await self._best(row, parts[1:], question), parts[1:], WHOLE_CHARS // 2)
+        return written(found)
+
+    async def embed_parts(self) -> None:
+        """Called often by the job worker: make the next few embeddings of long files."""
+        if self._embedder is None or time.monotonic() < self._embed_after:
+            return
+        rows = await self._store.without_embedding(EMBED_AT_ONCE)
+        if not rows:
+            return
+        user_id = rows[0][0]  # one person at a time, so the cost is noted for the right one
+        rows = [r for r in rows if r[0] == user_id]
+        try:
+            with usage_scope("file_embed", user_id=user_id):
+                vectors = await self._embedder.embed_many([part.text for _, _, part in rows])
+        except EmbeddingError as exc:
+            self._embed_after = time.monotonic() + EMBED_AGAIN_SECONDS
+            logger.warning("will make a file’s embeddings later: %s", exc)
+            return
+        await self._store.keep_embeddings([(file_id, part.n, v) for (_, file_id, part), v in zip(rows, vectors, strict=True)])
 
     # ---------- the Files screen ----------
 
