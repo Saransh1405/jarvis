@@ -3,6 +3,15 @@
 import hashlib
 import re
 
+def attached(message: dict) -> tuple[str, str] | None:
+    """(Telegram's id, name) of the photo or document in a message."""
+    if photos := message.get("photo"):  # the same photo in several sizes, smallest first
+        return str(photos[-1]["file_id"]), "Photo.jpg"
+    if document := message.get("document"):
+        return str(document["file_id"]), str(document.get("file_name") or "File")
+    return None
+
+
 _UUID = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )

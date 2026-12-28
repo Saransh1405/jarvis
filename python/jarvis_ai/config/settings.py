@@ -59,6 +59,16 @@ class Settings(BaseSettings):
     steel_api_key: str = ""
     browser_local_url: str = ""
 
+    # Files people attach. Off until one is chosen: r2 (Cloudflare R2, docs/Files_Setup.md) or local, a
+    # folder on this machine (development only).
+    file_storage: Literal["", "r2", "local"] = ""
+    r2_endpoint: str = ""  # https://<account id>.r2.cloudflarestorage.com
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    r2_bucket: str = ""
+    files_local_dir: str = "/tmp/jarvis-files"
+    files_local_url: str = "http://localhost:8000"  # where the browser reaches this Python API
+
     # Daily limits per plan (billing/plans.py). Turn off for a private server.
     plan_limits_enabled: bool = True
     # Daily counts restart at midnight here.

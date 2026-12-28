@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { cancelPlan, confirmPayment, fetchBilling, startCheckout, type Billing, type PaidPlan, type Plan, type Used } from "../lib/api";
+import { cancelPlan, confirmPayment, fetchBilling, fileSize, startCheckout, type Billing, type PaidPlan, type Plan, type Used } from "../lib/api";
 import { num } from "../lib/format";
 import { useLoad, useToast } from "../lib/hooks";
 import { Bar, Chip, ErrorNote, Loading, Toast } from "../components/ui";
@@ -142,6 +142,8 @@ export default function Plans() {
                   <li>{p.searches} web searches a day</li>
                   <li>{p.tasks} background {p.tasks === 1 ? "task" : "tasks"} a day, routine runs included</li>
                   <li>{p.routines} routines turned on at once</li>
+                  {p.file_mb > 0 && <li>{fileSize(p.space_mb * 1e6)} for your files, up to {p.file_mb} MB each</li>}
+                  {p.pages > 0 && <li>Read up to {p.pages} pages of files in one message</li>}
                   {p.browser_hours > 0 && <li>{p.browser_hours} hours a month of bots using websites for you</li>}
                 </ul>
                 {p.id === "own_key" && <p className="small muted">These limits apply while your key is turned on. On Jarvis’s own model you get the Free limits.</p>}

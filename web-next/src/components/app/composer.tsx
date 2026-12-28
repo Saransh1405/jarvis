@@ -1,18 +1,23 @@
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, Paperclip, Square, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { FILE_TYPES, type FileRef } from "@/lib/api";
+import { aboutFiles, useAttachments } from "@/lib/attachments";
 import { cn } from "@/lib/utils";
 
-type Props = { onSend: (text: string) => void; examples: string[]; label: string; autoFocus?: boolean; busy?: boolean; onStop?: () => void; disabled?: boolean; className?: string };
+type Props = { onSend: (text: string, files?: FileRef[]) => void; /** Whether files can come with it. */ attach?: boolean; examples: string[]; label: string; autoFocus?: boolean; busy?: boolean; onStop?: () => void; disabled?: boolean; className?: string };
 /**
  * The box for talking to Jarvis. It cycles through things you can ask, so nobody faces a blank field.
  * The cycling idea comes from Aceternity UI's "placeholders and vanish input", without the vanish effect.
  */
-export function Composer({ onSend, examples, label, autoFocus, busy, onStop, disabled, className }: Props) {
+export function Composer({ onSend, examples, label, autoFocus, busy, onStop, disabled, className, attach = false }: Props) {
   const [text, setText] = useState("");
   const [i, setI] = useState(0);
   const still = useReducedMotion();
+  const files = useAttachments(attach);
+  const picker = useRef<HTMLInputElement>(null);
+  const empty = !text.trim() && !files.ready.length;
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (still || text || examples.length < 2) return;
@@ -20,13 +25,31 @@ export function Composer({ onSend, examples, label, autoFocus, busy, onStop, dis
     return () => clearInterval(t);
   }, [still, text, examples.length]);
   const send = () => {
-    if (!text.trim() || busy || disabled) return;
-    onSend(text.trim());
+    if (empty || files.uploading || busy || disabled) return;
+    onSend(text.trim() || aboutFiles(files.ready), files.ready);
+    files.clear();
     setText("");
     box.current?.focus();
   };
   return (
-    <form onSubmit={(e) => { e.preventDefault(); send(); }} className={cn("relative flex items-end rounded-xl border border-input/70 bg-card shadow-md transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/25", className)}>
+    <form onSubmit={(e) => { e.preventDefault(); send(); }} className={cn("relative rounded-xl border border-input/70 bg-card shadow-md transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/25", files.over && "border-ring bg-selected", className)}>
+      {files.items.length > 0 && (
+        <ul aria-label="Attached files" className="flex flex-wrap gap-2 px-3 pt-3">
+          {files.items.map((a) => (
+            <li key={a.key} className={cn("flex max-w-full items-center gap-2 rounded-md bg-muted py-1 pr-1 pl-3 text-sm", a.error && "bg-destructive-soft")}>
+              <span className="min-w-0"><span className="block max-w-56 truncate font-medium">{a.name}</span><span role="status" className="block text-xs text-muted-foreground empty:hidden">{a.error ?? (a.ref ? "" : "Uploading…")}</span></span>
+              <Button type="button" size="icon-xs" variant="ghost" aria-label={`Remove ${a.name}`} onClick={() => files.remove(a)}><X /></Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex items-end">
+      {files.on && (
+        <div className="py-2 pl-2">
+          <input ref={picker} type="file" multiple hidden accept={FILE_TYPES.join(",")} onChange={(e) => { files.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+          <Button type="button" size="icon" variant="ghost" disabled={disabled} aria-label="Attach images or PDFs" title="Attach images or PDFs. You can also paste or drop them." onClick={() => picker.current?.click()}><Paperclip /></Button>
+        </div>
+      )}
       <div className="relative min-w-0 flex-1">
         {!text && (
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center overflow-hidden px-4 text-base text-muted-foreground">
@@ -43,7 +66,8 @@ export function Composer({ onSend, examples, label, autoFocus, busy, onStop, dis
         />
       </div>
       <div className="p-2">
-        {busy ? <Button type="button" size="icon" aria-label="Stop answering" onClick={onStop}><Square className="fill-current" /></Button> : <Button type="submit" size="icon" aria-label="Send" disabled={!text.trim() || disabled}><ArrowUp /></Button>}
+        {busy ? <Button type="button" size="icon" aria-label="Stop answering" onClick={onStop}><Square className="fill-current" /></Button> : <Button type="submit" size="icon" aria-label="Send" disabled={empty || files.uploading || disabled}><ArrowUp /></Button>}
+      </div>
       </div>
     </form>
   );

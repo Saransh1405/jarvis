@@ -22,6 +22,7 @@ export type Message = {
   pending?: PendingAction; answer?: "approved" | "declined"; error?: boolean;
   /** The plan has run out, so trying again won't help. */
   limit?: boolean;
+  files?: api.FileRef[];
   /** The bot this just made or changed. */
   made_bot?: string;
 };

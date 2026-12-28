@@ -29,6 +29,7 @@ from jarvis_ai.observability.usage_meter import UsageMeter
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider, ModelKeyError
 from jarvis_ai.llm.errors import explain_model_error
+from jarvis_ai.llm.files import files_open
 from jarvis_ai.llm.factory import create_llm_provider
 from jarvis_ai.llm.usage import bind_usage, usage_scope
 from jarvis_ai.model_keys import llm_for
@@ -155,6 +156,7 @@ class Orchestrator:
         browsers=None,
         bot_chat=None,
         apps=None,
+        files=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
@@ -181,6 +183,7 @@ class Orchestrator:
         self._browsers = browsers
         self._bot_chat = bot_chat
         self._apps = apps
+        self._files = files
 
     @property
     def llm(self) -> LLMProvider:
@@ -229,6 +232,11 @@ class Orchestrator:
         if not user_id or self._user_settings is None:
             return UserSettings()
         return await self._user_settings.get(user_id)
+
+    async def _open_files(self, user_id: str | None, messages: list[dict[str, Any]], llm: LLMProvider):
+        """Use as `with await ...`: the model can read the files these messages name until it ends."""
+        found = await self._files.open_for(user_id, messages, pdfs=llm.reads_pdfs) if self._files is not None else {}
+        return files_open(found)
 
     def _hidden(self, bot: Bot) -> frozenset[str]:
         if self._bot_chat is None:
@@ -464,9 +472,10 @@ class Orchestrator:
         llm: LLMProvider,
         channel: str | None = None,
         bot: Bot = MAIN,
+        file_ids: list[str] | None = None,
     ):
         with usage_scope("chat", user_id=user_id, conversation_id=conversation_id, bot_id=bot.scope):
-            return await self._chat_turn(message, conversation_id, user_id, llm, channel, bot)
+            return await self._chat_turn(message, conversation_id, user_id, llm, channel, bot, file_ids or [])
 
     async def _chat_turn(
         self,
@@ -476,7 +485,12 @@ class Orchestrator:
         llm: LLMProvider,
         channel: str | None,
         bot: Bot,
+        file_ids: list[str],
     ):
+        if file_ids and (self._files is None or not user_id):
+            raise LookupError("Files aren’t set up on this server yet.")
+        files = await self._files.pick(user_id, file_ids) if file_ids else []
+        said = {"role": "user", "content": message, **({"files": [f.ref for f in files]} if files else {})}
         user_cfg = await self._user_settings_for(user_id)
         tool_ctx = await self._with_apps(self._tool_context(user_id, user_cfg.timezone, bot))
         tool_ctx.said = message
@@ -487,18 +501,22 @@ class Orchestrator:
             system_prompt = await self._build_system_prompt(
                 user_id, message, user_cfg, channel=channel, bot=bot, apps_prompt=apps_prompt(tool_ctx, [{"role": "user", "content": message}])
             )
-            result = await run_agent(
-                llm,
-                self._tools,
-                message,
-                policy=self._policy,
-                user_id=user_id,
-                tool_ctx=tool_ctx,
-                system_prompt=system_prompt,
-                conversation_id=conv_id,
-                pending_store=self._pending_actions,
-                tool_logger=self._tool_logger,
-            )
+            if files:
+                await self._files.attach(user_id, files, conv_id, bot.scope)
+            with await self._open_files(user_id, [said], llm):
+                result = await run_agent(
+                    llm,
+                    self._tools,
+                    message,
+                    policy=self._policy,
+                    user_id=user_id,
+                    tool_ctx=tool_ctx,
+                    system_prompt=system_prompt,
+                    conversation_id=conv_id,
+                    pending_store=self._pending_actions,
+                    tool_logger=self._tool_logger,
+                    files=said.get("files"),
+                )
             log_agent_tools_summary(user_id, conv_id, result.tools_used)
             return conv_id, result
 
@@ -542,10 +560,15 @@ class Orchestrator:
             apps_prompt=apps_prompt(tool_ctx, [*stored_messages_to_llm(history, ""), {"role": "user", "content": message}]),
         )
         llm_messages = stored_messages_to_llm(history, system_prompt)
-        await self._conversations.append_message(user_id, conv_id, "user", message)
-        llm_messages.append({"role": "user", "content": message})
+        await self._conversations.append_message(
+            user_id, conv_id, "user", message, {"files": said["files"]} if files else None
+        )
+        if files:
+            await self._files.attach(user_id, files, conv_id, bot.scope)
+        llm_messages.append(said)
         ctx = tool_ctx
-        shortcut = await _try_calculator_shortcut(
+        # The shortcuts only read the words, so a message with files goes to the model.
+        shortcut = None if files else await _try_calculator_shortcut(
             message, self._tools, ctx, self._tool_logger
         )
         if shortcut is not None:
@@ -555,7 +578,7 @@ class Orchestrator:
             log_agent_tools_summary(user_id, conv_id, shortcut.tools_used)
             return conv_id, shortcut
 
-        pending = await _try_confirm_tool_shortcut(
+        pending = None if files else await _try_confirm_tool_shortcut(
             message,
             llm_messages,
             self._tools,
@@ -578,17 +601,18 @@ class Orchestrator:
 
         agent_start = len(llm_messages)
 
-        result = await run_agent_with_messages(
-            llm,
-            self._tools,
-            llm_messages,
-            policy=self._policy,
-            user_id=user_id,
-            tool_ctx=tool_ctx,
-            conversation_id=conv_id,
-            pending_store=self._pending_actions,
-            tool_logger=self._tool_logger,
-        )
+        with await self._open_files(user_id, llm_messages, llm):
+            result = await run_agent_with_messages(
+                llm,
+                self._tools,
+                llm_messages,
+                policy=self._policy,
+                user_id=user_id,
+                tool_ctx=tool_ctx,
+                conversation_id=conv_id,
+                pending_store=self._pending_actions,
+                tool_logger=self._tool_logger,
+            )
         if result.pending_action is not None:
             apply_pending_confirm_to_messages(llm_messages, result.message)
         await self._persist_llm_slice(user_id, conv_id, llm_messages, agent_start)
@@ -642,6 +666,7 @@ class Orchestrator:
         user_id: str | None = None,
         channel: str | None = None,
         bot_id: str | None = None,
+        file_ids: list[str] | None = None,
     ) -> dict:
         token = _accessed_ids.set([])
         try:
@@ -652,7 +677,7 @@ class Orchestrator:
                 ticket = await self._take_message(user_id)
                 llm = await self._llm_for(user_id)
                 conv_id, result = await self._run_chat_agent(
-                    message, conversation_id, user_id, llm, channel=channel, bot=bot
+                    message, conversation_id, user_id, llm, channel=channel, bot=bot, file_ids=file_ids
                 )
             except Exception as exc:
                 await self._give_back(ticket)
@@ -679,6 +704,7 @@ class Orchestrator:
         user_id: str | None = None,
         channel: str | None = None,
         bot_id: str | None = None,
+        file_ids: list[str] | None = None,
     ) -> AsyncIterator[str]:
         yield json.dumps({"type": "status", "phase": "thinking"})
 
@@ -691,7 +717,7 @@ class Orchestrator:
                 ticket = await self._take_message(user_id)
                 llm = await self._llm_for(user_id)
                 conv_id, result = await self._run_chat_agent(
-                    message, conversation_id, user_id, llm, channel=channel, bot=bot
+                    message, conversation_id, user_id, llm, channel=channel, bot=bot, file_ids=file_ids
                 )
             except Exception as exc:
                 await self._give_back(ticket)
@@ -776,7 +802,7 @@ class Orchestrator:
             tool_ctx = await self._with_apps(self._tool_context(user_id, user_cfg.timezone, bot))
             with usage_scope(
                 "approval", user_id=user_id, conversation_id=record.conversation_id, bot_id=bot.scope
-            ):
+            ), await self._open_files(user_id, messages, llm):
                 result = await resume_agent_after_approval(
                     llm,
                     self._tools,

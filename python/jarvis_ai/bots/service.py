@@ -21,6 +21,7 @@ class Bots:
         tasks=None,
         skills=None,
         findings=None,
+        files=None,
         usd_inr: float = 88,
         zone: str = "Asia/Kolkata",
     ) -> None:
@@ -30,6 +31,7 @@ class Bots:
         self._tasks = tasks
         self._skills = skills  # the store
         self._findings = findings
+        self._files = files
         self._rate = Decimal(str(usd_inr))
         self._zone = ZoneInfo(zone)
 
@@ -138,7 +140,7 @@ class Bots:
         return await self.one(user_id, bot.id)
 
     async def delete(self, user_id: str, bot_id: str) -> None:
-        """Deletes its chats, memories, tasks, skills and findings too. The bot goes last, so a failure can be tried again."""
+        """Deletes its chats, files, memories, tasks, skills and findings too. The bot goes last, so a failure can be tried again."""
         bot = await self.resolve(user_id, bot_id)
         if bot.is_main:
             raise BotUnavailable("Your main bot can’t be deleted.")
@@ -149,6 +151,8 @@ class Bots:
             await self._findings.delete_all(user_id, bot.id)
         if self._tasks is not None:
             await self._tasks.delete_for_bot(user_id, bot.id)
+        if self._files is not None:
+            await self._files.hide_for_bot(user_id, bot.id)
         if self._conversations is not None:
             await self._conversations.delete_for_bot(user_id, bot.id)
         if self._memory is not None:

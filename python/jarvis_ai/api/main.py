@@ -22,6 +22,9 @@ from jarvis_ai.billing.routes import router as billing_router
 from jarvis_ai.bots import build_bots
 from jarvis_ai.builder import BotChat
 from jarvis_ai.builder.routes import router as builder_router
+from jarvis_ai.files import build_files
+from jarvis_ai.files.service import MAX_ATTACHED
+from jarvis_ai.files.routes import router as files_router
 from jarvis_ai.findings import findings_store
 from jarvis_ai.findings.routes import router as findings_router
 from jarvis_ai.skills import Skills, skills_store
@@ -101,6 +104,7 @@ async def lifespan(app: FastAPI):
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
     browsers = build_browsers(settings, pool, billing)
+    files = build_files(settings, pool, billing)
 
     if pool is not None:
         notes = NotesRepository(pool)
@@ -130,10 +134,11 @@ async def lifespan(app: FastAPI):
     findings = findings_store(pool)
     bots = build_bots(
         settings, pool, memory=memory, conversations=conversations, tasks=tasks_store, skills=saved_skills,
-        findings=findings,
+        findings=findings, files=files,
     )
     skills = Skills(saved_skills, bots=bots, billing=billing, user_settings=user_settings, google=google, web=web, apps=apps)
     app.state.bots = bots
+    app.state.files = files
     app.state.skills = skills
     app.state.findings = findings
     app.state.web = web
@@ -173,6 +178,7 @@ async def lifespan(app: FastAPI):
             apps=apps,
         ),
         apps=apps,
+        files=files,
     )
     task_runner = build_task_runner(
         settings,
@@ -220,6 +226,7 @@ async def lifespan(app: FastAPI):
             jobs=jobs,
             briefs=stack.briefs,
             memory=memory,
+            files=files,
         )
     yield
     if telegram_client is not None:
@@ -232,6 +239,8 @@ async def lifespan(app: FastAPI):
         await web.aclose()
     if browsers is not None:
         await browsers.aclose()
+    if files is not None:
+        await files.aclose()
     await billing.aclose()
     if pool is not None:
         await pool.close()
@@ -253,6 +262,7 @@ app.include_router(skills_router)
 app.include_router(findings_router)
 app.include_router(suggestions_router)
 app.include_router(browser_router)
+app.include_router(files_router)
 
 
 def get_orchestrator() -> Orchestrator:
@@ -264,6 +274,7 @@ class ChatRequest(BaseModel):
     conversation_id: str | None = None
     # For a new chat. A chat that exists stays with its bot. Empty = the main bot.
     bot_id: str | None = Field(default=None, max_length=100)
+    file_ids: list[str] = Field(default=[], max_length=MAX_ATTACHED)
 
 
 class PendingActionResponse(BaseModel):
@@ -447,7 +458,7 @@ async def chat(
     user_id = require_user_id(x_user_id) if getattr(app.state, "db_pool", None) else x_user_id
     orchestrator = get_orchestrator()
     result = await orchestrator.chat(
-        req.message, req.conversation_id, user_id=user_id or None, bot_id=req.bot_id
+        req.message, req.conversation_id, user_id=user_id or None, bot_id=req.bot_id, file_ids=req.file_ids
     )
     status_code = result.pop("status_code", None)
     if status_code:
@@ -465,7 +476,7 @@ async def chat_stream(
 
     async def event_generator() -> AsyncIterator[str]:
         async for payload in orchestrator.stream_chat(
-            req.message, req.conversation_id, user_id=user_id or None, bot_id=req.bot_id
+            req.message, req.conversation_id, user_id=user_id or None, bot_id=req.bot_id, file_ids=req.file_ids
         ):
             yield f"data: {payload}\n\n"
 

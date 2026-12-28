@@ -55,6 +55,24 @@ class HttpxTelegramClient:
         return result if isinstance(result, dict) else {"result": result}
 
 
+    async def download(self, file_id: str, most: int) -> bytes | None:
+        """A file someone sent. None when it is over `most` bytes or can't be fetched."""
+        try:
+            path = (await self.call("getFile", {"file_id": file_id})).get("file_path")
+            data = bytearray()
+            async with self._client.stream("GET", f"{self._base.replace('/bot', '/file/bot', 1)}/{path}") as res:
+                if res.status_code != 200:
+                    return None
+                async for part in res.aiter_bytes():
+                    data += part
+                    if len(data) > most:
+                        return None
+            return bytes(data)
+        except (TelegramAPIError, httpx.HTTPError) as exc:  # the address holds our token, so only the kind is logged
+            logger.info("telegram download failed: %s", type(exc).__name__)
+            return None
+
+
 def _send_result_from_error(exc: TelegramAPIError) -> SendResult:
     description = exc.description.lower()
     blocked = exc.status_code == 403 and "blocked" in description
@@ -137,6 +155,9 @@ class TelegramAdapter:
         if text:
             payload["text"] = text[:180]
         await self._post("answerCallbackQuery", payload)
+
+    async def download(self, file_id: str, most: int) -> bytes | None:
+        return await self._client.download(file_id, most)
 
     async def send_typing(self, chat_id: str) -> None:
         await self._post("sendChatAction", {"chat_id": chat_id, "action": "typing"})

@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
-from jarvis_ai.llm.openai_provider import OpenAIProvider
+from jarvis_ai.llm.openai_provider import OpenAIProvider, add_files
 from jarvis_ai.llm.usage import from_openai
 
 # https://ai.google.dev/gemini-api/docs/openai
@@ -63,6 +63,8 @@ def _prepare_messages_for_gemini(messages: list[dict[str, Any]]) -> list[dict[st
 class GeminiProvider(OpenAIProvider):
     """Gemini models using the OpenAI-compatible endpoint (tools + streaming)."""
 
+    reads_pdfs = False  # Google doesn't document PDFs for this endpoint, only images
+
     def __init__(
         self,
         api_key: str,
@@ -82,7 +84,7 @@ class GeminiProvider(OpenAIProvider):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
     ) -> AgentTurn:
-        api_messages = _prepare_messages_for_gemini(messages)
+        api_messages = add_files(_prepare_messages_for_gemini(messages))
         response = await self._client.chat.completions.create(
             model=self._model,
             messages=api_messages,

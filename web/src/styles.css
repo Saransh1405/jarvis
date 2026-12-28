@@ -122,6 +122,18 @@ label.lbl { display: block; margin-bottom: 6px; font-weight: 600; }
 .msg.bot { align-self: flex-start; background: #eef2fb; border-bottom-left-radius: 6px; }
 .composer { display: flex; gap: 10px; padding: 16px; border-top: 1px solid var(--line); }
 .composer .field { border-radius: 25px; }
+.composer.over { background: var(--blue-soft); }
+.composer .btn { flex: none; }
+.composer .clip { width: 50px; padding: 0; display: grid; place-items: center; }
+@media (max-width: 480px) { .composer { padding: 12px 0; gap: 8px; } .composer .btn.go { padding: 0 16px; } }
+.attached { list-style: none; margin: 0; padding: 14px 16px 0; display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--line); }
+.attached + .composer { border-top: 0; }
+.attached li { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 4px 4px 14px; border-radius: 16px; background: var(--blue-soft); }
+.attached li.bad { flex-wrap: wrap; background: var(--coral-soft); color: #6b1f08; }
+.attached .name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.attached button { width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+.sent-files { align-self: flex-end; list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 86%; }
+.sent-files .btn { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .typing { display: inline-flex; gap: 5px; }
 .typing i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); animation: bl 0.6s ease-in-out infinite alternate; }
 .typing i:nth-child(2) { animation-delay: 0.2s; }

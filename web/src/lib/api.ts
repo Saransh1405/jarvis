@@ -18,7 +18,7 @@ export class UnauthorizedError extends Error {
 export type AuthMode = "signup" | "login";
 
 export type Conversation = { id: string; title: string; updatedAt: string };
-export type ChatMessage = { id: string; role: "user" | "assistant" | string; content: string };
+export type ChatMessage = { id: string; role: "user" | "assistant" | string; content: string; metadata?: { files?: FileRef[] } };
 
 export type PendingAction = {
   action_id: string | null;
@@ -205,6 +205,46 @@ export const fetchSettings = () => request<UserSettings>("GET", "/api/v1/me/sett
 export const updateSettings = (patch: UserSettingsPatch) =>
   request<UserSettings>("PATCH", "/api/v1/me/settings", "Couldn’t save your settings.", patch);
 
+// ---------- files ----------
+
+/** What a message keeps about a file it came with. */
+export type FileRef = { id: string; name: string; mime: string };
+export type StoredFile = FileRef & { size: number; pages: number; created_at: string; conversation_id: string | null };
+/** on = this server keeps files. Sizes are in bytes; space null = no limit. */
+export type FilesInfo = { on: boolean; largest: number; space: number | null; used: number; files: StoredFile[] };
+
+export const FILE_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/webp", "image/gif"];
+export const fileSize = (bytes: number) => (bytes >= 1e9 ? `${+(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${+(bytes / 1e6).toFixed(1)} MB` : `${Math.ceil(bytes / 1e3)} KB`);
+
+export const fetchFiles = () => request<FilesInfo>("GET", "/api/v1/files", "Couldn’t load your files.");
+export const deleteFile = (id: string) => request<null>("DELETE", `/api/v1/files/${encodeURIComponent(id)}`, "Couldn’t delete that file.");
+
+/** The file goes straight to storage, not through our server. */
+export async function uploadFile(file: File, signal?: AbortSignal): Promise<StoredFile> {
+  const { id, upload } = await request<{ id: string; upload: { url: string; headers: Record<string, string> } }>(
+    "POST", "/api/v1/files", "The upload didn’t start. Try again.", { name: file.name || "File", mime: file.type, size: file.size },
+  );
+  if (upload.url) { // the sample UI has nowhere to send it
+    const sent = await fetch(upload.url, { method: "PUT", headers: upload.headers, body: file, signal }).catch(() => null);
+    if (!sent?.ok) throw new Error("The upload didn’t finish. Check your connection and try again.");
+  }
+  return request<StoredFile>("POST", `/api/v1/files/${encodeURIComponent(id)}/done`, "I couldn’t open that file.", {});
+}
+
+/** Opens in a new tab. The tab comes first, because browsers block one that opens after waiting. */
+export async function openFile(id: string): Promise<void> {
+  const tab = window.open("", "_blank");
+  try {
+    const { url } = await request<{ url: string }>("GET", `/api/v1/files/${encodeURIComponent(id)}/link`, "Couldn’t open that file.");
+    if (!tab) throw new Error("Your browser blocked the new tab. Allow pop-ups for this site and try again.");
+    tab.opener = null;
+    tab.location.href = url;
+  } catch (e) {
+    tab?.close();
+    throw e;
+  }
+}
+
 // ---------- conversations + chat ----------
 
 const withBot = (path: string, botId = "") => (botId ? `${path}?bot_id=${encodeURIComponent(botId)}` : path);
@@ -248,11 +288,12 @@ export async function streamChat(
   conversationId: string | null,
   onText: (text: string) => void,
   botId = "",
+  files: FileRef[] = [],
 ): Promise<StreamResult> {
   const res = await callApi("/api/v1/chat/stream", {
     method: "POST",
     headers: headers(true),
-    body: JSON.stringify({ message, conversation_id: conversationId, bot_id: botId || null }),
+    body: JSON.stringify({ message, conversation_id: conversationId, bot_id: botId || null, file_ids: files.map((f) => f.id) }),
   });
   if (res.status === 401) throw new UnauthorizedError();
   if (!res.ok) throw new Error(errorMessage(await parse(res), "Jarvis couldn’t answer. Try again."));
@@ -425,7 +466,7 @@ export const deleteModelKey = (provider: ModelProvider) =>
   request<ModelKeys>("DELETE", `/api/v1/model-keys/${provider}`, "Couldn’t remove that key.");
 
 export type PaidPlan = "own_key" | "pro";
-export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number };
+export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number; file_mb: number; space_mb: number; pages: number };
 export type Used = { used: number; limit: number };
 export type Billing = {
   payments: boolean;

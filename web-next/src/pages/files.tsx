@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useNewTask } from "@/components/app/new-task";
 import { EmptyState, Page, Rows } from "@/components/app/page";
+import { YourFiles } from "@/components/app/your-files";
 import { RichText } from "@/components/app/rich-text";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -15,7 +16,7 @@ import { agoInline } from "@/lib/format";
 const NEED: Resource[] = ["tasks", "bots"];
 const save = (t: Task) => { download(fileName(t.title), t.result!, "text/markdown"); toast.success("Downloaded", { description: fileName(t.title) }); };
 
-/** What finished tasks wrote. There's no separate file store: each one is a task's result. */
+/** What you attached, and what finished tasks wrote. The second is no file store: each one is a task's result. */
 export default function Files() {
   const tasks = useStore((s) => s.tasks);
   const bots = useStore((s) => s.bots);
@@ -29,7 +30,8 @@ export default function Files() {
   const f = open ?? last;
 
   return (
-    <Page title="Files" need={NEED} width="narrow" description="What your finished tasks wrote, ready to read or download.">
+    <Page title="Files" need={NEED} width="narrow" description="What you attached in chats, and what your finished tasks wrote.">
+      <YourFiles />
       {files.length === 0 ? <EmptyState icon={FileText} title="No files yet" action={<Button onClick={() => newTask({ text: "Compare three running shoes under ₹8,000 in a table" })}>Ask for a table</Button>}>When a task finishes, what it wrote lands here for you to read or download.</EmptyState> : (
         <Rows>
           {files.map((t) => (

@@ -95,7 +95,7 @@ const toMessages = (rows: api.ChatMessage[]): Message[] =>
   rows.map((m, i) => {
     const asks = m.role === "assistant" && isAsk(m.content);
     const pending = asks && i === rows.length - 1 ? openQuestion(m) : null;
-    return { id: m.id, role: m.role === "user" ? "user" : "assistant", content: asks ? NEEDS_OK : m.content, at: m.created_at ?? "", ...(pending ? { pending } : {}) };
+    return { id: m.id, role: m.role === "user" ? "user" : "assistant", content: asks ? NEEDS_OK : m.content, at: m.created_at ?? "", ...(pending ? { pending } : {}), ...(m.metadata?.files ? { files: m.metadata.files } : {}) };
   });
 
 // ---------- loading ----------
@@ -481,12 +481,12 @@ export async function loadMessages(chatId: string): Promise<string> {
 }
 
 /** Send a message and show the answer as it arrives. Returns the chat's id straight away. */
-export function sendMessage(text: string, chatId: string | null, botId: string): string {
+export function sendMessage(text: string, chatId: string | null, botId: string, files: api.FileRef[] = []): string {
   const id = chatId ?? newId(NEW);
-  const mine: Message = { id: newId("m"), role: "user", content: text, at: now() };
+  const mine: Message = { id: newId("m"), role: "user", content: text, at: now(), files };
   if (chatId) addMessage(id, mine);
   else setState((s) => ({ chats: [{ id, title: text.length > 60 ? `${text.slice(0, 57)}…` : text, bot_id: botId, updated_at: now(), messages: [mine] }, ...s.chats] }));
-  void answer(id, text, botId);
+  void answer(id, text, botId, files);
   return id;
 }
 export function retryMessage(chatId: string, failedId: string) {
@@ -494,10 +494,10 @@ export function retryMessage(chatId: string, failedId: string) {
   if (!c?.messages) return;
   const question = c.messages.slice(0, c.messages.findIndex((m) => m.id === failedId)).reverse().find((m) => m.role === "user");
   editChat(chatId, (x) => ({ ...x, messages: x.messages!.filter((m) => m.id !== failedId) }));
-  if (question) void answer(chatId, question.content, c.bot_id);
+  if (question) void answer(chatId, question.content, c.bot_id, question.files);
 }
 
-async function answer(chatId: string, text: string, botId: string) {
+async function answer(chatId: string, text: string, botId: string, files: api.FileRef[] = []) {
   const mine = session;
   const stream: Stream = { stop: new AbortController(), phase: "thinking" };
   streams.set(chatId, stream);
@@ -510,7 +510,7 @@ async function answer(chatId: string, text: string, botId: string) {
     const res = await api.streamChat(text, chatId.startsWith(NEW) ? null : chatId, (t) => {
       stream.phase = "writing";
       if (mine === session && !isAsk(t)) write({ content: t });
-    }, apiBot(botId), stream.stop.signal);
+    }, apiBot(botId), stream.stop.signal, files);
     if (mine !== session) return;
     const pending = api.withActionId(res.pendingAction, res.message) as PendingAction | null;
     write({ content: pending ? NEEDS_OK : res.message || "I don’t have anything to add.", ...(pending ? { pending } : {}) });

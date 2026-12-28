@@ -33,4 +33,4 @@ def explain_model_error(exc: Exception, llm: LLMProvider | None) -> str | None:
         return f"{name} is limiting your key right now. Try again in a minute."
     if status >= 500:
         return f"{name} is having problems. Try again in a moment."
-    return f"{name} couldn’t use “{llm.model}”. Pick a chat model that supports tools."
+    return f"{name} couldn’t use “{llm.model}”. Pick a chat model that supports tools, and images if you attached one."

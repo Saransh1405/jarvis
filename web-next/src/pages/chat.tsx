@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Copy, History, MessageSquarePlus, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronDown, Copy, FileText, History, MessageSquarePlus, RotateCcw, Search, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { answerInChat, botOf, loadMessages, MAIN, movedTo, retryMessage, sendMessage, stopAnswer, useAnswering, useStore } from "@/data/store";
 import type { Bot, Chat as ChatT, Message, Resource } from "@/data/types";
-import { HAND_OVER, type Edits } from "@/lib/api";
+import { HAND_OVER, openFile, type Edits, type FileRef } from "@/lib/api";
 import { ago, daysFromToday, text } from "@/lib/format";
 import { useScreen, useTitle } from "@/lib/screen";
 import { ListSkeleton, LoadError } from "@/components/app/page";
@@ -62,7 +62,7 @@ function CopyButton({ text }: { text: string }) {
 function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot; live: boolean }) {
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
-  if (m.role === "user") return <li className="flex justify-end"><p className="max-w-[min(34rem,86%)] rounded-xl rounded-br-xs bg-bubble text-bubble-foreground px-4 py-2.5 text-base whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="sr-only">You: </span>{m.content}</p></li>;
+  if (m.role === "user") return <li className="flex flex-col items-end gap-2">{!!m.files?.length && <ul className="flex max-w-[86%] flex-wrap justify-end gap-2" aria-label="Files you sent">{m.files.map((f) => <li key={f.id} className="min-w-0"><Button size="sm" variant="outline" className="max-w-64" onClick={() => void openFile(f.id).catch((e: Error) => toast.error(e.message))}><FileText /><span className="truncate">{f.name}</span></Button></li>)}</ul>}<p className="max-w-[min(34rem,86%)] rounded-xl rounded-br-xs bg-bubble text-bubble-foreground px-4 py-2.5 text-base whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="sr-only">You: </span>{m.content}</p></li>;
   const answer = async (yes: boolean, always = false, edits: Edits = {}) => {
     setBusy(true);
     const ok = await answerInChat(chat.id, m, yes, always, edits);
@@ -138,8 +138,8 @@ export default function Chat() {
   const real = movedTo(id);
   if (real) return <Navigate to={`/chat/${real}`} replace />;
   if (id && !chat && status === "ready") return <Navigate to="/chat" replace />;
-  const send = (text: string) => {
-    const to = sendMessage(text, chat?.id ?? null, bot.id);
+  const send = (text: string, files: FileRef[] = []) => {
+    const to = sendMessage(text, chat?.id ?? null, bot.id, files);
     if (!chat) navigate(`/chat/${to}`);
   };
 
@@ -187,7 +187,7 @@ export default function Chat() {
             </div>
           )}
           <div className="sticky bottom-15 z-10 bg-background pb-4 max-lg:mb-15 lg:bottom-0">
-            <Composer key={chat?.key ?? id ?? "new"} autoFocus={window.matchMedia("(pointer: fine)").matches} label={`Message ${bot.name}`} examples={[chat ? "Reply, or ask for something else" : `Message ${bot.name}`]} onSend={send} busy={Boolean(answering)} onStop={() => id && stopAnswer(id)} disabled={bot.paused || status !== "ready"} />
+            <Composer attach key={chat?.key ?? id ?? "new"} autoFocus={window.matchMedia("(pointer: fine)").matches} label={`Message ${bot.name}`} examples={[chat ? "Reply, or ask for something else" : `Message ${bot.name}`]} onSend={send} busy={Boolean(answering)} onStop={() => id && stopAnswer(id)} disabled={bot.paused || status !== "ready"} />
           </div>
           <div ref={bottom} className="scroll-mb-40" />
         </div>

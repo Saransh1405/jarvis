@@ -32,6 +32,14 @@ class Ticket:
     kind: str
 
 
+@dataclass(frozen=True)
+class FileLimits:
+    plan: Plan
+    largest: int  # bytes
+    space: int | None  # bytes; None = no limit
+    pages: int
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -56,6 +64,7 @@ class Billing:
         self._lock = asyncio.Lock()
         self._rechecked: dict[str, float] = {}
         self._priced: set[str] = set()
+        self.files_on = False  # set by build_files when storage is set up
         self.browsers = None  # set by build_browsers when the browser is set up
 
     # ---------- limits ----------
@@ -89,6 +98,13 @@ class Billing:
         if not self._limits_on:
             return None
         return (await self.allowance(user_id))[1].browser_hours * 3600
+
+    async def file_limits(self, user_id: str) -> FileLimits:
+        """Space comes with the plan they pay for. Pages cost AI, so those follow the limits that apply right now."""
+        if not self._limits_on:
+            return FileLimits(PLANS["pro"], PLANS["pro"].file_mb * 1_000_000, None, 100)
+        plan, allowance = await self.allowance(user_id)
+        return FileLimits(plan, plan.file_mb * 1_000_000, plan.space_mb * 1_000_000, allowance.pages)
 
     def month_start(self) -> datetime:
         return datetime.now(self._zone).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -171,6 +187,9 @@ class Billing:
                     "tasks": p.tasks,
                     "routines": p.routines,
                     "browser_hours": p.browser_hours if self.browsers is not None else 0,
+                    "file_mb": p.file_mb if self.files_on else 0,
+                    "space_mb": p.space_mb if self.files_on else 0,
+                    "pages": p.pages if self.files_on else 0,
                 }
                 for p in PLANS.values()
             ],

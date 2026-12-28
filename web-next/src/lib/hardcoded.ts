@@ -1,7 +1,7 @@
 // Sample answers for every backend call, used only when VITE_SHOW_HARDCODED_UI=true.
 // Changes last until the page is reloaded. Nothing here reaches the network.
 import type {
-  Billing, Bot, BotRule, Skill, ChatMessage, AppStatus, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
+  StoredFile, Billing, Bot, BotRule, Skill, ChatMessage, AppStatus, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
   ReminderItem, Suggestion, TaskItem, TaskStatus, TaskStepItem, TelegramStatus, UsageDay, UsageSummary, UserSettings,
 } from "./api";
 
@@ -234,9 +234,9 @@ const MODEL_LIST: Record<string, string[]> = {
 
 // Same prices and limits as python/jarvis_ai/billing/plans.py.
 const PLANS: Plan[] = [
-  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0 },
-  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0 },
-  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5 },
+  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0, file_mb: 10, space_mb: 200, pages: 20 },
+  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0, file_mb: 25, space_mb: 2000, pages: 100 },
+  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5, file_mb: 50, space_mb: 10000, pages: 50 },
 ];
 let plan: Plan["id"] = "free";
 let buying: Plan["id"] = "free";
@@ -368,7 +368,11 @@ const events = (run: (send: (event: unknown) => void) => Promise<void>, signal?:
   return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
 };
 
-function streamReply(message: string, conversationId: string | null, botId: string | null): Response {
+let files: StoredFile[] = [
+  { id: "file-rent", name: "Rent agreement.pdf", mime: "application/pdf", size: 1_240_000, pages: 6, created_at: ago(3 * DAY), conversation_id: "launch-email" },
+];
+
+function streamReply(message: string, conversationId: string | null, botId: string | null, fileIds: string[]): Response {
   return events(async (send) => {
     await pause(500);
     if (/show an error/i.test(message)) return send({ type: "error", error: "This is a sample error. Jarvis couldn’t answer.", status_code: 502 });
@@ -388,7 +392,7 @@ function streamReply(message: string, conversationId: string | null, botId: stri
       chats = [c, ...chats];
     }
     c.updated_at = ago(0);
-    c.messages.push({ id: newId("m"), role: "user", content: message }, { id: newId("m"), role: "assistant", content: text || "Before I do this, I need your OK." });
+    c.messages.push({ id: newId("m"), role: "user", content: message, metadata: { files: files.filter((f) => fileIds.includes(f.id)) } }, { id: newId("m"), role: "assistant", content: text || "Before I do this, I need your OK." });
     send({ type: pending ? "confirm_required" : "done", conversation_id: c.id, pending_action: pending ?? null });
   });
 }
@@ -462,6 +466,16 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       tasks = [task(newId("task"), s.title, "running", ago(0), [step("Plan the steps", "big", 1200, "running"), step("Do the work", "small", 900, "pending")], { sources: ["Your request"], source: "check_in", request: s.request }), ...tasks];
       return json({ task_id: tasks[0]!.id, skill_id: null });
     }
+    case "files": {
+      const mine = PLANS.find((p) => p.id === plan)!;
+      if (method === "DELETE") { files = files.filter((f) => f.id !== id); return nothing(); }
+      if (action === "link") return json({ url: "about:blank" });
+      if (action === "done") return json(files.find((f) => f.id === id));
+      if (method === "GET") return json({ on: true, largest: mine.file_mb * 1e6, space: mine.space_mb * 1e6, used: files.reduce((n, f) => n + f.size, 0), files });
+      const file: StoredFile = { id: newId("file"), name: String(body.name), mime: String(body.mime), size: Number(body.size), pages: 1, created_at: ago(0), conversation_id: null };
+      files = [file, ...files];
+      return json({ id: file.id, upload: { url: "", headers: {} } }, 201);
+    }
     case "auth":
       return json({ access_token: "sample" });
     case "me":
@@ -471,7 +485,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       if (id) return json(chats.find((c) => c.id === id)?.messages ?? []);
       return json(chats.filter((c) => (c.bot ?? null) === scopeOf(url.searchParams.get("bot_id"))).map((c) => ({ id: c.id, title: c.title, created_at: c.updated_at, updated_at: c.updated_at })));
     case "chat":
-      return streamReply(String(body.message), body.conversation_id as string | null, scopeOf(body.bot_id));
+      return streamReply(String(body.message), body.conversation_id as string | null, scopeOf(body.bot_id), (body.file_ids as string[]) ?? []);
     case "actions": {
       const yes = action === "approve";
       const wanted = asked.get(id ?? "");

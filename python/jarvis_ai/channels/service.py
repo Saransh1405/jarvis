@@ -9,7 +9,10 @@ from zoneinfo import ZoneInfo
 from jarvis_ai.actions.describe import describe_action
 from jarvis_ai.channels.base import Button, OutboundMessage, UserChannel
 from jarvis_ai.channels.limits import SlidingWindowLimiter
-from jarvis_ai.channels.parse import hash_link_token, parse_callback, parse_command
+from jarvis_ai.billing.plans import PlanLimitError
+from jarvis_ai.channels.parse import attached, hash_link_token, parse_callback, parse_command
+from jarvis_ai.files import FileError
+from jarvis_ai.files.service import MAX_ATTACHED, MB
 from jarvis_ai.llm.usage import usage_scope
 from jarvis_ai.reminders.actions import complete_reminder, snooze_reminder
 from jarvis_ai.user_settings.formatting import format_datetime_local
@@ -18,6 +21,8 @@ from jarvis_ai.user_settings.tz import canonical_timezone
 logger = logging.getLogger(__name__)
 
 LINK_TTL = timedelta(minutes=10)
+ALBUM_SECONDS = 1.5  # Telegram sends each photo of an album by itself, almost at once
+TELEGRAM_MOST = 20 * MB  # bots can't download more
 UNLINKED_REPLY = (
     "This chat is not linked yet. Open JARVIS on the web, go to Settings, "
     "and tap Connect Telegram."
@@ -71,6 +76,7 @@ class TelegramService:
         jobs=None,
         briefs=None,
         memory=None,
+        files=None,
     ) -> None:
         self._channels = channels
         self._conversations = conversations
@@ -82,6 +88,8 @@ class TelegramService:
         self._jobs = jobs
         self._briefs = briefs
         self._memory = memory
+        self._files = files
+        self._albums: dict[str, list[dict]] = {}
         self._bot_username = bot_username.lstrip("@")
         self._feature_enabled = feature_enabled
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -139,16 +147,28 @@ class TelegramService:
         if chat_id is None:
             return
         external_id = str(chat_id)
+        messages = [message]
+        if album := message.get("media_group_id"):
+            key = f"{external_id}:{album}"
+            if key in self._albums:
+                self._albums[key].append(message)
+                return
+            self._albums[key] = messages
+            await asyncio.sleep(ALBUM_SECONDS)
+            del self._albums[key]
         lock = await self._lock_for(external_id)
         async with lock:
             if callback:
                 await self._handle_callback(callback, external_id)
                 return
-            await self._handle_message(message, external_id)
+            await self._handle_message(messages, external_id)
 
-    async def _handle_message(self, message: dict, external_id: str) -> None:
+    async def _handle_message(self, messages: list[dict], external_id: str) -> None:
+        """One message, or the photos of one album."""
+        message = messages[0]
         username = (message.get("from") or {}).get("username")
-        text = message.get("text") if isinstance(message.get("text"), str) else ""
+        text = next((t for m in messages for t in (m.get("text"), m.get("caption")) if isinstance(t, str) and t.strip()), "")
+        sent = [found for m in messages if (found := attached(m))]
         if not self._feature_enabled:
             await self._reply(external_id, "Telegram is turned off right now.")
             return
@@ -165,8 +185,12 @@ class TelegramService:
             return
 
         await self._channels.touch_inbound("telegram", external_id)
-        if not text.strip():
-            await self._reply(external_id, "I can only read text right now.")
+        if sent and self._files is not None:
+            await self._chat_with_files(row, text, sent)
+            return
+        if sent or not text.strip():
+            can = "text, images and PDFs" if self._files is not None else "text"
+            await self._reply(external_id, f"I can only read {can} right now.")
             return
         if command:
             reply = await self._run_command(row, command[0], command[1])
@@ -291,12 +315,31 @@ class TelegramService:
             lines.append(f"• {note.content}")
         return OutboundMessage(text="\n".join(lines), format="plain")
 
-    async def _chat(self, row: UserChannel, text: str) -> None:
+    async def _chat_with_files(self, row: UserChannel, text: str, sent: list[tuple[str, str]]) -> None:
+        kept, problems = [], []
+        if len(sent) > MAX_ATTACHED:
+            problems.append(f"I can look at {MAX_ATTACHED} files at a time, so I left out the rest.")
+        for telegram_id, name in sent[:MAX_ATTACHED]:
+            data = await self._telegram.download(telegram_id, TELEGRAM_MOST) if self._telegram is not None else None
+            if data is None:
+                problems.append(f"I couldn’t get “{name}” from Telegram. Files here can be up to 20 MB.")
+                continue
+            try:
+                kept.append(await self._files.save(row.user_id, name, data, "telegram"))
+            except (FileError, PlanLimitError) as exc:
+                problems.append(str(exc))
+        if problems:
+            await self._send(row, OutboundMessage(text="\n".join(dict.fromkeys(problems)), format="plain"))
+        if kept:
+            names = " and ".join(f.name for f in kept)
+            await self._chat(row, text.strip() or f"I’ve attached {names}.", [f.id for f in kept])
+
+    async def _chat(self, row: UserChannel, text: str, file_ids: list[str] | None = None) -> None:
         if self._telegram is not None:
             await self._telegram.send_typing(row.external_id)
         conversation_id = await self._conversation_id(row)
         result = await self._orchestrator.chat(
-            text, conversation_id, user_id=row.user_id, channel="telegram"
+            text, conversation_id, user_id=row.user_id, channel="telegram", **({"file_ids": file_ids} if file_ids else {})
         )
         if result.get("status_code"):
             # 400 is the user's own model key, 402 their plan's limit, 409 a bot's. All are worded for them.

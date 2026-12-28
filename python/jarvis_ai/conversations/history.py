@@ -44,7 +44,8 @@ def stored_messages_to_llm(
     for row in history:
         if row.role == "user":
             open_tool_call_ids = None
-            messages.append({"role": "user", "content": row.content})
+            files = row.metadata.get("files")
+            messages.append({"role": "user", "content": row.content, **({"files": files} if files else {})})
         elif row.role == "assistant":
             msg: dict[str, Any] = {"role": "assistant", "content": row.content}
             tool_calls = row.metadata.get("tool_calls")

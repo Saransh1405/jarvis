@@ -85,6 +85,23 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/conversations/"+c.Param("id")+"/messages")
 		})
 
+		// Only the records. The contents go straight between the browser and storage.
+		api.GET("/files", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/files")
+		})
+		api.POST("/files", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/files")
+		})
+		api.POST("/files/:id/done", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/files/"+url.PathEscape(c.Param("id"))+"/done")
+		})
+		api.GET("/files/:id/link", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/files/"+url.PathEscape(c.Param("id"))+"/link")
+		})
+		api.DELETE("/files/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/files/"+url.PathEscape(c.Param("id")))
+		})
+
 		api.GET("/usage", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/usage")
 		})

@@ -8,11 +8,31 @@ from anthropic import AsyncAnthropic
 
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
+from jarvis_ai.llm.files import with_files
 from jarvis_ai.llm.usage import from_anthropic
+
+
+def _content(item: dict[str, Any]) -> str | list[dict[str, Any]]:
+    """A user message, with the files it names."""
+    if not item.get("files"):
+        return item.get("content", "")
+    files, words = with_files(item)
+    return [
+        *(
+            {
+                "type": "image" if f.mime.startswith("image/") else "document",
+                "source": {"type": "base64", "media_type": f.mime, "data": f.base64},
+            }
+            for f in files
+        ),
+        {"type": "text", "text": words},
+    ]
 
 
 class AnthropicProvider(LLMProvider):
     """Anthropic Claude Messages API (streaming + tool use)."""
+
+    reads_pdfs = True
 
     def __init__(
         self, api_key: str, model: str, max_tokens: int = 4096, base_url: str | None = None
@@ -56,7 +76,7 @@ class AnthropicProvider(LLMProvider):
 
             if role == "user":
                 anthropic_messages.append(
-                    {"role": "user", "content": item.get("content", "")}
+                    {"role": "user", "content": _content(item)}
                 )
                 continue
 
@@ -91,6 +111,11 @@ class AnthropicProvider(LLMProvider):
                     }
                 )
 
+        # A file is sent again with every step and every later message. Keeping it at Anthropic for
+        # a few minutes makes those far cheaper.
+        blocks = [b for m in anthropic_messages if isinstance(m["content"], list) for b in m["content"]]
+        if sent := [b for b in blocks if b["type"] in ("image", "document")]:
+            sent[-1]["cache_control"] = {"type": "ephemeral"}
         return system, anthropic_messages
 
     async def list_models(self) -> list[str]:

@@ -1,0 +1,82 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FILE_TYPES, deleteFile, fetchFiles, fileSize, uploadFile, type FileRef } from "./api";
+
+/** One file next to the message box. ref = it has arrived and can be sent. */
+export type Attachment = { key: number; name: string; ref?: FileRef; error?: string };
+
+const MOST = 5; // the same as MAX_ATTACHED in python/jarvis_ai/files/service.py
+let made = 0;
+
+/** Files waiting to go with the next message: chosen, pasted, or dropped anywhere on the page. */
+export function useAttachments(wanted = true) {
+  const [items, setItems] = useState<Attachment[]>([]);
+  const [on, setOn] = useState(false);
+  const [over, setOver] = useState(false);
+  const largest = useRef(0);
+  const uploads = useRef(new Map<number, AbortController>());
+  const held = useRef(items);
+  held.current = items;
+
+  useEffect(() => {
+    if (!wanted) return;
+    fetchFiles().then((f) => { largest.current = f.largest; setOn(f.on); }).catch(() => {}); // chat works without files
+  }, [wanted]);
+  useEffect(() => () => uploads.current.forEach((u) => u.abort()), []);
+
+  const add = useCallback((files: Iterable<File>) => {
+    let room = MOST - held.current.length;
+    for (const file of files) {
+      const key = ++made;
+      const set = (part: Partial<Attachment>) => setItems((l) => l.map((a) => (a.key === key ? { ...a, ...part } : a)));
+      const problem = room-- < 1 ? `You can attach up to ${MOST} files at a time.`
+        : !FILE_TYPES.includes(file.type) ? "I can read PDFs and PNG, JPEG, WebP and GIF images."
+        : file.size > largest.current ? `Files can be up to ${fileSize(largest.current)} on your plan.` : "";
+      setItems((l) => [...l, { key, name: file.name || "File", ...(problem ? { error: problem } : {}) }]);
+      if (problem) continue;
+      const stop = new AbortController();
+      uploads.current.set(key, stop);
+      uploadFile(file, stop.signal)
+        .then((ref) => set({ ref }))
+        .catch((e) => !stop.signal.aborted && set({ error: e instanceof Error ? e.message : "The upload didn’t work. Try again." }))
+        .finally(() => uploads.current.delete(key));
+    }
+  }, []);
+
+  const remove = (a: Attachment) => {
+    uploads.current.get(a.key)?.abort();
+    if (a.ref) deleteFile(a.ref.id).catch(() => {}); // unsent files are deleted after a day anyway
+    setItems((l) => l.filter((x) => x.key !== a.key));
+  };
+
+  useEffect(() => {
+    if (!on) return;
+    const hasFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes("Files"));
+    const drag = (e: DragEvent) => { if (hasFiles(e)) { e.preventDefault(); setOver(true); } };
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setOver(false); };
+    const drop = (e: DragEvent) => { if (hasFiles(e)) { e.preventDefault(); setOver(false); add(e.dataTransfer!.files); } };
+    const paste = (e: ClipboardEvent) => { if (e.clipboardData?.files.length) { e.preventDefault(); add(e.clipboardData.files); } };
+    window.addEventListener("dragover", drag);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    window.addEventListener("paste", paste);
+    return () => {
+      window.removeEventListener("dragover", drag);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+      window.removeEventListener("paste", paste);
+    };
+  }, [on, add]);
+
+  const ready = items.flatMap((a) => (a.ref ? [a.ref] : []));
+  return {
+    /** Whether this server keeps files. */
+    on, items, over, add, remove, ready,
+    uploading: items.some((a) => !a.ref && !a.error),
+    clear: () => setItems([]),
+    /** Put them back after a message that couldn't be sent. */
+    restore: (refs: FileRef[]) => setItems((l) => [...refs.map((ref) => ({ key: ++made, name: ref.name, ref })), ...l]),
+  };
+}
+
+/** What to say when files are sent without words. */
+export const aboutFiles = (files: FileRef[]) => `I’ve attached ${files.map((f) => f.name).join(" and ")}.`;

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import YourFiles from "../components/YourFiles";
 import { PreviewNote } from "../components/ui";
 import { FILES } from "../lib/preview";
 
@@ -10,8 +11,9 @@ export default function Files() {
   return (
     <main className="page">
       <h1>Files</h1>
-      <p className="lead">Summaries, plans and tables I made for you.</p>
-      <PreviewNote what="Files" />
+      <p className="lead">What you attached in chats, and what I made for you.</p>
+      <YourFiles />
+      <PreviewNote what="Everything below" />
       <div className="row mt">
         <section className="card" style={{ flex: "1 1 280px", padding: 14 }}>
           {FILES.map((x, i) => (

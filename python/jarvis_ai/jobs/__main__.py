@@ -11,6 +11,7 @@ from jarvis_ai.browser import build_browsers
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
+from jarvis_ai.files import build_files
 from jarvis_ai.findings import findings_store
 from jarvis_ai.apps import build_apps
 from jarvis_ai.google import build_google
@@ -60,6 +61,7 @@ async def _loop() -> None:
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
     browsers = build_browsers(settings, pool, billing)
+    files = build_files(settings, pool, billing)
     stack = build_delivery_stack(
         pool, settings, user_settings, reminders, pending, meter, google, model_keys
     )
@@ -126,6 +128,8 @@ async def _loop() -> None:
                 if skills.tasks is not None:
                     await skills.fire_due()
                     triggers.poke()
+                if files is not None:
+                    await files.sweep()
                 await lane.fill()
                 watcher.poke()
                 claimed = await run_once(
@@ -154,6 +158,8 @@ async def _loop() -> None:
             await apps.aclose()
         if web is not None:
             await web.aclose()
+        if files is not None:
+            await files.aclose()
         await billing.aclose()
         await pool.close()
 

@@ -8,6 +8,7 @@ from openai import AsyncOpenAI
 
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
+from jarvis_ai.llm.files import with_files
 from jarvis_ai.llm.usage import from_openai
 
 
@@ -21,8 +22,27 @@ def _without_vendor_fields(messages: list[dict[str, Any]]) -> list[dict[str, Any
     ]
 
 
+def add_files(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Put in the files each message names, the way Chat Completions takes them."""
+    return [{**{k: v for k, v in m.items() if k != "files"}, "content": _content(m)} if m.get("files") else m for m in messages]
+
+
+def _content(message: dict[str, Any]) -> list[dict[str, Any]]:
+    files, words = with_files(message)
+    parts: list[dict[str, Any]] = [{"type": "text", "text": words}]
+    for f in files:
+        link = f"data:{f.mime};base64,{f.base64}"
+        if f.mime.startswith("image/"):
+            parts.append({"type": "image_url", "image_url": {"url": link}})
+        else:
+            parts.append({"type": "file", "file": {"filename": f.name, "file_data": link}})
+    return parts
+
+
 class OpenAIProvider(LLMProvider):
     """OpenAI Chat Completions API (streaming + tool calling)."""
+
+    reads_pdfs = True
 
     def __init__(
         self,
@@ -94,7 +114,7 @@ class OpenAIProvider(LLMProvider):
     ) -> AgentTurn:
         response = await self._client.chat.completions.create(
             model=self._model,
-            messages=_without_vendor_fields(messages),
+            messages=add_files(_without_vendor_fields(messages)),
             tools=tools or None,
         )
         await self._record_usage("agent_turn", from_openai(response.usage))

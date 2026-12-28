@@ -335,27 +335,31 @@ async def run_agent(
     conversation_id: str | None = None,
     pending_store: PendingActionsStore | None = None,
     tool_logger: ToolCallLogStore | None = None,
+    files: list[dict[str, Any]] | None = None,
 ) -> AgentResult:
-    """Run the tool-calling agent loop from a new user message."""
+    """Run the tool-calling agent loop from a new user message. files = what came with it, see llm/files.py."""
     engine = policy or PolicyEngine()
     ctx = tool_ctx or ToolContext(user_id=user_id)
     if user_id and ctx.user_id is None:
         ctx = replace(ctx, user_id=user_id)
     messages = initial_messages(user_message, system=system_prompt)
     tools_used: list[str] = []
-    shortcut = await _try_calculator_shortcut(user_message, registry, ctx, tool_logger)
-    if shortcut is not None:
-        return shortcut
-    pending = await _try_confirm_tool_shortcut(
-        user_message,
-        messages,
-        registry,
-        ctx,
-        pending_store,
-        conversation_id,
-    )
-    if pending is not None:
-        return pending
+    if files:  # the shortcuts only read the words
+        messages[-1]["files"] = files
+    else:
+        shortcut = await _try_calculator_shortcut(user_message, registry, ctx, tool_logger)
+        if shortcut is not None:
+            return shortcut
+        pending = await _try_confirm_tool_shortcut(
+            user_message,
+            messages,
+            registry,
+            ctx,
+            pending_store,
+            conversation_id,
+        )
+        if pending is not None:
+            return pending
     return await _agent_loop(
         llm,
         registry,

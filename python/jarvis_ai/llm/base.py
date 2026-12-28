@@ -35,6 +35,8 @@ class LLMProvider(ABC):
     meter: UsageMeter | None = None
     # True when this runs on the user's own API key.
     user_key: bool = False
+    # Whether it opens PDFs itself. Otherwise it is sent their text.
+    reads_pdfs: bool = False
 
     async def _record_usage(self, operation: str, usage: TokenUsage | None) -> None:
         """Every vendor implementation calls this after a billed request."""

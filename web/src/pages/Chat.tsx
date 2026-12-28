@@ -4,6 +4,7 @@ import {
   PlanLimitError,
   UnauthorizedError,
   askTitle,
+  FILE_TYPES,
   approveAction,
   canAlwaysAllow,
   fetchBots,
@@ -18,6 +19,8 @@ import {
   type Edits,
   type PendingAction,
 } from "../lib/api";
+import FileChips from "../components/FileChips";
+import { aboutFiles, useAttachments } from "../lib/attachments";
 import { Linked } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import Draft, { startEdits } from "../components/Draft";
@@ -45,6 +48,8 @@ export default function Chat({ botId }: { botId: string }) {
   const end = useRef<HTMLDivElement>(null);
   const convId = useRef<string | null>(id ?? null);
   const sentFromHome = useRef(false);
+  const files = useAttachments();
+  const picker = useRef<HTMLInputElement>(null);
   const createdHere = useRef<string | null>(null);
 
   const bot = bots.find((b) => (botId ? b.id === botId : b.is_main));
@@ -94,19 +99,22 @@ export default function Chat({ botId }: { botId: string }) {
   }, []);
 
   async function send(text: string) {
-    const message = text.trim();
-    if (!message || busy) return;
+    const sent = files.ready;
+    const message = text.trim() || (sent.length ? aboutFiles(sent) : "");
+    if (!message || busy || files.uploading) return;
     setDraft("");
+    files.clear();
     setError("");
     setBusy(true);
     const replyId = `b${Date.now()}`;
-    setLines((l) => [...l, { id: `u${Date.now()}`, role: "user", content: message }, { id: replyId, role: "assistant", content: "" }]);
+    setLines((l) => [...l, { id: `u${Date.now()}`, role: "user", content: message, metadata: { files: sent } }, { id: replyId, role: "assistant", content: "" }]);
     try {
       const res = await streamChat(
         message,
         convId.current,
         (t) => setLines((l) => l.map((x) => (x.id === replyId ? { ...x, content: t } : x))),
         botId,
+        sent,
       );
       const pending = withActionId(res.pendingAction, res.message);
       setLines((l) => l.map((x) => (x.id === replyId ? { ...x, content: res.message || x.content, pending } : x)));
@@ -118,6 +126,7 @@ export default function Chat({ botId }: { botId: string }) {
       fetchConversations(botId).then(setChats).catch(() => {});
     } catch (e) {
       setLines((l) => l.filter((x) => x.id !== replyId || x.content));
+      files.restore(sent);
       fail(e);
     } finally {
       setBusy(false);
@@ -202,6 +211,7 @@ export default function Chat({ botId }: { botId: string }) {
             )}
             {lines.map((m) => (
               <div key={m.id} style={{ display: "contents" }}>
+                {!!m.metadata?.files?.length && <FileChips files={m.metadata.files} onError={fail} />}
                 <div className={`msg ${m.role === "user" ? "me" : "bot"}`}>
                   {(m.pending ? "Before I do this, I need your OK." : m.role === "user" ? m.content : m.content && <Linked text={m.content} />) || (
                     <span className="typing" aria-label="Jarvis is typing">
@@ -256,7 +266,26 @@ export default function Chat({ botId }: { botId: string }) {
             )}
             <div ref={end} />
           </div>
-          <form className="composer" onSubmit={submit}>
+          {files.items.length > 0 && (
+            <ul className="attached" aria-label="Attached files">
+              {files.items.map((a) => (
+                <li key={a.key} className={a.error ? "bad" : ""}>
+                  <span className="name">{a.name}</span>
+                  <span className="small" role="status">{a.error ?? (a.ref ? "" : "Uploading…")}</span>
+                  <button type="button" aria-label={`Remove ${a.name}`} onClick={() => files.remove(a)}>×</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form className={`composer${files.over ? " over" : ""}`} onSubmit={submit}>
+            {files.on && (
+              <>
+                <input ref={picker} type="file" multiple hidden accept={FILE_TYPES.join(",")} onChange={(e) => { files.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+                <button type="button" className="btn quiet clip" aria-label="Attach images or PDFs" title="Attach images or PDFs. You can also paste or drop them." onClick={() => picker.current?.click()}>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m21 11-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
+                </button>
+              </>
+            )}
             <input
               className="field"
               aria-label={`Message ${bot?.name ?? "Jarvis"}`}
@@ -265,7 +294,7 @@ export default function Chat({ botId }: { botId: string }) {
               onChange={(e) => setDraft(e.target.value)}
               autoFocus
             />
-            <button className="btn go" type="submit" disabled={busy || !draft.trim()}>
+            <button className="btn go" type="submit" disabled={busy || files.uploading || !(draft.trim() || files.ready.length)}>
               Send
             </button>
           </form>
