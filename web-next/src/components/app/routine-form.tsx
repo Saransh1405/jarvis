@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { MAIN, saveRoutine, useStore, type RoutineFields } from "@/data/store";
-import type { EmailTrigger, PageTrigger, Routine, Schedule, Trigger } from "@/data/types";
+import type { EmailTrigger, LinearTrigger, NotionTrigger, PageTrigger, Routine, Schedule, Trigger } from "@/data/types";
 import { findDaysOff } from "@/lib/api";
 import { DAY_NAMES, nextRun, shortDate, when } from "@/lib/format";
 import { otherClock } from "@/lib/zone";
@@ -65,7 +65,7 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
     setBusy(false);
     if (!ok) return;
     if (f.trigger?.kind === "webhook" && routine?.trigger?.kind !== "webhook") return setMadeId(ok);
-    toast.success(routine ? "Routine saved" : "Routine created", { description: next ? `Next run: ${when(next)}` : s ? undefined : f.trigger ? (f.trigger.kind === "page" ? "It looks at the page every 15 minutes." : f.trigger.kind === "webhook" ? "It starts when its address is called." : "It looks for new emails every minute.") : "Start it yourself whenever you need it." });
+    toast.success(routine ? "Routine saved" : "Routine created", { description: next ? `Next run: ${when(next)}` : s ? undefined : f.trigger ? SAVED[f.trigger.kind] : "Start it yourself whenever you need it." });
     close();
   }
   if (made)
@@ -100,7 +100,17 @@ const EMPTY: Record<Trigger["kind"], Trigger> = {
   email: { kind: "email", from: [], subject: [], words: [] },
   page: { kind: "page", url: "", watch: "new", words: [], below: null },
   webhook: { kind: "webhook" },
+  linear: { kind: "linear", watch: "new", status: "", team: "", words: [] },
+  notion: { kind: "notion", watch: "new", url: "" },
 };
+const SAVED: Record<Trigger["kind"], string> = {
+  email: "It looks for new emails every minute.",
+  page: "It looks at the page every 15 minutes.",
+  webhook: "It starts when its address is called.",
+  linear: "It looks in Linear every 2 minutes.",
+  notion: "It looks in Notion every 2 minutes.",
+};
+const NOTION_LINK = /^(https?:\/\/)?([\w-]+\.)*notion\.(so|com|site)\/\S*[0-9a-f]{4}-?[0-9a-f]{12}/i;
 const SENDER = /^(?:[^@\s]+@)?[\w-]+(?:\.[\w-]+)+$/;
 type When = { schedule: Schedule | null; trigger: Trigger | null };
 
@@ -110,23 +120,27 @@ export function whenProblem({ schedule, trigger }: When): string {
   if (!trigger) return "";
   if (trigger.kind === "page") return !trigger.url.trim() ? "Give the address of the page." : /^(https?:\/\/)?[^\s/]+\.[^\s/]+(\/\S*)?$/i.test(trigger.url.trim()) ? "" : "That isn’t a web address. Copy the whole address from your browser.";
   if (trigger.kind === "webhook") return "";
+  if (trigger.kind === "linear") return trigger.watch === "status" && !trigger.status.trim() ? "Say which status." : "";
+  if (trigger.kind === "notion") return !trigger.url.trim() ? "Paste its link." : NOTION_LINK.test(trigger.url.trim()) ? "" : "That isn’t a link to a page or database in Notion.";
   const wrong = trigger.from.find((s) => !SENDER.test(s.replace(/^@/, "")));
   if (wrong) return `“${wrong}” isn’t an email address or a domain.`;
   return trigger.from.length + trigger.subject.length + trigger.words.length ? "" : "Fill in at least one of these three.";
 }
 
-/** What starts it: the clock, an email, a web page, another app, or only you. */
+/** What starts it: the clock, an email, a web page, Linear, Notion, another app, or only you. */
 export function WhenFields({ value, onChange, error, holidays }: { value: When; onChange: (w: When) => void; error?: string; holidays?: string }) {
   const { schedule, trigger } = value;
   return (
     <>
       <Field label="What starts it">{(p) => (
         <Pick {...p} className="w-full" value={schedule ? "time" : (trigger?.kind ?? "hand")} onChange={(v) => onChange({ schedule: v === "time" ? WEEKDAYS : null, trigger: v === "time" || v === "hand" ? null : EMPTY[v as Trigger["kind"]] })}
-          options={[["time", "A set time"], ["email", "An email arrives"], ["page", "A web page or price changes"], ["webhook", "Another app calls it"], ["hand", "Only you"]]} />
+          options={[["time", "A set time"], ["email", "An email arrives"], ["page", "A web page or price changes"], ["linear", "An issue in Linear"], ["notion", "Something in Notion"], ["webhook", "Another app calls it"], ["hand", "Only you"]]} />
       )}</Field>
       {schedule && <ScheduleFields value={schedule} onChange={(s) => onChange({ schedule: s, trigger: null })} error={error} holidays={holidays} />}
       {trigger?.kind === "page" && <PageFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
       {trigger?.kind === "webhook" && <p className="text-muted-foreground">For any app or website that can send a webhook, such as a shop, a form, Sentry or Zapier. The bot is shown what was sent, and works on up to 10 an hour. Each counts as one of your tasks for the day.</p>}
+      {trigger?.kind === "linear" && <LinearFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
+      {trigger?.kind === "notion" && <NotionFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
       {trigger?.kind === "email" && <EmailFields value={trigger} onChange={(t) => onChange({ schedule: null, trigger: t })} error={error} />}
     </>
   );
@@ -146,6 +160,36 @@ function PageFields({ value: t, onChange, error }: { value: PageTrigger; onChang
     </>
   );
 }
+
+function LinearFields({ value: t, onChange, error }: { value: LinearTrigger; onChange: (t: LinearTrigger) => void; error?: string }) {
+  return (
+    <>
+      <Field label="Start when">{(p) => (
+        <Pick {...p} className="w-full" value={t.watch} onChange={(v) => onChange({ ...t, watch: v as LinearTrigger["watch"], status: "" })}
+          options={[["new", "A new issue is made"], ["assigned", "An issue is assigned to you"], ["status", "An issue moves to a status"]]} />
+      )}</Field>
+      {t.watch === "status" && <Field label="Which status" error={error}>{(p) => <Input {...p} maxLength={80} value={t.status} placeholder="Done" onChange={(e) => onChange({ ...t, status: e.target.value })} />}</Field>}
+      <Field label="Only in this team" hint="Optional. Its name or its short key.">{(p) => <Input {...p} maxLength={80} value={t.team} placeholder="Web" onChange={(e) => onChange({ ...t, team: e.target.value })} />}</Field>
+      <ListField label="Only if the title mentions" hint="Optional. One of several is enough. Separate them with commas." placeholder="bug, crash" value={t.words} onChange={(words) => onChange({ ...t, words })} />
+      <p className="text-muted-foreground">Needs Linear connected in Apps. Jarvis looks every 2 minutes. {OWN}</p>
+    </>
+  );
+}
+
+function NotionFields({ value: t, onChange, error }: { value: NotionTrigger; onChange: (t: NotionTrigger) => void; error?: string }) {
+  return (
+    <>
+      <Field label="Start when">{(p) => (
+        <Pick {...p} className="w-full" value={t.watch} onChange={(v) => onChange({ ...t, watch: v as NotionTrigger["watch"] })}
+          options={[["new", "Something new is in a database"], ["change", "A page changes"]]} />
+      )}</Field>
+      <Field label={t.watch === "new" ? "Link of the database" : "Link of the page"} error={error} hint={t.watch === "new" ? "In Notion, open it and copy its link. The link of a view with a filter, such as Status is Done, starts it when something enters that view." : "In Notion, press Share, then Copy link."}>{(p) => <Input {...p} inputMode="url" autoCapitalize="none" autoCorrect="off" maxLength={500} value={t.url} placeholder="https://www.notion.so/…" onChange={(e) => onChange({ ...t, url: e.target.value })} />}</Field>
+      <p className="text-muted-foreground">Needs Notion connected in Apps. Jarvis looks every 2 minutes, and waits until nobody has typed for a moment. {OWN}</p>
+    </>
+  );
+}
+
+const OWN = "What Jarvis changes there itself never starts it. It works on up to 10 an hour, and each counts as one of your tasks for the day.";
 
 function EmailFields({ value: t, onChange, error }: { value: EmailTrigger; onChange: (t: EmailTrigger) => void; error?: string }) {
   return (

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { findDaysOff, type EmailTrigger, type PageTrigger, type Schedule, type Trigger } from "../lib/api";
+import { findDaysOff, type EmailTrigger, type LinearTrigger, type NotionTrigger, type PageTrigger, type Schedule, type Trigger } from "../lib/api";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -25,9 +25,25 @@ function pageText({ url, watch, words, below }: PageTrigger): string {
   return `When something new${words.length ? ` with ${words.map((w) => `“${w}”`).join(" or ")}` : ""} appears on ${where}`;
 }
 
+/** Such as: When an issue in Linear moves to “Done” in the team Web */
+function linearText({ watch, status, team, words }: LinearTrigger): string {
+  const what = watch === "new" ? "When a new issue is made in Linear" : watch === "assigned" ? "When an issue in Linear is assigned to you" : `When an issue in Linear moves to ${status ? `“${status}”` : "a status"}`;
+  return `${what}${team ? ` in the team ${team}` : ""}${words.length ? ` with ${words.map((w) => `“${w}”`).join(" or ")} in the title` : ""}`;
+}
+
+/** Such as: When something new is in “Leads” in Notion. The name is in the link. */
+function notionText({ watch, url }: NotionTrigger): string {
+  const last = decodeURI(url.replace(/%(?![0-9a-f]{2})/gi, "%25")).split(/[?#]/)[0]!.split("/").pop() ?? "";
+  const found = last.match(/^(.+)-(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i);
+  const name = found ? `“${found[1]!.replace(/-+/g, " ").slice(0, 60)}”` : "";
+  return watch === "change" ? `When ${name || "a page"} changes in Notion` : `When something new is in ${name || "a database"} in Notion`;
+}
+
 /** Such as: When an email arrives from acme.com, with “invoice” in the subject */
 function triggerText(t: Trigger): string {
   if (t.kind === "page") return pageText(t);
+  if (t.kind === "linear") return linearText(t);
+  if (t.kind === "notion") return notionText(t);
   if (t.kind === "webhook") return "When another app calls its address";
   const { from, subject, words } = t;
   const any = (list: string[]) => list.map((w) => `“${w}”`).join(" or ");
@@ -38,24 +54,30 @@ type When = { schedule: Schedule | null; trigger: Trigger | null };
 export const startText = ({ schedule, trigger }: When) => (schedule ? scheduleText(schedule) : trigger ? triggerText(trigger) : "Only when you ask");
 export const byItself = ({ schedule, trigger }: When) => schedule !== null || trigger !== null;
 /** Whether there is something left to fill in. */
-export const unfinished = ({ schedule, trigger }: When) => schedule?.days.length === 0 || (trigger?.kind === "page" && !trigger.url.trim()) || (trigger?.kind === "email" && !(trigger.from.length || trigger.subject.length || trigger.words.length));
+export const unfinished = ({ schedule, trigger }: When) => schedule?.days.length === 0 || ((trigger?.kind === "page" || trigger?.kind === "notion") && !trigger.url.trim()) || (trigger?.kind === "linear" && trigger.watch === "status" && !trigger.status.trim()) || (trigger?.kind === "email" && !(trigger.from.length || trigger.subject.length || trigger.words.length));
 
-/** What starts it: only the user, chosen days at one time, an email, a web page or another app. holidays = whose days off to offer looking up. */
+/** What starts it: only the user, chosen days at one time, an email, a web page, Linear, Notion or another app. holidays = whose days off to offer looking up. */
 export function ScheduleFields({ value: { schedule: value, trigger }, onChange: change, holidays = "" }: { value: When; onChange: (w: When) => void; holidays?: string }) {
   const onChange = (schedule: Schedule) => change({ schedule, trigger: null });
   const email = trigger?.kind === "email" ? trigger : null;
   const page = trigger?.kind === "page" ? trigger : null;
+  const linear = trigger?.kind === "linear" ? trigger : null;
+  const notion = trigger?.kind === "notion" ? trigger : null;
+  const follow = (part: Partial<LinearTrigger>) => change({ schedule: null, trigger: { ...NO_ISSUES, ...linear, ...part } });
+  const note = (part: Partial<NotionTrigger>) => change({ schedule: null, trigger: { ...NO_NOTION, ...notion, ...part } });
   const listen = (part: Partial<EmailTrigger>) => change({ schedule: null, trigger: { ...NO_EMAILS, ...email, ...part } });
   const watch = (part: Partial<PageTrigger>) => change({ schedule: null, trigger: { ...NO_PAGE, ...page, ...part } });
   return (
     <>
       <label>
         <span className="lbl">When</span>
-        <select className="field" value={value ? "yes" : (trigger?.kind ?? "no")} onChange={(e) => (e.target.value === "email" ? listen({}) : e.target.value === "page" ? watch({}) : e.target.value === "webhook" ? change({ schedule: null, trigger: { kind: "webhook" } }) : change({ schedule: e.target.value === "yes" ? { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] } : null, trigger: null }))}>
+        <select className="field" value={value ? "yes" : (trigger?.kind ?? "no")} onChange={(e) => (e.target.value === "email" ? listen({}) : e.target.value === "page" ? watch({}) : e.target.value === "linear" ? follow({}) : e.target.value === "notion" ? note({}) : e.target.value === "webhook" ? change({ schedule: null, trigger: { kind: "webhook" } }) : change({ schedule: e.target.value === "yes" ? { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] } : null, trigger: null }))}>
           <option value="no">Only when I ask</option>
           <option value="yes">On a schedule</option>
           <option value="email">When an email arrives</option>
           <option value="page">When a web page or price changes</option>
+          <option value="linear">When something happens in Linear</option>
+          <option value="notion">When something changes in Notion</option>
           <option value="webhook">When another app calls it</option>
         </select>
       </label>
@@ -74,6 +96,46 @@ export function ScheduleFields({ value: { schedule: value, trigger }, onChange: 
         </>
       )}
       {trigger?.kind === "webhook" && <p className="muted small">For any app or website that can send a webhook, such as a shop, a form, Sentry or Zapier. You get the address to give it after you save. The bot is shown what was sent, and works on up to 10 an hour. Each counts as one of your tasks for the day.</p>}
+      {linear && (
+        <>
+          <label>
+            <span className="lbl">Start when</span>
+            <select className="field" value={linear.watch} onChange={(e) => follow({ watch: e.target.value as LinearTrigger["watch"], status: "" })}>
+              <option value="new">A new issue is made</option>
+              <option value="assigned">An issue is assigned to you</option>
+              <option value="status">An issue moves to a status</option>
+            </select>
+          </label>
+          {linear.watch === "status" && (
+            <label>
+              <span className="lbl">Which status</span>
+              <input className="field" maxLength={80} placeholder="Done" value={linear.status} onChange={(e) => follow({ status: e.target.value })} />
+            </label>
+          )}
+          <label>
+            <span className="lbl">Only in this team (optional)</span>
+            <input className="field" maxLength={80} placeholder="Web" value={linear.team} onChange={(e) => follow({ team: e.target.value })} />
+          </label>
+          <ListInput label="Only if the title mentions (optional), separated by commas" placeholder="bug, crash" value={linear.words} onChange={(words) => follow({ words })} />
+          <p className="muted small">Needs Linear connected in Apps. Jarvis looks every 2 minutes. {OWN}</p>
+        </>
+      )}
+      {notion && (
+        <>
+          <label>
+            <span className="lbl">Start when</span>
+            <select className="field" value={notion.watch} onChange={(e) => note({ watch: e.target.value as NotionTrigger["watch"] })}>
+              <option value="new">Something new is in a database</option>
+              <option value="change">A page changes</option>
+            </select>
+          </label>
+          <label>
+            <span className="lbl">{notion.watch === "new" ? "Link of the database, or of one view of it" : "Link of the page"}</span>
+            <input className="field" inputMode="url" autoCapitalize="none" maxLength={500} placeholder="https://www.notion.so/…" value={notion.url} onChange={(e) => note({ url: e.target.value })} />
+          </label>
+          <p className="muted small">Needs Notion connected in Apps. Jarvis looks every 2 minutes, and waits until nobody has typed for a moment. {OWN}</p>
+        </>
+      )}
       {page && (
         <>
           <label>
@@ -111,6 +173,9 @@ export function ScheduleFields({ value: { schedule: value, trigger }, onChange: 
 }
 
 const NO_EMAILS: EmailTrigger = { kind: "email", from: [], subject: [], words: [] };
+const NO_ISSUES: LinearTrigger = { kind: "linear", watch: "new", status: "", team: "", words: [] };
+const NO_NOTION: NotionTrigger = { kind: "notion", watch: "new", url: "" };
+const OWN = "What Jarvis changes there itself never starts it. It works on up to 10 an hour, and each counts as one of your tasks for the day.";
 const NO_PAGE: PageTrigger = { kind: "page", url: "", watch: "new", words: [], below: null };
 
 /** Keeps what you type as it is, commas included, and hands on the list. */

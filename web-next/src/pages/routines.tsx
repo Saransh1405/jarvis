@@ -19,6 +19,7 @@ const IDEAS: Pick<RoutineFields, "name" | "instructions" | "schedule" | "trigger
   { name: "Weekend ideas", instructions: "Find three things to do near me this weekend, with times and prices.", schedule: { days: [4], time: "17:00", skip: [] }, trigger: null },
   { name: "Answer order emails", instructions: "Read the email. If it is an order, write a short reply that thanks them and repeats what they ordered. Send it as a reply in the same conversation.", schedule: null, trigger: { kind: "email", from: [], subject: ["order"], words: [] } },
   { name: "Check new leads", instructions: "Read the form answers that were sent. Say whether this sounds like a serious buyer, and why, in at most 3 lines.", schedule: null, trigger: { kind: "webhook" } },
+  { name: "Plan my new issue", instructions: "Read the issue. Give me a short plan with the first three steps, and list what is unclear.", schedule: null, trigger: { kind: "linear", watch: "assigned", status: "", team: "", words: [] } },
   { name: "Price drop", instructions: "Tell me the new price, how much it fell and the link.", schedule: null, trigger: { kind: "page", url: "", watch: "drop", words: [], below: null } },
 ];
 const byItself = (r: Routine) => r.schedule !== null || r.trigger !== null;

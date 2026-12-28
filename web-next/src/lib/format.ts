@@ -1,4 +1,4 @@
-import type { PageTrigger, Schedule, Trigger } from "./api";
+import type { LinearTrigger, NotionTrigger, PageTrigger, Schedule, Trigger } from "./api";
 
 const LOCALE = "en-IN";
 /** Rupees per US dollar. The server counts costs in dollars; its own limits use the same setting. */
@@ -54,9 +54,25 @@ function pageText({ url, watch, words, below }: PageTrigger): string {
   return `When something new${words.length ? ` with ${words.map((w) => `“${w}”`).join(" or ")}` : ""} appears on ${where}`;
 }
 
+/** Such as: When an issue in Linear moves to “Done” in the team Web */
+function linearText({ watch, status, team, words }: LinearTrigger): string {
+  const what = watch === "new" ? "When a new issue is made in Linear" : watch === "assigned" ? "When an issue in Linear is assigned to you" : `When an issue in Linear moves to ${status ? `“${status}”` : "a status"}`;
+  return `${what}${team ? ` in the team ${team}` : ""}${words.length ? ` with ${words.map((w) => `“${w}”`).join(" or ")} in the title` : ""}`;
+}
+
+/** Such as: When something new is in “Leads” in Notion. The name is in the link. */
+function notionText({ watch, url }: NotionTrigger): string {
+  const last = decodeURI(url.replace(/%(?![0-9a-f]{2})/gi, "%25")).split(/[?#]/)[0]!.split("/").pop() ?? "";
+  const found = last.match(/^(.+)-(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i);
+  const name = found ? `“${found[1]!.replace(/-+/g, " ").slice(0, 60)}”` : "";
+  return watch === "change" ? `When ${name || "a page"} changes in Notion` : `When something new is in ${name || "a database"} in Notion`;
+}
+
 /** Such as: When an email arrives from acme.com, with “invoice” in the subject */
 export function triggerText(t: Trigger): string {
   if (t.kind === "page") return pageText(t);
+  if (t.kind === "linear") return linearText(t);
+  if (t.kind === "notion") return notionText(t);
   if (t.kind === "webhook") return "When another app calls its address";
   const { from, subject, words } = t;
   const any = (list: string[]) => list.map((w) => `“${w}”`).join(" or ");

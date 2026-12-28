@@ -2,15 +2,18 @@
 
 from typing import Any
 
-from jarvis_ai.triggers import email, page, webhook
+from jarvis_ai.triggers import email, linear, notion, page, webhook
 from jarvis_ai.triggers.base import Event, Found, NotConnected, Source, TriggerError
 
-_KINDS = {"email": email, "page": page, "webhook": webhook}
+_KINDS = {"email": email, "page": page, "webhook": webhook, "linear": linear, "notion": notion}
 
 
-def build_sources(google=None, web=None, store=None) -> dict[str, Source]:
+def build_sources(google=None, web=None, store=None, apps=None) -> dict[str, Source]:
     """store = where the calls to a routine's address are kept."""
-    return {"email": email.EmailSource(google), "page": page.PageSource(web), "webhook": webhook.WebhookSource(store)}
+    return {
+        "email": email.EmailSource(google), "page": page.PageSource(web), "webhook": webhook.WebhookSource(store),
+        "linear": linear.LinearSource(apps), "notion": notion.NotionSource(apps),
+    }
 
 
 def tidy(trigger: dict[str, Any]) -> dict[str, Any]:
@@ -21,7 +24,7 @@ def tidy(trigger: dict[str, Any]) -> dict[str, Any]:
 
 
 def unfinished(trigger: dict[str, Any]) -> bool:
-    """A draft where the user still has to say which emails, or which page."""
+    """A draft where the user still has to say which emails, which page or which status."""
     return _KINDS[trigger["kind"]].unfinished(trigger)
 
 

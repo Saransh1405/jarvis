@@ -22,6 +22,7 @@ from jarvis_ai.apps.store import AppConnection, AppRegistration, AppSignIn
 logger = logging.getLogger(__name__)
 
 SIGN_IN_TTL = timedelta(minutes=10)
+_THING = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f])")  # an id in an app
 RENEW_EARLY = 120  # seconds
 # The app says this grant is over. Anything else is a problem with our own settings.
 _ENDED = {"bad_refresh_token", "invalid_grant", "bad_verification_code"}
@@ -247,7 +248,33 @@ class AppsService:
             if about.real_id and about.arg in args:
                 args = {**args, about.arg: (await self._look_up(user_id, app, about, args[about.arg]))[1]}
         paths = {tool.rename.get(name, name): value for name, value in args.items()}
-        return await self._call(user_id, app, tool.remote, _shaped({**paths, **tool.fixed}), tool.reads)
+        said = await self._call(user_id, app, tool.remote, _shaped({**paths, **tool.fixed}), tool.reads)
+        if not tool.reads:
+            await self._remember(user_id, app, " ".join([said, *(str(args[a.arg]) for a in tool.about if a.arg in args)]))
+        return said
+
+    async def _remember(self, user_id: str, app: App, said: str) -> None:
+        """What Jarvis changed itself must not start its routines, or they could go on forever."""
+        things = list(dict.fromkeys(found.replace("-", "") for found in _THING.findall(said.lower())))[:50]
+        try:
+            await self._store.add_changes(user_id, app.id, things)
+        except Exception:  # the change itself went through
+            logger.exception("could not remember what was changed in %s", app.id)
+
+    async def changed(self, user_id: str, app: App, since: datetime) -> dict[str, list[datetime]]:
+        """What Jarvis made or changed there since then: its id without dashes -> when."""
+        found: dict[str, list[datetime]] = {}
+        for thing, at in await self._store.list_changes(user_id, app.id, since):
+            found.setdefault(thing, []).append(at)
+        return found
+
+    async def connected(self, user_id: str, app: App) -> bool:
+        return app.id in await self._active(user_id)
+
+    async def read(self, user_id: str, app: App, remote: str, args: dict[str, Any]) -> str:
+        """The app's own answer, for our code and not for a model. Only for tools that read. Raises AppError."""
+        self._check(app)
+        return await self._call(user_id, app, remote, args, True)
 
     async def names(self, user_id: str, app: App, tool: AppTool, args: dict[str, Any]) -> dict[str, str]:
         """What the user calls the things this is about. Raises AppError when one can't be opened, since the change would fail too."""

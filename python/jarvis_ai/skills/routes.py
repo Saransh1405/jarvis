@@ -57,7 +57,25 @@ class WebhookTrigger(BaseModel):
     kind: Literal["webhook"]
 
 
-Trigger = PageTrigger | WebhookTrigger | EmailTrigger  # what starts it instead of the clock
+class LinearTrigger(BaseModel):
+    """An issue in Linear is made, is assigned to the user, or reaches a status. team = its name or key. words = any of them in the title."""
+
+    kind: Literal["linear"]
+    watch: Literal["new", "assigned", "status"] = "new"
+    status: str = Field(default="", max_length=80)
+    team: str = Field(default="", max_length=80)
+    words: list[Annotated[str, Field(max_length=80)]] = Field(default=[], max_length=10)
+
+
+class NotionTrigger(BaseModel):
+    """Something new is in a Notion database, or in the one view of it that the link opens, or a page changes."""
+
+    kind: Literal["notion"]
+    watch: Literal["new", "change"] = "new"
+    url: str = Field(max_length=500)
+
+
+Trigger = PageTrigger | WebhookTrigger | LinearTrigger | NotionTrigger | EmailTrigger  # what starts it instead of the clock
 
 
 class SkillCreate(BaseModel):

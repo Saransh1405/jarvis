@@ -186,3 +186,36 @@ async def test_a_routine_can_be_changed_to_it_by_talking() -> None:
     await w.yes(card)
     [made] = [s for s in await w.skills.list("u") if s.id == routine]
     assert made.trigger == HOOK and made.paused
+
+
+def test_github_calls_get_a_clear_name() -> None:
+    base = {"repository": {"full_name": "a/web", "pulls_url": "https://api.github.com/x"}, "sender": {"login": "asha"}}
+    pull, issue = {"number": 12, "title": "Fix login", "html_url": "https://github.com/a/web/pull/12"}, {"number": 3, "title": "Crash"}
+    for data, title in (
+        ({"action": "opened", "pull_request": pull}, "Pull request #12 opened: Fix login"),
+        ({"action": "closed", "pull_request": pull | {"merged": True}}, "Pull request #12 merged: Fix login"),
+        ({"action": "submitted", "pull_request": pull, "review": {"state": "changes_requested"}}, "Pull request #12 review changes requested: Fix login"),
+        ({"action": "created", "pull_request": pull, "comment": {"body": "x"}}, "Pull request #12 comment created: Fix login"),
+        ({"action": "created", "issue": issue, "comment": {"body": "x"}}, "Issue #3 comment created: Crash"),
+        ({"action": "created", "issue": issue | {"pull_request": {}}, "comment": {"body": "x"}}, "Issue #3 comment created: Crash"),
+        ({"action": "opened", "issue": issue}, "Issue #3 opened: Crash"),
+        ({"action": "completed", "check_run": {"name": "tests", "conclusion": "failure"}}, "Check failure: tests"),
+        ({"action": "completed", "workflow_run": {"name": "CI", "conclusion": "timed_out"}}, "Workflow timed out: CI"),
+        ({"action": "published", "release": {"tag_name": "v2"}}, "Release published: v2"),
+        ({"ref": "refs/heads/main", "commits": [], "head_commit": {"message": "Ship it\n\nmore"}}, "Push to main: Ship it"),
+        ({"action": "created", "comment": {"body": "x"}}, "Commit comment created"),
+        ({"action": "starred"}, "starred"),
+    ):
+        event = event_of(json.dumps(base | data).encode(), "application/json")
+        assert event.title == title and "a/web" in event.text and "pulls_url" not in event.text or title == "starred"
+    assert "https://github.com/a/web/pull/12" in event_of(json.dumps(base | {"action": "opened", "pull_request": pull}).encode(), "").text
+
+
+@pytest.mark.asyncio
+async def test_githubs_hello_starts_nothing() -> None:
+    w = HookWorld()
+    skill, key = await w.hook()
+    assert not await w.skills.received(key, b'{"zen": "Keep it simple.", "hook_id": 1, "sender": {"login": "a"}, "repository": {"full_name": "a/b"}}')
+    assert await w.look() == []
+    with pytest.raises(SkillError, match="Nothing was sent"):
+        await w.skills.run("u", skill.id)

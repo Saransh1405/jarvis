@@ -52,13 +52,13 @@ def _now() -> datetime:
 
 
 class Skills:
-    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None, google=None, web=None) -> None:
+    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None, google=None, web=None, apps=None) -> None:
         self._store = store
         self._bots = bots
         self._billing = billing
         self._settings = user_settings
         self._notifier = notifier
-        self._sources = build_sources(google, web, store)  # what can start a routine besides the clock
+        self._sources = build_sources(google, web, store, apps)  # what can start a routine besides the clock
         self.tasks = None  # TaskService; set after both exist, since tasks can use skills too
 
     # ---------- managing ----------
@@ -179,6 +179,8 @@ class Skills:
         if skill is None:
             raise LookupError("no such address")
         event = event_of(body, content_type)
+        if event is None:
+            return False
         if skill.paused or (await self._bots.resolve(skill.user_id, skill.bot_id)).paused:
             await self._store.update(skill.id, hook_last=asdict(event))  # to try the routine on
             return False

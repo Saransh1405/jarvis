@@ -1,13 +1,17 @@
 """Where app connections and in-progress sign-ins are kept."""
 
 import asyncio
+from collections.abc import Iterable
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import asyncpg
+
+
+KEEP_CHANGES = timedelta(days=2)
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,7 @@ class InMemoryAppsStore:
         self.connections: dict[tuple[str, str], AppConnection] = {}
         self.sign_ins: dict[str, AppSignIn] = {}
         self.registrations: dict[tuple[str, str], AppRegistration] = {}
+        self.changes: list[tuple[str, str, str, datetime]] = []
         self._locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def get(self, user_id: str, app: str) -> AppConnection | None:
@@ -98,6 +103,14 @@ class InMemoryAppsStore:
     async def forget_registration(self, old: AppRegistration) -> None:
         if self.registrations.get((old.app, old.redirect_uri)) == old:
             del self.registrations[(old.app, old.redirect_uri)]
+
+    async def add_changes(self, user_id: str, app: str, things: Iterable[str]) -> None:
+        """What Jarvis just made or changed there."""
+        now = datetime.now(timezone.utc)
+        self.changes = [c for c in self.changes if c[3] > now - KEEP_CHANGES] + [(user_id, app, thing, now) for thing in things]
+
+    async def list_changes(self, user_id: str, app: str, since: datetime) -> list[tuple[str, datetime]]:
+        return [(thing, at) for user, name, thing, at in self.changes if (user, name) == (user_id, app) and at >= since]
 
 
 _COLUMNS = "user_id, app, account, tokens_enc, status"
@@ -180,3 +193,13 @@ class AppsRepository:
         await self._pool.execute(
             "DELETE FROM app_registrations WHERE app = $1 AND redirect_uri = $2 AND client_id = $3", old.app, old.redirect_uri, old.client_id
         )
+
+    async def add_changes(self, user_id: str, app: str, things: Iterable[str]) -> None:
+        await self._pool.execute("DELETE FROM app_changes WHERE user_id = $1 AND app = $2 AND changed_at < $3", user_id, app, datetime.now(timezone.utc) - KEEP_CHANGES)
+        await self._pool.execute("INSERT INTO app_changes (user_id, app, thing) SELECT $1, $2, unnest($3::text[])", user_id, app, list(things))
+
+    async def list_changes(self, user_id: str, app: str, since: datetime) -> list[tuple[str, datetime]]:
+        rows = await self._pool.fetch(
+            "SELECT thing, changed_at FROM app_changes WHERE user_id = $1 AND app = $2 AND changed_at >= $3", user_id, app, since
+        )
+        return [(row["thing"], row["changed_at"]) for row in rows]

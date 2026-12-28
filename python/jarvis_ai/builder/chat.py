@@ -50,6 +50,12 @@ NO_LOOSER = "I can only make its permissions stricter from a chat. To let it do 
 NOTHING = "I found nothing to change in {name} from that. Ask them what exactly should be different."
 WHICH_EMAILS = "Ask the user which emails should start “{name}”: from which addresses or domains, or with which words in the subject or text."
 WHICH_PAGE = "Ask the user for the exact web address of the page that should start “{name}”."
+WHICH = {
+    "email": WHICH_EMAILS,
+    "page": WHICH_PAGE,
+    "linear": "Ask the user which status in Linear should start “{name}”, such as Done.",
+    "notion": "Ask the user for the link of the Notion page or database that should start “{name}”. In Notion it is under Share, Copy link.",
+}
 GET_ADDRESS = "Tell the user to open “{name}” in Routines, press Get its address, and paste that into the app that should start it. You can’t see the address."
 CHANGED_SINCE = "“{name}” has changed since I showed you this, so I saved nothing. Tell me again what you want to change."
 
@@ -70,10 +76,12 @@ Reply with JSON only, with just the keys the wish needs. {} when nothing in it i
   - "email": when it should start because an email arrives, instead of at a time: {"from": [addresses or domains the user gave], "subject": [phrases in the subject], "words": [phrases anywhere in it]}. The complete new lists. Then leave out days and time.
   - "page": when it should start because one web page or its price changes, instead of at a time: {"url": its address, "watch": "new" (something new appears on it), "price" (its price changes) or "drop" (its price goes down), "words": with "new", phrases when only new text with one of them counts, "below": with "drop", the price the user named}. Give all of it again when any part changes. Then leave out days and time.
   - "webhook": true when it should start because another app sends a webhook, such as a new order or form answer, instead of at a time. Then leave out days and time.
+  - "linear": when it should start because of an issue in Linear, instead of at a time: {"watch": "new" (an issue is made), "assigned" (one is given to the user) or "status" (one reaches a status), "status": with "status", its name, "team": only a team the user named, "words": phrases when only issues with one of them in the title count}. Then leave out days and time.
+  - "notion": when it should start because of a change in Notion, instead of at a time: {"watch": "new" (something is added to a database) or "change" (a page changes), "url": its link, or an empty string when the user gave none}. Then leave out days and time.
   - "skip_dates": days off, YYYY-MM-DD. Only dates the user gave, never a holiday's name.
   - "on": true to turn it on, false to turn it off. Only when the user says to start or stop it, never because another part changes. When they say to start the bot and it isn't paused, turn on its routines that are off.
   - "new_name": only when the user wants another name.
-- "add": a list of new routines, only when the user wants extra work on a schedule beside what it does now: {"name", "instructions": what to do in one run, complete enough to follow without this conversation, "days": all seven unless the user named some, "time"}, or with "email", "page" or "webhook", as above, in place of days and time
+- "add": a list of new routines, only when the user wants extra work on a schedule beside what it does now: {"name", "instructions": what to do in one run, complete enough to follow without this conversation, "days": all seven unless the user named some, "time"}, or with "email", "page", "webhook", "linear" or "notion", as above, in place of days and time
 - "holidays": true when the user wants days off for holidays they only named, such as Diwali or market holidays.
 - "cannot": wishes that none of these can carry out, a few words each, such as deleting the bot.
 
@@ -88,7 +96,7 @@ The same bot, and the wish: "be more fun when you talk to me"
 
 
 def _which(trigger: dict) -> str:
-    return WHICH_EMAILS if trigger["kind"] == "email" else WHICH_PAGE
+    return WHICH[trigger["kind"]]
 
 
 def when(days: list[int] | None, at_time: str | None, skip: list[str] | None = None, trigger: dict | None = None) -> str:
@@ -406,7 +414,7 @@ class BotChat:
                 if made.steps != skill.steps:
                     new["steps"] = made.steps
                     shown[f"Steps of “{skill.name}”"] = _both("; ".join(skill.steps), "; ".join(made.steps))
-        known = f"{wish}\n{skill.trigger['url']}" if skill.trigger and skill.trigger["kind"] == "page" else wish
+        known = f"{wish}\n{skill.trigger['url']}" if skill.trigger and "url" in skill.trigger else wish
         if (trigger := _trigger(raw, known)) and not (raw.get("days") or raw.get("time")):
             if unfinished(trigger):
                 notes.append(_which(trigger).format(name=skill.name))

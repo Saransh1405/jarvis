@@ -493,7 +493,11 @@ export type EmailTrigger = { kind: "email"; from: string[]; subject: string[]; w
 export type PageTrigger = { kind: "page"; url: string; watch: "new" | "price" | "drop"; words: string[]; below: number | null };
 /** Starts a routine when another app calls its private address. See makeAddress. */
 export type WebhookTrigger = { kind: "webhook" };
-export type Trigger = EmailTrigger | PageTrigger | WebhookTrigger;
+/** An issue in Linear is made, is assigned to the user, or reaches `status`. team = its name or key. words = any of them in the title. */
+export type LinearTrigger = { kind: "linear"; watch: "new" | "assigned" | "status"; status: string; team: string; words: string[] };
+/** Something new is in a Notion database, or a Notion page changes. */
+export type NotionTrigger = { kind: "notion"; watch: "new" | "change"; url: string };
+export type Trigger = EmailTrigger | PageTrigger | WebhookTrigger | LinearTrigger | NotionTrigger;
 export type Skill = {
   id: string;
   bot_id: string | null;

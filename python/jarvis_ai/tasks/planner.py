@@ -105,6 +105,14 @@ RESEARCH_AGAIN = (
 _LOOKUP = re.compile(r"(?:search|research|find|look up|gather|identify)\b(?!.*\b(?:e-?mails?|inbox|calendar|notes?|contacts?)\b)", re.IGNORECASE)
 
 
+_FURTHER = re.compile(r"\b(?:search\w*|research\w*|web|internet|online|google|look(?:ing)? up|find out|sources?|news|competitors?)\b", re.IGNORECASE)
+
+
+def looks_further(request: str) -> bool:
+    """Whether work on something that arrived needs more than what arrived. "A plan of 3 steps" is not "find 3 plans"."""
+    return bool(_FURTHER.search(request))
+
+
 def is_research(plan: Plan) -> bool:
     """Several steps that only look things up and write. That needs goal mode, which checks dates and sources."""
     tools = [s.tool for s in plan.steps]
@@ -213,6 +221,8 @@ def plan_prompt(request: str, registry: ToolRegistry, now: str = "", hidden: fro
 
 # Small models close a step that has no arguments twice: {"name": "Sum it up"}}
 _EXTRA_BRACE = re.compile(r'("name"\s*:\s*"(?:[^"\\]|\\.)*"\s*)\}\s*\}')
+# And leave a comma after the last thing in a list. A comma inside a text stays.
+_EXTRA_COMMA = re.compile(r'("(?:[^"\\]|\\.)*")|,(?=\s*[\]}])')
 
 
 def _json_object(text: str) -> dict[str, Any] | None:
@@ -225,14 +235,17 @@ def _json_object(text: str) -> dict[str, Any] | None:
         value = json.loads(body)
     except json.JSONDecodeError:
         try:
-            value = json.loads(_EXTRA_BRACE.sub(r"\1}", body))
+            value = json.loads(_EXTRA_BRACE.sub(r"\1}", _EXTRA_COMMA.sub(lambda m: m[1] or "", body)))
         except json.JSONDecodeError:
             return None
     return value if isinstance(value, dict) else None
 
 
+WHOLE = "Do the work"  # the one step of a task that isn't split up
+
+
 def fallback_plan() -> Plan:
-    return Plan(steps=[StepSpec(name="Do the work", model_tier="small")])
+    return Plan(steps=[StepSpec(name=WHOLE, model_tier="small")])
 
 
 def parse_plan(text: str, registry: ToolRegistry, website: bool = False) -> Plan:

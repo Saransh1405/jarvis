@@ -40,12 +40,15 @@ from jarvis_ai.tasks.planner import (
     PLAN_SYSTEM,
     Plan,
     RESEARCH_AGAIN,
+    WHOLE,
     asked_for,
     only_new,
     deterministic_plan,
     drifted,
+    fallback_plan,
     is_news,
     is_research,
+    looks_further,
     parse_plan,
     plan_prompt,
     with_answer,
@@ -79,9 +82,9 @@ STEP_SYSTEM = (
 
 # The planner doesn't see the text itself: it was written by someone else, and planning is where it could do the most harm.
 STARTED = (
-    "(This runs because something just arrived, such as an email. Whoever does a step is shown all of it, so no step has to find or "
+    "(This runs because something just arrived, such as an email, an issue, a new entry or a change to a page. Don't guess which. Whoever does a step is shown all of it, so no step has to find or "
     "read it. You don't see it, so when a tool needs something from it, such as the sender's address, leave the tool out of that step. "
-    "Listing, summing up, sorting or answering what arrived is one step, never open-ended. It is open-ended only when the request also "
+    "Listing, summing up, sorting, judging, planning or answering what arrived is one step, never open-ended. It is open-ended only when the request also "
     "asks to search the web for more.)"
 )
 
@@ -179,6 +182,11 @@ def _not_asked(task: Task) -> set[str]:
         return {"save_skill"}
     # With something that started it, they look for it in the notes instead of reading it.
     return {"save_skill", "save_note", *(["get_note"] if task.input else [])}
+
+
+def _whole(work: list[TaskStep]) -> bool:
+    """The task wasn't split into steps."""
+    return len(work) == 1 and work[0].name == WHOLE
 
 
 class TaskRunner:
@@ -460,7 +468,8 @@ class TaskRunner:
         if bot.job and drifted(plan, task.request, bot.job):
             system = "\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot, job=False)]))
             plan = parse_plan(await patiently(lambda: llm.complete(prompt, system=system)), self._registry, website)
-        if is_research(plan):
+        given = task.input is not None and not looks_further(task.request)  # everything it needs has arrived
+        if is_research(plan) and not given:
             again = f"{prompt}\n\n{RESEARCH_AGAIN}"
             title, plan = plan.title, parse_plan(await patiently(lambda: llm.complete(again, system=system)), self._registry, website)
             if not plan.done_when:
@@ -468,7 +477,7 @@ class TaskRunner:
             plan.title = plan.title or title
         if plan.title and task.skill_id is None:
             await self._store.update(task.id, title=plan.title)
-        if plan.done_when:
+        if plan.done_when and not given:
             # A scheduled report tells what changed. A question gets the whole answer, whatever was told before.
             repeated = task.source == "routine" or (task.source != "try" and only_new(task.request))
             known, last = await self._goals.known(task, ctx.timezone) if repeated else ([], "")
@@ -484,7 +493,9 @@ class TaskRunner:
         steps = with_answer(plan.steps)
         if task.input:
             # Planned without seeing what arrived, so an address or a text filled in here is a guess. Each step fills in its own.
-            steps = [StepSpec(name=x.name, model_tier="small") for x in steps]
+            # The user gets the last step's text, so writing in several steps would lose all but the end of it.
+            writing = not any(x.tool for x in steps)
+            steps = fallback_plan().steps if writing else [StepSpec(name=x.name, model_tier="small") for x in steps]
         await self._store.add_steps(task.id, steps)
         count = len(steps)
         return StepOutcome("done", f"Planned {count} step{'s' if count != 1 else ''}.")
@@ -625,7 +636,7 @@ class TaskRunner:
             STEP_SYSTEM,
             f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}",
             f"The task:\n{task.given}",
-            f"The plan:\n{plan}",
+            *([] if _whole(work) else [f"The plan:\n{plan}"]),
         ]
         sections.extend(filter(None, [await self._about(task, ctx)]))
         if self._google is not None:
@@ -648,10 +659,16 @@ class TaskRunner:
     def _step_instruction(self, task: Task, step: TaskStep) -> str:
         work = [s for s in task.steps if s.model_tier != "big"]
         number = next((i + 1 for i, s in enumerate(work) if s.id == step.id), 1)
-        text = f"Do step {number}: {step.name}"
+        # A name that says nothing would end up in the answer, such as "1. Do the work" in a plan the user asked for.
+        text = "Do the whole task now." if _whole(work) else f"Do step {number}: {step.name}"
         if task.input:
             text += "\nWhat started this task is in the task above, in full. Work from that, and don’t look for it with a tool."
-        if number == len(work):
+        if _whole(work):
+            text += (
+                "\nDo only what the task asks for. Never set a reminder, save, send or change anything unless the task says to."
+                "\nWrite the final answer for the user. They see only this answer, so put in everything they asked for."
+            )
+        elif number == len(work):
             text += (
                 "\nThis is the last step, so write the final answer for the user. They see only this answer, so put in everything "
                 "they asked for, including what earlier steps wrote."

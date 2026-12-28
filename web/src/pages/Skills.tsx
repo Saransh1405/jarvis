@@ -61,7 +61,7 @@ export default function Skills() {
       <div className="between">
         <div>
           <h1>Skills</h1>
-          <p className="lead">Teach a bot how you like something done, then run it with one tap, on a schedule, or when an email arrives, a web page changes or another app calls it.</p>
+          <p className="lead">Teach a bot how you like something done, then run it with one tap, on a schedule, or when an email arrives, a web page changes, something happens in Linear or Notion, or another app calls it.</p>
         </div>
         <button className="btn go" onClick={() => { setCreating(!creating); setProblem(null); }} aria-expanded={creating}>New skill</button>
       </div>

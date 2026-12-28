@@ -13,7 +13,7 @@ from jarvis_ai.llm.patience import patiently
 from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.skills.models import DAY_NAMES
 from jarvis_ai.tasks.planner import _json_object
-from jarvis_ai.triggers import TriggerError, tidy, unfinished
+from jarvis_ai.triggers import TriggerError, linear, notion, tidy, unfinished
 
 logger = logging.getLogger(__name__)
 
@@ -93,11 +93,11 @@ APPS- set reminders, save notes, remember what it told the user before
 - start a routine within a minute or two when an email arrives in the user's Gmail, chosen by who sent it, or words in its subject or text. The bot is shown that email
 - start a routine within 15 minutes when one web page changes: something new appears on it, or its price changes or drops. It works only with the page's exact address and only on public pages. The bot is shown what changed
 - start a routine when another app or website sends a webhook, a message to the routine's private web address. Most shop, form, payment, booking and error tracking tools can, such as Shopify, Typeform, Stripe, Calendly, Sentry, PagerDuty and Zapier, and so can the user's own code. The bot is shown what was sent, but can't open or change anything in that app
-- show its results in the app and as a notification, so it never needs email just to report to the user
+APP_STARTS- show its results in the app and as a notification, so it never needs email just to report to the user
 
 A bot can't yet:
 - connect to accounts in other apps, such as Slack, NOT_YETInstagram, X, WhatsApp or ad accounts. It can still search the web for what is public about them
-APPS_CANNOT- start when something happens in an app that can't send webhooks, such as a new post on a social network. It checks at a set time instead
+APPS_CANNOT- start when something happens in an app that isn't listed above and can't send webhooks, such as a new post on a social network. It checks at a set time instead
 - start on every email there is. The user has to say which ones
 - run every hour, all day long, or on a day of the month
 - make or edit pictures, video or files, make phone calls, or trade or move money
@@ -105,7 +105,7 @@ APPS_CANNOT- start when something happens in an app that can't send webhooks, su
 Reply with JSON only, in one of three shapes. Nearly every request gets shape 1.
 
 Shape 1, the setup:
-{"name": "", "job": "", "needs": [], "routines": [{"name": "", "instructions": "", "days": [], "time": "", "holidays": "", "email": null, "page": null, "webhook": false}], "limits": [], "daily_limit_inr": null}
+{"name": "", "job": "", "needs": [], "routines": [{"name": "", "instructions": "", "days": [], "time": "", "holidays": "", "email": null, "page": null, "webhook": falseAPP_KEYS}], "limits": [], "daily_limit_inr": null}
 When the bot can do only part of the request, or can do it only less often or from public pages, still give the setup for the part it can do, and say the rest in limits.
 - name: 1 to 3 words that say what the bot is for.
 - job: who the bot is and how it always works, at most 400 characters, speaking to the bot as "you" and about "the user". Facts it always needs, such as the user's company, and standing rules, such as never emailing anyone. No days, times or spending limits, because those have their own fields.
@@ -117,7 +117,7 @@ When the bot can do only part of the request, or can do it only less often or fr
   - email: only when the work starts because an email arrives, otherwise null. {"from": [], "subject": [], "words": []}, with days empty and time an empty string. from: the email addresses or domains, only ones the user gave. subject and words: short phrases that such an email has in its subject, or anywhere in it. One phrase of a list is enough, but each list that isn't empty must match. When the user names a kind of email, such as invoices, put its usual subject words in subject. When they mean certain people, such as clients, and gave no address or domain, that is a fact only the user knows, so ask for it with shape 2. Add read_email to needs. In the instructions call it "the email", and never tell the bot to search for it.
   - page: only when the work starts because one web page or its price changes, and the user gave its address, otherwise null. {"url": "", "watch": "new", "words": [], "below": null}, with days empty and time an empty string. url: exactly as the user wrote it. watch: "new" when something new appears on the page, "price" when its price goes up or down, "drop" when its price goes down. words: with "new", short phrases when only new text with one of them counts, such as "in stock". below: with "drop", the price the user named, as a plain number, so that only that price or less counts. When they want to hear of a change at once, "the moment" or "as soon as" it happens, but gave no address of the page, ask for it with shape 2. When they gave days or a time, such as every morning, use days and time instead. Add web to needs. In the instructions say "the page" and what to tell the user about the change, and never tell the bot to check whether it changed.
   - webhook: true only when the work starts because something happens in another app that can send webhooks, such as a new order, form answer, payment or error, or when the user says webhook. Otherwise false. Then days are empty, time is an empty string, and email and page are null. The user connects the two apps later, so never ask for an address or a key, and never list the connection in limits. When the user says that an email tells them of it, use email instead. In the instructions say "what was sent", what to look for in it and what to tell the user.
-- limits: only parts of the request it can't do, each with what it does instead, one short plain sentence to the user. An empty list when it can do everything asked. Never list things it can do, days it skips, or rules and spending limits the user set. When the work depends on what someone posts on Instagram, X, LinkedIn or similar, say that it only sees the posts a web search finds.
+APP_FIELDS- limits: only parts of the request it can't do, each with what it does instead, one short plain sentence to the user. An empty list when it can do everything asked. Never list things it can do, days it skips, or rules and spending limits the user set. When the work depends on what someone posts on Instagram, X, LinkedIn or similar, say that it only sees the posts a web search finds.
 - daily_limit_inr: only when the user names the most it may spend in rupees a day, otherwise null.
 
 Shape 2, questions: {"questions": ["..."]}
@@ -151,6 +151,25 @@ Request: i need an HR bot
 """
 
 
+# What starts a routine in an app: (what it can do, the field for it). Only said when the server is set up for the app.
+_STARTS = {
+    "linear": (
+        "start a routine within a few minutes when an issue in the user's Linear is made, is assigned to the user, or reaches a status such as Done. The bot is shown that issue",
+        'linear: only when the work starts because of an issue in Linear, otherwise null. {"watch": "new", "status": "", "team": "", "words": []}, with days empty and '
+        'time an empty string. watch: "new" when an issue is made, "assigned" when one is given to the user, "status" when one moves to a status. status: with "status", '
+        'its name, such as "Done". team: only a team the user named. words: short phrases when only issues with one of them in the title count. Add linear_read to needs. '
+        'In the instructions say "the issue" and what to do with it, and never tell the bot to look for new ones.',
+    ),
+    "notion": (
+        "start a routine within a few minutes when something new is in one of the user's Notion databases, or when one Notion page changes. It needs the link of it. The bot is shown what is new",
+        'notion: only when the work starts because of a change in Notion, otherwise null. {"watch": "new", "url": ""}, with days empty and time an empty string. watch: "new" '
+        'when something is added to a database, table, board or list, "change" when the text of one page changes. url: the link exactly as the user wrote it, or an empty '
+        "string when they gave none, because the next screen asks for it. Never use page for something in Notion. Add notion_read to needs. In the instructions say \"the new "
+        'entry" or "the page" and what to do with it, and never tell the bot to look for changes.',
+    ),
+}
+
+
 def system_for(apps: tuple[App, ...]) -> str:
     """What a bot can do depends on the apps this server is set up for."""
     lines = "".join(f"- {a.id}: {a.can}\n" for app in apps for a in app.actions)
@@ -158,9 +177,12 @@ def system_for(apps: tuple[App, ...]) -> str:
         lines += "  To post or change something in an app, a bot needs the ability to see it too.\n"
     not_yet = "".join(f"{app.name}, " for app in APPS if app not in apps)
     needs = "".join(f", {a.id}" for app in apps for a in app.actions)
+    starts = [app.id for app in apps if app.id in _STARTS]
     return SYSTEM.replace("APPS- set", f"{lines}- set").replace("NOT_YET", not_yet).replace("APP_NEEDS", needs).replace(
         "APPS_CANNOT", "".join(f"- {app.cannot}\n" for app in apps)
-    )
+    ).replace("APP_STARTS", "".join(f"- {_STARTS[a][0]}\n" for a in starts)).replace(
+        "APP_FIELDS", "".join(f"  - {_STARTS[a][1]}\n" for a in starts)
+    ).replace("APP_KEYS", "".join(f', "{a}": null' for a in starts))
 
 
 LOOK_AGAIN = (
@@ -262,11 +284,59 @@ def _page(raw: object, said: str) -> dict[str, Any] | None:
         return tidy(trigger | {"url": "a.example"}) | {"url": ""}
 
 
+def _linear(raw: object, said: str) -> dict[str, Any] | None:
+    """What starts it. A team the user never named is made up."""
+    if not isinstance(raw, dict):
+        return None
+    watch, status, team = (raw.get(k) if isinstance(raw.get(k), str) else "" for k in ("watch", "status", "team"))
+    words = [w for w in raw["words"] if isinstance(w, str)][:10] if isinstance(raw.get("words"), list) else []
+    trigger = {"kind": "linear", "watch": watch if watch in linear.WATCH else "new", "status": status, "team": team if team.lower() in said.lower() else "", "words": words}
+    try:
+        return tidy(trigger)
+    except TriggerError:  # the user fills in the status
+        return tidy(trigger | {"status": "x"}) | {"status": ""}
+
+
+def _notion(raw: object, said: str) -> dict[str, Any] | None:
+    """What starts it. Only a link the user wrote."""
+    if not isinstance(raw, dict):
+        return None
+    watch = raw.get("watch") if raw.get("watch") in notion.WATCH else "new"
+    links = []
+    for word in said.split():
+        try:
+            links.append(tidy({"kind": "notion", "watch": watch, "url": word.strip("()<>[]\"'“”‘’.,;:!")}))
+        except TriggerError:
+            pass
+    wanted = str(raw.get("url") or "")
+    return next((t for t in links if t["url"].partition("?")[0].partition("://")[2] in wanted), links[0] if links else {"kind": "notion", "watch": watch, "url": ""})
+
+
+_INTO = re.compile(r"\b(?:add(?:s|ed)?|database|new (?:entry|row|item|record|lead|customer|task))\b", re.IGNORECASE)
+
+
+_OPEN_LIST = re.compile(r'\}\s*,(\s*"limits"\s*:)')  # models forget to close the list of routines
+
+
 def _trigger(raw: dict, said: str) -> dict[str, Any] | None:
-    email, page = _email(raw.get("email"), said), _page(raw.get("page"), said)
-    # Models fill in both, one of them empty.
-    found = page if page and (not email or unfinished(email)) else email
-    return tidy({"kind": "webhook"}) if raw.get("webhook") is True and (not found or unfinished(found)) else found
+    kinds = (("linear", _linear), ("notion", _notion), ("page", _page), ("email", _email))
+    if not raw.get("notion") and isinstance(page := raw.get("page"), dict) and notion.is_link(url := str(page.get("url") or "")):
+        # Models put a link to Notion here, but it needs the user's connection.
+        raw = raw | {"page": None, "notion": {"watch": "new" if "?v=" in url or _INTO.search(f"{raw.get('instructions')} {said}") else "change", "url": url}}
+    found = [t for name, read in kinds if (t := read(raw.get(name), said)) is not None]
+    # Models fill in several, with all but one of them empty.
+    if ready := next((t for t in found if not unfinished(t)), None):
+        return ready
+    return tidy({"kind": "webhook"}) if raw.get("webhook") is True else found[0] if found else None
+
+
+# What the user still has to fill in.
+_LEFT = {
+    "email": "Say which emails start “{name}”.",
+    "page": "Give the address of the page that starts “{name}”.",
+    "linear": "Say which status in Linear starts “{name}”.",
+    "notion": "Give the link of the Notion page or database that starts “{name}”.",
+}
 
 
 def _routine(raw: object, said: str) -> RoutineDraft | None:
@@ -315,7 +385,7 @@ def rules_for(needs: set[str]) -> dict[str, str]:
 
 def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None:
     """Check the model's reply. None when it can't be used. said = everything the user wrote."""
-    data = _json_object(text)
+    data = _json_object(text) or _json_object(_OPEN_LIST.sub(r"}],\1", text))
     if data is None:
         return None
     questions = _lines(data.get("questions"), 200, MAX_QUESTIONS)
@@ -329,7 +399,7 @@ def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None
     needs = {n for n in _lines(data.get("needs"), 40, 20) if n in policy_rules.BY_ID}
     needs -= {a.id for app in APPS if app not in can.apps for a in app.actions}
     routines = _routines(data.get("routines"), said)
-    shown = {"email": "read_email", "page": "web"}  # it is shown the email or the page
+    shown = {"email": "read_email", "page": "web", "linear": "linear_read", "notion": "notion_read"}  # it is shown what started it
     needs |= {shown[r.trigger["kind"]] for r in routines if r.trigger and r.trigger["kind"] in shown}
     if any(r.days for r in routines):
         job = _WHEN.sub("", job)
@@ -337,7 +407,7 @@ def read_draft(text: str, said: str, can: Can, *, may_ask: bool) -> Draft | None
         return None
     setup = list(dict.fromkeys(can.missing[n] for n in policy_rules.BY_ID if n in needs and n in can.missing))
     setup += [
-        f"Say which emails start “{r.name}”." if r.trigger["kind"] == "email" else f"Give the address of the page that starts “{r.name}”."
+        _LEFT[r.trigger["kind"]].format(name=r.name)
         for r in routines if r.unfinished
     ]
     setup += [f"Get the address of “{r.name}” once the bot is made, and give it to the app that starts it." for r in routines if (r.trigger or {}).get("kind") == "webhook"]

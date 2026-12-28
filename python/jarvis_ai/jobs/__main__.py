@@ -67,7 +67,7 @@ async def _loop() -> None:
     bots = build_bots(settings, pool)
     skills = Skills(
         skills_store(pool), bots=bots, billing=billing, user_settings=user_settings, notifier=stack.notifier,
-        google=google, web=web,
+        google=google, web=web, apps=apps,
     )
     task_handlers = _task_handlers(
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
