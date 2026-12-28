@@ -37,6 +37,7 @@ _PRIVATE_RESULTS = {
     "create_presentation",
     "open_made_file",
     "search_file",
+    "add_up_sheet",
 }
 _PRIVATE_ARGS = {"body", "description", "fields", "filled_in", "left_empty", "bot_says", "markdown", "sheets", "slides"}
 

@@ -2,6 +2,8 @@
 
 python office.py <docx|xlsx|pptx|csv>  <  file  ->  {"about": "...", "parts": [["heading", "text"], ...]}
 
+With {"column": ...} after the kind it adds up a sheet instead, see add_up.
+
 about = what is in it, with sums of its columns, since a model gets sums wrong. A part is small enough to search for, and its
 heading says where it is from: the slide, the section, or the sheet and its column names.
 """
@@ -92,59 +94,123 @@ class _Columns:
         return lines
 
 
-def _sheet(name: str, rows: Iterator[list[tuple[str, float | None]]], about: list[str]) -> Section:
-    where = f"[{name}]"
+Row = list[tuple[str, float | None]]
+
+
+def _table(rows: Iterable[Row]) -> tuple[list[str], Iterator[tuple[int, Row, bool]]]:
+    """(the headings, each filled row: its number, its cells, whether it is under the headings)"""
     filled = ((n, r) for n, r in enumerate(rows, 1) if any(c.strip() for c, _ in r))
-    first = next(filled, None)
-    if first is None:
-        about.append(f"{where} is empty.")
-        return where, []
     # Often a title stands above the table. The headings are the first row of the first few that is as wide as they get.
-    start = [first] + [r for _, r in zip(range(7), filled, strict=False)]
+    start = [r for _, r in zip(range(8), filled, strict=False)]
+    if not start:
+        return [], iter(())
 
     def width(row) -> int:
         return sum(bool(c.strip()) for c, _ in row[1])
 
     widest = max(map(width, start))
     at = next(i for i, r in enumerate(start) if width(r) >= max(widest * 0.7, 1))
-    headings = [_one_line(c) for c, _ in start[at][1]]
+
+    def all_rows() -> Iterator[tuple[int, Row, bool]]:
+        for i, (n, row) in enumerate(start):
+            if i != at:
+                yield n, row, i > at
+        for n, row in filled:
+            yield n, row, True
+
+    return [_one_line(c) for c, _ in start[at][1]], all_rows()
+
+
+def _sheet(name: str, rows: Iterable[Row], about: list[str]) -> Section:
+    where = f"[{name}]"
+    headings, filled = _table(rows)
+    if not headings:
+        about.append(f"{where} is empty.")
+        return where, []
     columns = _Columns(headings)
 
     def lines() -> Iterator[str]:
         count = 0
-        for i, (n, row) in enumerate(start):
-            if i > at:
+        for n, row, under in filled:
+            if under:
                 columns.add(row)
                 count += 1
-            if i != at:
-                yield f"{n}: {_row([c for c, _ in row])}"
-        for n, row in filled:
-            columns.add(row)
-            count += 1
             yield f"{n}: {_row([c for c, _ in row])}"
         about.append("\n".join([f"{where} {count} rows below the headings: {_row(headings)}", *columns.words()]))
 
     return f"{where} row number: {_row(headings)}", lines()
 
 
-def _trim(row: list[tuple[str, float | None]]) -> list[tuple[str, float | None]]:
+MOST_GROUPS = 60
+
+
+def add_up(sheets: Iterable[tuple[str, Iterable[Row]]], ask: dict) -> dict:
+    """ask = {"column", "by", "where", "equals"}, headings and a value. No column = only count the rows. Every row is read.
+
+    {"error"} or {"sheet", "rows", "groups": [[name, how many rows, sum or None], ...], "more": groups left out}"""
+    wanted = {k: _one_line(str(ask.get(k) or "")).casefold() for k in ("column", "by", "where", "equals")}
+    seen = []
+    for name, rows in sheets:
+        headings, filled = _table(rows)
+        places = {h.casefold(): i for i, h in reversed([*enumerate(headings)]) if h}
+        if not places or any(wanted[k] and wanted[k] not in places for k in ("column", "by", "where")):
+            seen.append(f"{name}: {', '.join(h for h in headings if h) or 'empty'}")
+            continue
+        column, by, where = (places.get(wanted[k]) for k in ("column", "by", "where"))
+        groups: dict[str, list] = {}
+        numbers = count = 0
+        for _, row, under in filled:
+            if not under or _TOTAL.match(next((c for c, _ in row if c.strip()), "")):
+                continue
+
+            def cell(i):
+                return row[i] if i is not None and i < len(row) else ("", None)  # noqa: B023
+
+            if where is not None and _one_line(cell(where)[0]).casefold() != wanted["equals"]:
+                continue
+            count += 1
+            group = groups.setdefault(_one_line(cell(by)[0])[:100] or "(empty)" if by is not None else "", [0, 0.0])
+            group[0] += 1
+            if (number := cell(column)[1]) is not None:
+                numbers += 1
+                group[1] += number
+        if column is not None and count and not numbers:
+            return {"error": f"“{ask['column']}” has no numbers in it."}
+        if len(groups) > MOST_GROUPS and all(re.match(r"\d{4}-\d\d-\d\d", g) for g in groups if g != "(empty)"):
+            months: dict[str, list] = {}  # too many days
+            for g, (n, total) in groups.items():
+                month = months.setdefault(g[:7] if g != "(empty)" else g, [0, 0.0])
+                month[0], month[1] = month[0] + n, month[1] + total
+            groups = months
+        found = [[g, n, float(f"{total:.12g}") if column is not None else None] for g, (n, total) in groups.items()]
+        found.sort(key=lambda g: -(g[2] if g[2] is not None else g[1]))
+        return {"sheet": name, "rows": count, "groups": found[:MOST_GROUPS], "more": max(len(found) - MOST_GROUPS, 0)}
+    return {"error": "No sheet has those columns. The columns are: " + "; ".join(seen)[:3000]}
+
+
+def _trim(row: Row) -> Row:
     row = row[:MOST_COLUMNS]
     while row and not row[-1][0].strip():
         row.pop()
     return row
 
 
-def read_xlsx(data: bytes, about: list[str]) -> Iterator[Section]:
+def _xlsx_rows(data: bytes) -> Iterator[tuple[str, Iterator[Row]]]:
     from openpyxl import load_workbook
 
     book = load_workbook(BytesIO(data), read_only=True, data_only=True, keep_links=False)
     for sheet in book.worksheets:
         sheet.reset_dimensions()  # some programs write the wrong size, and rows would be lost
         hidden = "" if sheet.sheet_state == "visible" else ", hidden"
-        yield _sheet(f"Sheet “{sheet.title}”{hidden}", (_trim([_cell(c) for c in row]) for row in sheet.iter_rows()), about)
+        yield f"Sheet “{sheet.title}”{hidden}", (_trim([_cell(c) for c in row]) for row in sheet.iter_rows())
 
 
-def read_csv(data: bytes, about: list[str]) -> Iterator[Section]:
+def read_xlsx(data: bytes, about: list[str]) -> Iterator[Section]:
+    for name, rows in _xlsx_rows(data):
+        yield _sheet(name, rows, about)
+
+
+def _csv_rows(data: bytes) -> Iterator[tuple[str, Iterator[Row]]]:
     text = decode(data) or ""
     try:
         kind = csv.Sniffer().sniff(text[:20_000], ",;\t|")
@@ -152,7 +218,12 @@ def read_csv(data: bytes, about: list[str]) -> Iterator[Section]:
         kind = csv.excel
     csv.field_size_limit(MOST_CHARS)
     rows = csv.reader(StringIO(text, newline=""), kind)
-    yield _sheet("Table", (_trim([(c, _number(c)) for c in row]) for row in rows), about)
+    yield "Table", (_trim([(c, _number(c)) for c in row]) for row in rows)
+
+
+def read_csv(data: bytes, about: list[str]) -> Iterator[Section]:
+    for name, rows in _csv_rows(data):
+        yield _sheet(name, rows, about)
 
 
 def decode(data: bytes) -> str | None:
@@ -315,11 +386,14 @@ def split(sections: Iterable[Section]) -> list[list[str]]:
 READERS = {"docx": read_docx, "xlsx": read_xlsx, "pptx": read_pptx, "csv": read_csv}
 
 
-def look_inside(kind: str, data: bytes) -> dict:
+def look_inside(kind: str, data: bytes, ask: dict | None = None) -> dict:
+    """ask = see add_up. Otherwise everything it says."""
     if kind != "csv":
         with zipfile.ZipFile(BytesIO(data)) as packed:
             if sum(i.file_size for i in packed.infolist()) > MOST_UNPACKED:
                 raise ValueError("it unpacks to too much")
+    if ask:
+        return add_up((_csv_rows if kind == "csv" else _xlsx_rows)(data), ask)
     about: list[str] = []
     parts = split(READERS[kind](data, about))
     told = "\n".join(about)
@@ -332,7 +406,7 @@ def main() -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (30, 30))
     if sys.platform == "linux":
         resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
-    print(json.dumps(look_inside(sys.argv[1], sys.stdin.buffer.read())))
+    print(json.dumps(look_inside(sys.argv[1], sys.stdin.buffer.read(), json.loads(sys.argv[2]) if len(sys.argv) > 2 else None)))
 
 
 if __name__ == "__main__":

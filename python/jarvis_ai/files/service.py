@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from jarvis_ai.billing.plans import PlanLimitError
-from jarvis_ai.files.look import IMAGES, OFFICE, OLD_OFFICE, PDF, READABLE, TEXT_CHARS, FileError, check_image, is_old_office, kind_of, read_office, read_pdf, shrink
+from jarvis_ai.files.look import IMAGES, OFFICE, OLD_OFFICE, PDF, READABLE, TEXT_CHARS, FileError, add_up, check_image, is_old_office, kind_of, read_office, read_pdf, shrink
 from jarvis_ai.files.storage import StorageError
 from jarvis_ai.files.store import File, Made, Part
 from jarvis_ai.llm.files import OpenFile
@@ -30,7 +30,7 @@ NOT_READABLE = "I can read PDFs, Word, Excel, PowerPoint and CSV files, and PNG,
 SUMS = "The sums were worked out by code from every row, so use them and never add rows up yourself."
 LONG = (
     "It is long, so you only see what is in it and the parts that best match the question. Use search_file to look for more before you "
-    "say that something isn’t there, and never count or add up from the parts you see."
+    "say that something isn’t there. Never count or add up from the parts you see: use add_up_sheet, which reads every row."
 )
 STORAGE_DOWN = "Files aren’t working right now. Try again in a minute."
 
@@ -250,14 +250,25 @@ class Files:
                 logger.warning("searching a file by its words only: %s", exc)
         return together(near, (await asyncio.to_thread(by_words, question, parts))[:12])
 
-    async def search(self, user_id: str, bot_id: str | None, name: str, question: str) -> str:
-        """What a file says about something, for the model. Raises LookupError, worded for it."""
-        mine = [f for f in await self._store.list(user_id) if f.bot_id == bot_id and f.mime in OFFICE]
+    async def _named(self, user_id: str, bot_id: str | None, name: str, kinds: tuple[str, ...], words: str) -> File:
+        """The newest one with this name. Raises LookupError, worded for the model."""
+        mine = [f for f in await self._store.list(user_id) if f.bot_id == bot_id and OFFICE.get(f.mime) in kinds]
         wanted = name.strip().casefold()
         row = next((f for f in mine if f.name.casefold() == wanted), None) or next((f for f in mine if wanted and wanted in f.name.casefold()), None)
         if row is None:
             names = ", ".join(f"“{n}”" for n in list(dict.fromkeys(f.name for f in mine))[:20])
-            raise LookupError(f"there is no such file. {f'You can search: {names}.' if names else 'There are no Word, Excel, PowerPoint or CSV files.'}")
+            raise LookupError(f"there is no such file. {f'There are: {names}.' if names else f'There are no {words} files.'}")
+        return row
+
+    async def add_up(self, user_id: str, bot_id: str | None, name: str, ask: dict[str, str]) -> dict:
+        """Sums and counts of a sheet, from every row. Raises LookupError, worded for the model."""
+        row = await self._named(user_id, bot_id, name, ("xlsx", "csv"), "Excel or CSV")
+        async with self._looking:
+            return await add_up(await self.storage.read(row.id), row.mime, ask)
+
+    async def search(self, user_id: str, bot_id: str | None, name: str, question: str) -> str:
+        """What a file says about something, for the model. Raises LookupError, worded for it."""
+        row = await self._named(user_id, bot_id, name, tuple(OFFICE.values()), "Word, Excel, PowerPoint or CSV")
         async with self._looking:
             parts = await self._parts(row)
         found = fill(await self._best(row, parts[1:], question), parts[1:], WHOLE_CHARS // 2)

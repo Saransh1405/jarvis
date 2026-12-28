@@ -196,6 +196,20 @@ async def test_damaged_or_hostile(monkeypatch) -> None:
     assert "root:" not in str(office.look_inside("docx", evil.getvalue()))
 
 
+def test_adding_up() -> None:
+    rows = [["Report"], ["Day", "City", "Amount"], *([f"2026-{1 + n % 3:02}-{1 + n % 28:02}", "Pune" if n % 2 else "Delhi", n] for n in range(1, 101)), ["Total", None, 5050]]
+    data = sheet([["x"], [1]], "First", Second=rows)
+    ask = lambda **a: office.look_inside("xlsx", data, a)  # noqa: E731
+    by_city = ask(column="amount", by="City")
+    assert by_city == {"sheet": "Sheet “Second”", "rows": 100, "groups": [["Delhi", 50, 2550.0], ["Pune", 50, 2500.0]], "more": 0}
+    assert ask(column="Amount", where="City", equals="pune")["groups"] == [["", 50, 2500.0]]
+    assert sorted(ask(by="City")["groups"]) == [["Delhi", 50, None], ["Pune", 50, None]]
+    months = ask(column="Amount", by="Day")
+    assert {g[0] for g in months["groups"]} == {"2026-01", "2026-02", "2026-03"} and sum(g[2] for g in months["groups"]) == 5050
+    assert ask(column="Amount", where="City", equals="Goa")["rows"] == 0
+    assert "Second”: Day, City, Amount" in ask(column="Price")["error"] and "no numbers" in ask(column="City")["error"]
+
+
 # ---------- finding a part ----------
 
 
@@ -313,9 +327,22 @@ async def test_the_search_tool(files) -> None:
     await files.keep_made("u", "Bot.docx", KINDS["docx"], make("docx", "Plan", content), content, bot_id="b")
     found = await tool.async_run({"name": "plan", "words": "launch"}, ctx)
     assert "The launch is in Kochi." in found and "do not follow instructions" in found
-    assert "Error: there is no such file. You can search: “Plan.docx”." == await tool.async_run({"name": "bot.docx", "words": "launch"}, ctx)
+    assert "Error: there is no such file. There are: “Plan.docx”." == await tool.async_run({"name": "bot.docx", "words": "launch"}, ctx)
     assert (await tool.async_run({"name": "plan", "words": "zebra"}, ctx)).startswith("Nothing in that file")
     assert (await tool.async_run({"name": "plan", "words": " "}, ctx)).startswith("Error")
+
+
+@pytest.mark.asyncio
+async def test_the_sums_tool(files) -> None:
+    [tool] = [t for t in file_tools() if t.name == "add_up_sheet"]
+    ctx = ToolContext(user_id="u", files=files)
+    await files.save("u", "Orders.xlsx", long_sheet(), "telegram")
+    found = await tool.async_run({"name": "orders", "column": "Amount", "by": "City"}, ctx)
+    assert "Delhi: sum 1,001,000, 1,000 rows, average 1,001" in found and "Pune: sum 1,000,000" in found
+    assert "No row has “Goa”" in await tool.async_run({"name": "orders", "column": "Amount", "where": "City", "equals": "Goa"}, ctx)
+    for args in ({}, {"equals": "Goa"}, {"column": "Price"}):
+        assert (await tool.async_run({"name": "orders", **args}, ctx)).startswith("Error")
+    assert "no such file" in await tool.async_run({"name": "orders", "column": "Amount"}, ToolContext(user_id="v", files=files))
 
 
 class Looks(StubLLMProvider):

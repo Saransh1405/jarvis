@@ -111,12 +111,12 @@ def shrink(data: bytes, mime: str) -> tuple[bytes, str]:
     return out.getvalue(), "image/jpeg"
 
 
-async def _read(script: str, argument: str, data: bytes, problem: str) -> dict:
+async def _read(script: str, arguments: list[str], data: bytes, problem: str) -> dict:
     """What a script of ours finds in a file, in a process of its own."""
     # Only what Python needs to start, so none of our keys are in reach of what opens the file.
     env = {k: os.environ[k] for k in ("PATH", "PYTHONPATH") if k in os.environ}
     child = await asyncio.create_subprocess_exec(
-        sys.executable, "-P", str(Path(__file__).with_name(script)), argument,
+        sys.executable, "-P", str(Path(__file__).with_name(script)), *arguments,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=env,
     )
     try:
@@ -132,12 +132,17 @@ async def _read(script: str, argument: str, data: bytes, problem: str) -> dict:
 
 async def read_office(data: bytes, mime: str) -> dict:
     """{"about", "parts"}, see office.py. Raises FileError when it can't be opened."""
-    return await _read("office.py", OFFICE[mime], data, BAD_OFFICE)
+    return await _read("office.py", [OFFICE[mime]], data, BAD_OFFICE)
+
+
+async def add_up(data: bytes, mime: str, ask: dict) -> dict:
+    """Sums and counts of a sheet, see office.py."""
+    return await _read("office.py", [OFFICE[mime], json.dumps(ask)], data, BAD_OFFICE)
 
 
 async def read_pdf(data: bytes, most_text: int = 0) -> dict:
     """{"pages", "text"}. Raises FileError when it can't be opened."""
-    found = await _read("pdf.py", str(most_text), data, BAD_PDF)
+    found = await _read("pdf.py", [str(most_text)], data, BAD_PDF)
     if found["locked"]:
         raise FileError("That PDF needs a password. Save a copy without one and attach that.")
     if found["pages"] < 1:

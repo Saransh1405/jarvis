@@ -21,7 +21,8 @@ FILES_PROMPT = (
     "Never do a sum yourself, you get them wrong: in a spreadsheet give the column a formula, elsewhere use calculator. "
     "To change a file you made, make it again in full under the same name, which adds a version. If its content is not in this "
     "conversation, read it first with open_made_file. "
-    "Files the user attached open by themselves. Use search_file to find more in a long Word, Excel, PowerPoint or CSV file. "
+    "Files the user attached open by themselves. Use search_file to find more in a long Word, Excel, PowerPoint or CSV file, "
+    "and add_up_sheet for any sum, count or average of a sheet, such as sales by city or by month. "
     "The user sees each file beside your answer, so say in a sentence or two what is in it, without a link and without repeating it all."
 )
 _at_once = asyncio.Semaphore(2)  # a long one takes a processor for some seconds
@@ -95,6 +96,31 @@ async def _search(args: dict[str, Any], ctx: ToolContext) -> str:
     if not found:
         return "Nothing in that file matches. Try other words before you say it isn’t there."
     return f"The parts that match best. There may be more:\n{outside_text(found)}"
+
+
+async def _add_up(args: dict[str, Any], ctx: ToolContext) -> str:
+    if ctx.files is None or not ctx.user_id:
+        return "Error: files aren’t set up here."
+    ask = {k: str(args.get(k) or "").strip()[:200] for k in ("column", "by", "where", "equals")}
+    if not any(ask.values()):
+        return "Error: name a column by its heading."
+    if ask["equals"] and not ask["where"]:
+        return "Error: say in “where” which column must hold that."
+    try:
+        found = await ctx.files.add_up(ctx.user_id, ctx.bot_scope, str(args.get("name") or ""), ask)
+    except (LookupError, FileError, StorageError) as exc:
+        return f"Error: {exc}"
+    if "error" in found:
+        return f"Error: that didn’t work.\n{outside_text(found['error'])}"
+    if not found["rows"]:
+        return f"No row has “{ask['equals']}” in “{ask['where']}”. Check how the file writes it with search_file."
+    lines = []
+    for name, rows, total in found["groups"]:
+        shown = f"{rows:,} rows" if total is None else f"sum {total:,.12g}, {rows:,} rows, average {total / rows:,.6g}"
+        lines.append(f"{name}: {shown}" if ask["by"] else shown)
+    if found["more"]:
+        lines.append(f"({found['more']} smaller groups are left out.)")
+    return f"Worked out by code from every row, without total rows:\n{outside_text(chr(10).join([found['sheet'], *lines]))}"
 
 
 _NAME = {"type": "string", "description": "Short file name for the user, without an ending. The same name again makes a new version."}
@@ -181,5 +207,16 @@ def file_tools() -> list[Tool]:
                 "words": {"type": "string", "description": "What to look for, in the words the file is likely to use."},
             },
             ["name", "words"], _search,
+        ),
+        _tool(
+            "add_up_sheet", "Get right sums, counts and averages from all rows of an Excel or CSV file, for the whole sheet or for each group.",
+            {
+                "name": {"type": "string", "description": "The file's name, or part of it."},
+                "column": {"type": "string", "description": "Heading of the column to add up. Leave out to only count rows."},
+                "by": {"type": "string", "description": "Heading of the column to group by, such as City. Many dates are grouped by month."},
+                "where": {"type": "string", "description": "Only rows where the column with this heading holds the value in equals."},
+                "equals": {"type": "string", "description": "That value, written as in the file."},
+            },
+            ["name"], _add_up,
         ),
     ]
