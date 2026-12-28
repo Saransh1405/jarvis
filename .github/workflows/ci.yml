@@ -4,7 +4,6 @@ name: CI
 # Cloudflare builds the web app from main by itself.
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
