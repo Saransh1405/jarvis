@@ -201,7 +201,7 @@ def test_adding_up() -> None:
     data = sheet([["x"], [1]], "First", Second=rows)
     ask = lambda **a: office.look_inside("xlsx", data, a)  # noqa: E731
     by_city = ask(column="amount", by="City")
-    assert by_city == {"sheet": "Sheet “Second”", "rows": 100, "groups": [["Delhi", 50, 2550.0], ["Pune", 50, 2500.0]], "more": 0}
+    assert by_city == {"sheet": "Sheet “Second”", "rows": 100, "groups": [["Delhi", 50, 2550.0], ["Pune", 50, 2500.0]], "more": 0, "currency": ""}
     assert ask(column="Amount", where="City", equals="pune")["groups"] == [["", 50, 2500.0]]
     assert sorted(ask(by="City")["groups"]) == [["Delhi", 50, None], ["Pune", 50, None]]
     months = ask(column="Amount", by="Day")
@@ -338,11 +338,49 @@ async def test_the_sums_tool(files) -> None:
     ctx = ToolContext(user_id="u", files=files)
     await files.save("u", "Orders.xlsx", long_sheet(), "telegram")
     found = await tool.async_run({"name": "orders", "column": "Amount", "by": "City"}, ctx)
-    assert "Delhi: sum 1,001,000, 1,000 rows, average 1,001" in found and "Pune: sum 1,000,000" in found
+    assert "Delhi: sum 1,001,000, 1,000 rows, average 1,001" in found and "Pune: sum 1,000,000" in found and "All together: sum 2,001,000, 2,000 rows" in found
     assert "No row has “Goa”" in await tool.async_run({"name": "orders", "column": "Amount", "where": "City", "equals": "Goa"}, ctx)
     for args in ({}, {"equals": "Goa"}, {"column": "Price"}):
         assert (await tool.async_run({"name": "orders", **args}, ctx)).startswith("Error")
     assert "no such file" in await tool.async_run({"name": "orders", "column": "Amount"}, ToolContext(user_id="v", files=files))
+
+
+def money_sheet(*formats, kind="xlsx") -> bytes:
+    from openpyxl import Workbook
+
+    book = Workbook()
+    book.active.append(["City", "Amount"])
+    for n, look in enumerate(formats, 1):
+        book.active.append(["Pune", -100 * n if n == 2 else 100 * n])
+        book.active.cell(n + 1, 2).number_format = look
+    return saved(book)
+
+
+@pytest.mark.parametrize(("look", "sign"), [
+    ('"₹"#,##0.00', "₹"), ("[$₹-4009]#,##0", "₹"), ("[$$-409]#,##0", "$"), ('"$"#,##0_);[Red]("$"#,##0)', "$"), ('#,##0 "€"', "€"), ("[$INR] 0", "INR"),
+    ("General", ""), ("#,##0", ""), ("[$-409]#,##0", ""), ("[Red]0", ""),
+])
+def test_the_currency_of_a_cell(look, sign) -> None:
+    data = money_sheet(look, look)
+    assert office.look_inside("xlsx", data, {"column": "Amount"})["currency"] == sign
+    space = " " if len(sign) > 1 else ""
+    assert f"sum -{sign}{space}100, lowest -{sign}{space}200, highest {sign}{space}100" in office.look_inside("xlsx", data)["about"]
+
+
+@pytest.mark.asyncio
+async def test_sums_say_their_currency(files) -> None:
+    [tool] = [t for t in file_tools() if t.name == "add_up_sheet"]
+    ctx = ToolContext(user_id="u", files=files)
+    await files.save("u", "Rupees.xlsx", money_sheet('"₹"#,##0', "General", '"₹"#,##0'), "telegram")
+    await files.save("u", "Mixed.csv", "City,Amount\nPune,₹100\nPune,$5\n".encode(), "telegram")
+    await files.save("u", "Bare.csv", b"City,Amount\nPune,100\n", "telegram")
+    rupees = await tool.async_run({"name": "rupees", "column": "Amount", "by": "City"}, ctx)
+    assert "Pune: sum ₹200, 3 rows, average ₹66.6667" in rupees and "no currency" not in rupees
+    assert "sum ₹100, 1 rows" in await tool.async_run({"name": "rupees", "column": "Amount", "where": "Amount", "equals": "100"}, ctx)
+    mixed = await tool.async_run({"name": "mixed", "column": "Amount"}, ctx)
+    assert "mixes ₹, $" in mixed and "sum 105" in mixed
+    assert "show no currency" in await tool.async_run({"name": "bare", "column": "Amount"}, ctx)
+    assert "it mixes ₹ and $" in office.look_inside("csv", "City,Amount\nPune,₹100\nPune,$5\n".encode())["about"]
 
 
 class Looks(StubLLMProvider):

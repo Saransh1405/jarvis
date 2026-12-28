@@ -27,7 +27,7 @@ WHOLE_CHARS = 18_000  # an Office file up to this long goes to the model whole; 
 EMBED_AT_ONCE = 64
 EMBED_AGAIN_SECONDS = 300
 NOT_READABLE = "I can read PDFs, Word, Excel, PowerPoint and CSV files, and PNG, JPEG, WebP and GIF images."
-SUMS = "The sums were worked out by code from every row, so use them and never add rows up yourself."
+SUMS = "The sums were worked out by code from every row, so use them and never add rows up yourself. For a sum for each group, such as each region, use add_up_sheet."
 LONG = (
     "It is long, so you only see what is in it and the parts that best match the question. Use search_file to look for more before you "
     "say that something isn’t there. Never count or add up from the parts you see: use add_up_sheet, which reads every row."

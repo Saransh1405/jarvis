@@ -40,6 +40,24 @@ def _row(cells: list[str]) -> str:
 # ---------- sheets ----------
 
 
+def _currency(number_format: str) -> str:
+    """₹ from "₹"#,##0 or [$₹-4009]#,##0. A [$-409] is only a language."""
+    m = re.search(r"\[\$([^\]-]+)|([₹$€£¥])|\b(Rs\.?|INR|USD|EUR|GBP|AED)(?![A-Za-z])", re.sub(r"\[\$-[^\]]*\]", "", number_format))
+    sign = (m[1] or m[2] or m[3]).strip() if m else ""
+    return f"{sign} " if sign[-1:].isalpha() else sign
+
+
+def money(sign: str, number: float, digits: int) -> str:
+    sign = f"{sign} " if sign[-1:].isalpha() else sign
+    return f"{'-' if number < 0 else ''}{sign}{abs(number):,.{digits}g}"
+
+
+def _signs(cells: Iterable[str]) -> str:
+    """The currency these number cells show. "₹, $" when they differ."""
+    found = {m[1].strip(): None for c in cells if (m := re.match(r"-?([^\d\s.,-][^\d,-]*)\d", c.strip()))}
+    return ", ".join(found)
+
+
 def _cell(cell) -> tuple[str, float | None]:
     """(as people see it, its number)"""
     value = cell.value
@@ -48,9 +66,10 @@ def _cell(cell) -> tuple[str, float | None]:
     if isinstance(value, bool):
         return str(value).upper(), None
     if isinstance(value, (int, float)):
-        if "%" in str(getattr(cell, "number_format", "")):
+        look = str(getattr(cell, "number_format", ""))
+        if "%" in look:
             return f"{value * 100:.10g}%", None  # adding up percents says nothing
-        return f"{value:.15g}", float(value)
+        return f"{'-' if value < 0 else ''}{_currency(look)}{abs(value):.15g}", float(value)
     if isinstance(value, datetime):
         return f"{value:%Y-%m-%d}" if value.time() == time() else f"{value:%Y-%m-%d %H:%M}", None
     if isinstance(value, (date, time, timedelta)):
@@ -72,21 +91,29 @@ class _Columns:
     def __init__(self, headings: list[str]) -> None:
         self.headings = headings
         self.found: dict[int, list[float]] = {}  # how many, sum, lowest, highest
+        self.signs: dict[int, dict[str, None]] = {}
         self.totals = 0
 
     def add(self, cells: list[tuple[str, float | None]]) -> None:
         if _TOTAL.match(next((c for c, _ in cells if c.strip()), "")):
             self.totals += 1
             return
-        for i, (_, number) in enumerate(cells):
+        for i, (shown, number) in enumerate(cells):
             if number is None:
                 continue
+            if sign := _signs([shown]):
+                self.signs.setdefault(i, {})[sign] = None
             seen = self.found.setdefault(i, [0, 0.0, number, number])
             self.found[i] = [seen[0] + 1, seen[1] + number, min(seen[2], number), max(seen[3], number)]
 
     def words(self) -> list[str]:
+        def one(i: int, number: float) -> str:
+            signs = [*self.signs.get(i, ())]
+            return money(signs[0] if len(signs) == 1 else "", number, 10)
+
         lines = [
-            f"- {(self.headings[i] if i < len(self.headings) else '') or f'column {i + 1}'}: {n:.0f} numbers, sum {total:,.10g}, lowest {low:,.10g}, highest {high:,.10g}"
+            f"- {(self.headings[i] if i < len(self.headings) else '') or f'column {i + 1}'}: {n:.0f} numbers, sum {one(i, total)}, lowest {one(i, low)}, highest {one(i, high)}"
+            + (f" (it mixes {' and '.join(self.signs[i])}, so the sum means nothing)" if len(self.signs.get(i, ())) > 1 else "")
             for i, (n, total, low, high) in sorted(self.found.items())
         ]
         if lines and self.totals:
@@ -144,10 +171,16 @@ def _sheet(name: str, rows: Iterable[Row], about: list[str]) -> Section:
 MOST_GROUPS = 60
 
 
+def _with_sign(cell: tuple[str, float | None], wanted: str) -> list[str]:
+    """250 also finds ₹250."""
+    return [_one_line(cell[0]).casefold()] if cell[1] is not None and f"{cell[1]:.15g}" == wanted.replace(",", "") else []
+
+
 def add_up(sheets: Iterable[tuple[str, Iterable[Row]]], ask: dict) -> dict:
     """ask = {"column", "by", "where", "equals"}, headings and a value. No column = only count the rows. Every row is read.
 
-    {"error"} or {"sheet", "rows", "groups": [[name, how many rows, sum or None], ...], "more": groups left out}"""
+    {"error"} or {"sheet", "rows", "groups": [[name, how many rows, sum or None], ...], "more": groups left out, "currency": "₹"}
+    currency is empty when no cell shows one, and "₹, $" when they differ."""
     wanted = {k: _one_line(str(ask.get(k) or "")).casefold() for k in ("column", "by", "where", "equals")}
     seen = []
     for name, rows in sheets:
@@ -159,6 +192,7 @@ def add_up(sheets: Iterable[tuple[str, Iterable[Row]]], ask: dict) -> dict:
         column, by, where = (places.get(wanted[k]) for k in ("column", "by", "where"))
         groups: dict[str, list] = {}
         numbers = count = 0
+        signs: dict[str, None] = {}
         for _, row, under in filled:
             if not under or _TOTAL.match(next((c for c, _ in row if c.strip()), "")):
                 continue
@@ -166,7 +200,7 @@ def add_up(sheets: Iterable[tuple[str, Iterable[Row]]], ask: dict) -> dict:
             def cell(i):
                 return row[i] if i is not None and i < len(row) else ("", None)  # noqa: B023
 
-            if where is not None and _one_line(cell(where)[0]).casefold() != wanted["equals"]:
+            if where is not None and _one_line(cell(where)[0]).casefold() not in (wanted["equals"], *_with_sign(cell(where), wanted["equals"])):
                 continue
             count += 1
             group = groups.setdefault(_one_line(cell(by)[0])[:100] or "(empty)" if by is not None else "", [0, 0.0])
@@ -174,6 +208,8 @@ def add_up(sheets: Iterable[tuple[str, Iterable[Row]]], ask: dict) -> dict:
             if (number := cell(column)[1]) is not None:
                 numbers += 1
                 group[1] += number
+                if sign := _signs([cell(column)[0]]):
+                    signs[sign] = None
         if column is not None and count and not numbers:
             return {"error": f"“{ask['column']}” has no numbers in it."}
         if len(groups) > MOST_GROUPS and all(re.match(r"\d{4}-\d\d-\d\d", g) for g in groups if g != "(empty)"):
@@ -184,7 +220,7 @@ def add_up(sheets: Iterable[tuple[str, Iterable[Row]]], ask: dict) -> dict:
             groups = months
         found = [[g, n, float(f"{total:.12g}") if column is not None else None] for g, (n, total) in groups.items()]
         found.sort(key=lambda g: -(g[2] if g[2] is not None else g[1]))
-        return {"sheet": name, "rows": count, "groups": found[:MOST_GROUPS], "more": max(len(found) - MOST_GROUPS, 0)}
+        return {"sheet": name, "rows": count, "groups": found[:MOST_GROUPS], "more": max(len(found) - MOST_GROUPS, 0), "currency": ", ".join(signs)}
     return {"error": "No sheet has those columns. The columns are: " + "; ".join(seen)[:3000]}
 
 

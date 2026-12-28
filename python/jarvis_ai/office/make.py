@@ -42,7 +42,7 @@ def make(kind: str, title: str, content: dict[str, Any], shown: list[str] | None
     if kind == "xlsx":
         return write_sheet(title, _list(content, "sheets"), shown)
     if kind == "pptx":
-        return write_slides(str(content.get("title") or title), str(content.get("subtitle") or ""), _list(content, "slides"))
+        return write_slides(title, _list(content, "slides"))
     if kind not in ("docx", "pdf"):
         raise MakeError("The format must be docx or pdf.")
     markdown = str(content.get("markdown") or "")

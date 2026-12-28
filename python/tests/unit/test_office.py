@@ -142,16 +142,32 @@ def test_a_formula_we_cannot_work_out_shows_no_wrong_number() -> None:
 
 
 def test_slides() -> None:
-    slides = [{"title": "Why", "points": ["Up **40%**", "Rent"], "notes": "Slowly"}, {"title": "Cost", "table": [["Item", "Cost"], ["Oven", "₹4,00,000"]]}]
-    deck = Presentation(BytesIO(make("pptx", "x", {"title": "Plan", "subtitle": "For us", "slides": slides})))
+    slides = [{"title": "Plan", "subtitle": "For us"}, {"title": "Why", "points": ["Up **40%**", "Rent"], "notes": "Slowly"}, {"title": "Cost", "table": [["Item", "Cost"], ["Oven", "₹4,00,000"]]}]
+    deck = Presentation(BytesIO(make("pptx", "x", {"slides": slides})))
     first, why, cost = deck.slides
     assert (first.shapes.title.text, why.shapes.title.text, why.placeholders[1].text) == ("Plan", "Why", "Up 40%\nRent")
     assert why.notes_slide.notes_text_frame.text == "Slowly"
     assert [s.table.cell(1, 1).text for s in cost.shapes if s.has_table] == ["₹4,00,000"]
     assert "notesMasterIdLst" in ZipFile(BytesIO(make("pptx", "x", {"slides": slides}))).read("ppt/presentation.xml").decode()
+    assert (first.placeholders[1].text, len(deck.slides)) == ("For us", 3)
     for bad in ({"title": "", "points": ["a"]}, {"title": "a", "points": ["x"] * 9}, {"title": "a", "points": ["x" * 800]}, {"title": "a", "table": [["a", "b"], ["c"]]}):
         with pytest.raises(MakeError, match="Slide 1"):
             make("pptx", "x", {"slides": [bad]})
+
+
+def test_no_slide_is_added() -> None:
+    def deck(*slides):
+        return [[p.placeholder_format.idx for p in s.placeholders] for s in Presentation(BytesIO(make("pptx", "x", {"slides": [*slides]}))).slides]
+
+    opening, points = {"title": "Plan", "subtitle": "For us"}, {"title": "Why", "points": ["a"]}
+    assert deck(opening, points, points, points) == [[0, 1]] * 4
+    assert len(deck(opening, points, {"title": ""}, {})) == 2  # empty ones are dropped
+    both = Presentation(BytesIO(make("pptx", "x", {"slides": [points | {"table": [["a", "b"], ["c", "d"]]}]}))).slides[0]
+    table = next(s for s in both.shapes if s.has_table)
+    assert both.placeholders[1].text == "a" and table.top >= both.placeholders[1].top + both.placeholders[1].height
+    with pytest.raises(MakeError, match="too full"):
+        deck({"title": "a", "points": ["x"] * 4, "table": [["a"]]})
+    assert deck(points, points) == [[0, 1]] * 2 and deck({"title": "Plan"}) == [[0]]
 
 
 @pytest.mark.parametrize(("kind", "content"), [
@@ -240,7 +256,7 @@ async def test_the_tools(files, monkeypatch) -> None:
     read = await tool("open_made_file").async_run({"name": "budget"}, ctx)
     assert "version 2" in read and '"rows"' in read
     assert "Budget.xlsx" in await tool("open_made_file").async_run({"name": "nope"}, ctx)
-    assert "no such file" in await tool("open_made_file").async_run({"name": "budget"}, ToolContext(user_id="v", files=files))
+    assert "open in the conversation" in await tool("open_made_file").async_run({"name": "budget"}, ToolContext(user_id="v", files=files))
     assert "short name" in await tool("create_document").async_run({"name": "/", "format": "pdf", "markdown": "Hi"}, ctx)
     assert (await tool("create_presentation").async_run({"name": "x", "slides": []}, ctx)).startswith("Error")
     assert await files.pick("u", [ctx.made[0]["id"]]) == [row]  # the AI can read back what it made

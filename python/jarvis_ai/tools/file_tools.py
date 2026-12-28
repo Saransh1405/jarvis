@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from jarvis_ai.billing.plans import PlanLimitError
+from jarvis_ai.files.office import money
 from jarvis_ai.files.look import FileError
 from jarvis_ai.files.storage import StorageError
 from jarvis_ai.office import KINDS, MakeError, make
@@ -22,7 +23,7 @@ FILES_PROMPT = (
     "To change a file you made, make it again in full under the same name, which adds a version. If its content is not in this "
     "conversation, read it first with open_made_file. "
     "Files the user attached open by themselves. Use search_file to find more in a long Word, Excel, PowerPoint or CSV file, "
-    "and add_up_sheet for any sum, count or average of a sheet, such as sales by city or by month. "
+    "and add_up_sheet for any sum, count or average of a sheet, such as sales by city or by month: one call for each sum asked for. "
     "The user sees each file beside your answer, so say in a sentence or two what is in it, without a link and without repeating it all."
 )
 _at_once = asyncio.Semaphore(2)  # a long one takes a processor for some seconds
@@ -53,6 +54,8 @@ async def _create(kind: str, args: dict[str, Any], ctx: ToolContext) -> str:
     ctx.made[:] = [f for f in ctx.made if f["name"] != file.name] + [file.ref]  # a second try takes the place of the first
     again = f", version {file.version}. The earlier version is still in Files" if file.version > 1 else ""
     worked = "\nWhat the formulas gave, to check and to use from here on:\n" + "\n\n".join(shown) if shown else ""
+    if kind == "pptx":
+        again += f". It has {len(content['slides'])} slides in all"
     return f"Made “{file.name}”{again}. The user can open it beside your answer.{worked}"
 
 
@@ -78,7 +81,11 @@ async def _open(args: dict[str, Any], ctx: ToolContext) -> str:
     )
     if match is None:
         names = ", ".join(f"“{n}”" for n in list(dict.fromkeys(f.name for f in made))[:20])
-        return f"Error: there is no such file. {f'You made: {names}.' if names else 'You haven’t made any files yet.'}"
+        made_so_far = f" You made: {names}." if names else ""
+        return (
+            f"Error: you made no file with that name.{made_so_far} This tool doesn’t see files the user attached. "
+            "Those are open in the conversation: read them there, or with search_file."
+        )
     content = await ctx.files.content(ctx.user_id, match.id)
     return f"“{match.name}”, version {match.version}, was made from:\n{outside_text(json.dumps(content, ensure_ascii=False))}"
 
@@ -114,12 +121,20 @@ async def _add_up(args: dict[str, Any], ctx: ToolContext) -> str:
         return f"Error: that didn’t work.\n{outside_text(found['error'])}"
     if not found["rows"]:
         return f"No row has “{ask['equals']}” in “{ask['where']}”. Check how the file writes it with search_file."
+    signs = found["currency"]
+    sign = "" if "," in signs else signs
     lines = []
     for name, rows, total in found["groups"]:
-        shown = f"{rows:,} rows" if total is None else f"sum {total:,.12g}, {rows:,} rows, average {total / rows:,.6g}"
+        shown = f"{rows:,} rows" if total is None else f"sum {money(sign, total, 12)}, {rows:,} rows, average {money(sign, total / rows, 6)}"
         lines.append(f"{name}: {shown}" if ask["by"] else shown)
+    if ask["by"] and ask["column"] and not found["more"]:
+        lines.append(f"All together: sum {money(sign, sum(g[2] for g in found['groups']), 12)}, {found['rows']:,} rows")
     if found["more"]:
         lines.append(f"({found['more']} smaller groups are left out.)")
+    if "," in signs:
+        lines.append(f"This column mixes {signs}, so these sums mean nothing. Tell the user.")
+    elif ask["column"] and not signs:
+        lines.append("The cells show no currency, so name one only if the heading or the user does.")
     return f"Worked out by code from every row, without total rows:\n{outside_text(chr(10).join([found['sheet'], *lines]))}"
 
 
@@ -181,12 +196,13 @@ def file_tools() -> list[Tool]:
             "create_presentation", "Make a PowerPoint file and give it to the user.",
             {
                 "name": _NAME,
-                "title": {"type": "string", "description": "On the first slide, which is added for you."},
-                "subtitle": text,
-                "slides": {"type": "array", "items": {
+                "slides": {"type": "array", "description": (
+                    "Every slide in order, the title slide included, so for 4 slides give 4. The first has only a title and a subtitle, and the rest have points or a table."
+                ), "items": {
                     "type": "object",
                     "properties": {
-                        "title": {"type": "string", "description": "What this slide says, in one line."},
+                        "title": {"type": "string", "description": "What this slide says, in one line. On the first: the name of the presentation."},
+                        "subtitle": {"type": "string", "description": "Only on the first slide."},
                         "points": {"type": "array", "items": text, "description": "3 to 6 short points."},
                         "table": {"type": "array", "items": {"type": "array", "items": text}, "description": "Instead of points: rows of cells, the headings first."},
                         "notes": {"type": "string", "description": "What to say while showing it."},
@@ -194,10 +210,10 @@ def file_tools() -> list[Tool]:
                     "required": ["title"],
                 }},
             },
-            ["name", "title", "slides"], _presentation,
+            ["name", "slides"], _presentation,
         ),
         _tool(
-            "open_made_file", "Read back the content of a file you made earlier, to change it or answer about it.",
+            "open_made_file", "Read back the content of a file you made earlier, to change it or answer about it. Not for files the user attached.",
             {"name": {"type": "string", "description": "Its name, or part of it."}}, ["name"], _open,
         ),
         _tool(

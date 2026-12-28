@@ -37,9 +37,9 @@ def _place(shape, x: float, y: float, w: float, h: float) -> None:
     shape.left, shape.top, shape.width, shape.height = Mm(x), Mm(y), Mm(w), Mm(h)
 
 
-def _table(slide, rows: list[list[Runs]]) -> None:
+def _table(slide, rows: list[list[Runs]], top: float = 48) -> None:
     columns = len(rows[0])
-    shape = slide.shapes.add_table(len(rows), columns, Mm(EDGE), Mm(48), Mm(WIDE - 2 * EDGE), Mm(11 * len(rows)))
+    shape = slide.shapes.add_table(len(rows), columns, Mm(EDGE), Mm(top), Mm(WIDE - 2 * EDGE), Mm(11 * len(rows)))
     size = 16 if len(rows) <= 6 and columns <= 4 else 13
     longest = [max(min(len(plain(r[i])), 40) for r in rows) + 6 for i in range(columns)]
     for i, long in enumerate(longest):
@@ -65,10 +65,27 @@ def _index(deck) -> None:
         root.find(qn("p:sldMasterIdLst")).addnext(listed)
 
 
-def write_slides(title: str, subtitle: str, slides: list[dict]) -> bytes:
-    """slides = [{"title", "points": ["..."], "table": [["heading", ...], ["cell", ...]], "notes"}]"""
+def _title_slide(deck, layout, title: str, subtitle: str):
+    first = deck.slides.add_slide(layout)
+    first.background.fill.solid()
+    first.background.fill.fore_color.rgb = NAVY
+    first.shapes.title.text_frame.vertical_anchor = MSO_ANCHOR.BOTTOM
+    _fill(first.shapes.title.text_frame, [read_inline(title)], 40 if len(title) <= 60 else 30, WHITE, bold=True, left=True)
+    if subtitle:
+        _fill(first.placeholders[1].text_frame, [read_inline(subtitle)], 20, SOFT, left=True)
+    else:
+        first.placeholders[1]._element.getparent().remove(first.placeholders[1]._element)
+    return first
+
+
+def write_slides(title: str, slides: list[dict]) -> bytes:
+    """slides = [{"title", "subtitle", "points": ["..."], "table": [["heading", ...], ["cell", ...]], "notes"}]
+
+    Each one is a slide and none is added, so a model that was asked for four just gives four. The first is the title slide,
+    unless it has points or a table."""
+    slides = [s for s in slides if any(s.get(k) for k in ("title", "points", "table"))]  # some models end with an empty one
     if not slides or len(slides) > MOST_SLIDES:
-        raise MakeError(f"Give between 1 and {MOST_SLIDES} slides, besides the title slide.")
+        raise MakeError(f"Give between 1 and {MOST_SLIDES} slides.")
     deck = Presentation()
     deck.slide_width, deck.slide_height = Mm(WIDE), Mm(HIGH)
     deck.core_properties.title, deck.core_properties.author = title, "Jarvis"
@@ -82,25 +99,15 @@ def write_slides(title: str, subtitle: str, slides: list[dict]) -> bytes:
             elif layout in (body, only_title) and kind in (0, 1):
                 _place(shape, EDGE, 16 if kind == 0 else 48, WIDE - 2 * EDGE, 24 if kind == 0 else 122)
 
-    first = deck.slides.add_slide(opening)
-    first.background.fill.solid()
-    first.background.fill.fore_color.rgb = NAVY
-    first.shapes.title.text_frame.vertical_anchor = MSO_ANCHOR.BOTTOM
-    _fill(first.shapes.title.text_frame, [read_inline(title)], 40 if len(title) <= 60 else 30, WHITE, bold=True, left=True)
-    if subtitle:
-        _fill(first.placeholders[1].text_frame, [read_inline(subtitle)], 20, SOFT, left=True)
-    else:
-        first.placeholders[1]._element.getparent().remove(first.placeholders[1]._element)
-
     for n, given in enumerate(slides, 1):
         name = str(given.get("title") or "").strip()
         points = [read_inline(str(p)) for p in given.get("points") or [] if str(p).strip()]
         table = [[read_inline("" if c is None else str(c)) for c in row] for row in given.get("table") or [] if isinstance(row, list)]
         if not name or len(name) > 110:
             raise MakeError(f"Slide {n} needs a title of up to 110 characters.")
-        if points and table:
-            raise MakeError(f"Slide {n} has points and a table. Put them on two slides.")
         chars = sum(len(plain(p)) for p in points)
+        if points and table and (len(points) > 3 or chars > 240 or len(table) > 6):
+            raise MakeError(f"Slide {n} is too full: beside a table of up to 6 rows only 3 short points fit. Drop some points.")
         if len(points) > MOST_POINTS or chars > MOST_CHARS:
             raise MakeError(f"Slide {n} is too full: up to {MOST_POINTS} points and {MOST_CHARS} characters fit. Shorten it or split it in two.")
         if table and (len(table) > MOST_ROWS or not 1 <= len(table[0]) <= MOST_COLUMNS or len({len(r) for r in table}) > 1):
@@ -109,14 +116,19 @@ def write_slides(title: str, subtitle: str, slides: list[dict]) -> bytes:
             raise MakeError(f"Slide {n}: formulas don’t work on slides. Write the values.")
         if any(len(plain(c)) > 90 for row in table for c in row):
             raise MakeError(f"Slide {n}: keep each table cell under 90 characters.")
-        slide = deck.slides.add_slide(body if points else only_title)
-        slide.shapes.title.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
-        _fill(slide.shapes.title.text_frame, [read_inline(name)], 30 if len(name) <= 55 else 24, INK, bold=True, left=True)
+        if n == 1 and not points and not table:
+            slide = _title_slide(deck, opening, name, str(given.get("subtitle") or "").strip())
+        else:
+            slide = deck.slides.add_slide(body if points else only_title)
+            slide.shapes.title.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+            _fill(slide.shapes.title.text_frame, [read_inline(name)], 30 if len(name) <= 55 else 24, INK, bold=True, left=True)
         if points:
-            size = 24 if chars <= 280 and len(points) <= 5 else 20 if chars <= 480 else 17
+            size = 18 if table else 24 if chars <= 280 and len(points) <= 5 else 20 if chars <= 480 else 17
             _fill(slide.placeholders[1].text_frame, points, size, INK, gap=size / 2)
         if table:
-            _table(slide, table)
+            if points:
+                _place(slide.placeholders[1], EDGE, 44, WIDE - 2 * EDGE, 46)
+            _table(slide, table, 96 if points else 48)
         if notes := str(given.get("notes") or "").strip():
             slide.notes_slide.notes_text_frame.text = notes
     _index(deck)
