@@ -167,7 +167,7 @@ def test_searches_are_kept_for_the_names_looked_up_least() -> None:
     from types import SimpleNamespace as N
 
     step = lambda q: N(tool="web_search", status="done", output="ok", arguments={"query": q})
-    task = N(request="", goal=new_goal(["x"], 10, subjects=["Hetzner", "AWS Lightsail"]), steps=[step("falcon mini")] * (MAX_SEARCHES - 2 * EACH_SUBJECT))
+    task = N(request="", words="", goal=new_goal(["x"], 10, subjects=["Hetzner", "AWS Lightsail"]), steps=[step("falcon mini")] * (MAX_SEARCHES - 2 * EACH_SUBJECT))
     assert _kept_for(task, "falcon") == ["Hetzner", "AWS Lightsail"] and _kept_for(task, "lightsail price") == []
     task.steps += [step("hetzner aws price")] * EACH_SUBJECT
     assert _kept_for(task, "falcon") == []

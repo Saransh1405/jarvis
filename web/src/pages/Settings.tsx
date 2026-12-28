@@ -100,6 +100,13 @@ export default function Settings() {
               )}
               <div className="list-row" style={{ padding: "14px 0 0" }}>
                 <div style={{ flex: 1 }}>
+                  <h3>Check-ins</h3>
+                  <p className="muted small">Once a day I look at your new email, events and failed tasks, and offer help when it’s worth it. I also suggest routines for what you ask often. I do nothing until you say yes.</p>
+                </div>
+                <Switch on={s.feature_flags?.check_ins !== false} label="Check-ins" onChange={(v) => void save({ feature_flags: { ...s.feature_flags, check_ins: v } })} />
+              </div>
+              <div className="list-row" style={{ padding: "14px 0 0" }}>
+                <div style={{ flex: 1 }}>
                   <h3>Quiet hours</h3>
                   <p className="muted small">I hold messages until they end</p>
                 </div>

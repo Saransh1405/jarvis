@@ -15,13 +15,15 @@ import {
   type Bot,
   type ChatMessage,
   type Conversation,
+  type Edits,
   type PendingAction,
 } from "../lib/api";
 import { Linked } from "../components/ui";
 import { useAuth } from "../lib/auth";
-import { argRows, describeArgs, when } from "../lib/format";
+import Draft, { startEdits } from "../components/Draft";
+import { argRows, when } from "../lib/format";
 
-type Line = ChatMessage & { pending?: PendingAction | null; madeBot?: string | null };
+type Line = ChatMessage & { pending?: PendingAction | null; madeBot?: string | null; edits?: Edits | null };
 
 const BOT_YES: Record<string, string> = { create_bot: "Create bot", change_bot: "Save changes" };
 
@@ -122,12 +124,15 @@ export default function Chat({ botId }: { botId: string }) {
     }
   }
 
+  const setEdits = (line: Line, edits: Edits | null) => setLines((l) => l.map((x) => (x.id === line.id ? { ...x, edits } : x)));
+  const blank = (m: Line) => Object.values(m.edits ?? {}).some((v) => !v.trim());
+
   async function decide(line: Line, yes: boolean, always = false) {
     const a = line.pending;
     if (!a?.action_id) return;
     setLines((l) => l.map((x) => (x.id === line.id ? { ...x, content: `${askTitle(a)} You said ${yes ? "yes" : "no"}.`, pending: null } : x)));
     try {
-      const res: { message?: string; bot_id?: string | null; pending_action?: PendingAction | null } = yes ? await approveAction(a.action_id, always) : await rejectAction(a.action_id);
+      const res: { message?: string; bot_id?: string | null; pending_action?: PendingAction | null } = yes ? await approveAction(a.action_id, always, line.edits ?? {}) : await rejectAction(a.action_id);
       const reply = res.message ?? (yes ? "Done." : "Okay, I won’t do that.");
       setLines((l) => [...l, { id: `r${Date.now()}`, role: "assistant", content: reply, pending: res.pending_action ?? null, madeBot: res.bot_id }]);
       if (res.bot_id) fetchBots().then(setBots).catch(() => {}); // it may be new, or have a new name
@@ -220,16 +225,19 @@ export default function Chat({ botId }: { botId: string }) {
                         ))}
                       </dl>
                     ) : (
-                      <p className="small muted" style={{ margin: "6px 0 14px", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                        {describeArgs(m.pending.arguments ?? {})}
-                      </p>
+                      <div style={{ marginBottom: 14 }}>
+                        <Draft className="small muted" ask={m.pending} edits={m.edits ?? null} onEdit={(e) => setEdits(m, e)} />
+                      </div>
                     )}
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                      <button className="btn go" onClick={() => void decide(m, true)} disabled={!m.pending.action_id}>
+                      <button className="btn go" onClick={() => void decide(m, true)} disabled={!m.pending.action_id || blank(m)}>
                         {BOT_YES[m.pending.tool_name] ?? "Yes, do it"}
                       </button>
+                      {!!m.pending.editable?.length && (
+                        <button className="btn quiet" onClick={() => setEdits(m, m.edits ? null : startEdits(m.pending!))}>{m.edits ? "Undo my changes" : "Change the text"}</button>
+                      )}
                       {canAlwaysAllow(m.pending.tool_name) && (
-                        <button className="btn quiet" onClick={() => void decide(m, true, true)} disabled={!m.pending.action_id}>
+                        <button className="btn quiet" onClick={() => void decide(m, true, true)} disabled={!m.pending.action_id || blank(m)}>
                           Yes, and don’t ask again
                         </button>
                       )}

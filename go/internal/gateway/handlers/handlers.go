@@ -111,6 +111,20 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/tasks/"+c.Param("id")+"/retry")
 		})
 
+		api.POST("/tasks/:id/notes", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/tasks/"+url.PathEscape(c.Param("id"))+"/notes")
+		})
+
+		api.GET("/suggestions", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/suggestions")
+		})
+		api.POST("/suggestions/:id/accept", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/suggestions/"+url.PathEscape(c.Param("id"))+"/accept")
+		})
+		api.POST("/suggestions/:id/dismiss", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/suggestions/"+url.PathEscape(c.Param("id"))+"/dismiss")
+		})
+
 		api.GET("/bots", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/bots")
 		})

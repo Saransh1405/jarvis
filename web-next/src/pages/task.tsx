@@ -9,6 +9,7 @@ import { useStartTask } from "@/components/app/new-task";
 import { EmptyState, ListSkeleton, LoadError, Page, Section } from "@/components/app/page";
 import { RichText } from "@/components/app/rich-text";
 import { BotAvatar, StepIcon, TaskBadge } from "@/components/app/status";
+import { TaskNotes } from "@/components/app/task-notes";
 import { AnimatedShinyText } from "@/components/ui/animated-shiny-text";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -112,6 +113,7 @@ export default function TaskPage() {
               ))}
             </ol>
           </Section>
+          <TaskNotes task={t} />
         </div>
 
         <div className="min-w-0 space-y-8">

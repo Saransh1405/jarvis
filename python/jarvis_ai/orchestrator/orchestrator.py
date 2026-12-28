@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Protocol
 
+from jarvis_ai.actions.edit import EditError, editable, with_edits
 from jarvis_ai.apps.catalog import ask_words, title as app_title
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
@@ -361,6 +362,7 @@ class Orchestrator:
             "tool_name": pending.tool_name,
             "arguments": pending.arguments,
             "words": ask_words(pending.tool_name),
+            "editable": editable(pending.tool_name, pending.arguments),
         }
 
     async def _persist_llm_slice(
@@ -725,8 +727,10 @@ class Orchestrator:
             }
         )
 
-    async def approve_action(self, action_id: str, user_id: str | None, *, always: bool = False) -> dict:
-        """always = and stop asking this bot's user about this kind of action."""
+    async def approve_action(
+        self, action_id: str, user_id: str | None, *, always: bool = False, edits: dict[str, str] | None = None
+    ) -> dict:
+        """always = and stop asking this bot's user about this kind of action. edits = texts the user rewrote."""
         if not user_id:
             return {"error": "user_id required", "status_code": 401}
         if self._pending_actions is None:
@@ -742,6 +746,10 @@ class Orchestrator:
             return {"error": "action expired", "status_code": 409}
         if always and (problem := always_problem(record.tool_name)):
             return {"error": problem, "status_code": 409}
+        try:
+            record, note = with_edits(record, edits)
+        except EditError as exc:
+            return {"error": str(exc), "status_code": 422}
 
         try:
             bot = await self._bot_for(user_id, record.conversation_id)
@@ -779,6 +787,7 @@ class Orchestrator:
                     pending_store=self._pending_actions,
                     conversation_id=record.conversation_id,
                     tool_logger=self._tool_logger,
+                    note=note,
                 )
         except Exception as exc:
             await self._pending_actions.set_status(

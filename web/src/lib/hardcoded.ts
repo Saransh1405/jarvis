@@ -2,7 +2,7 @@
 // Changes last until the page is reloaded. Nothing here reaches the network.
 import type {
   Billing, Bot, BotRule, Skill, ChatMessage, AppStatus, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
-  ReminderItem, TaskItem, TaskStatus, TaskStepItem, TelegramStatus, UsageDay, UsageSummary, UserSettings,
+  ReminderItem, Suggestion, TaskItem, TaskStatus, TaskStepItem, TelegramStatus, UsageDay, UsageSummary, UserSettings,
 } from "./api";
 
 const MIN = 60_000;
@@ -131,6 +131,11 @@ function withTotals(t: TaskItem): TaskItem {
   return { ...t, tokens, cost_usd: tokens * 0.0000009 };
 }
 
+let suggestions: Suggestion[] = [
+  { id: "sug-mail", bot_id: null, topic: "email", title: "Reply to Meera about the head count", text: "She asked whether 30 people is right and is waiting to book the hall.", request: "Draft a short reply to this email that confirms the number of people.", days: null, time: null, created_at: ago(2 * 60 * MIN) },
+  { id: "sug-routine", bot_id: null, topic: "routine", title: "Bills due this week", text: "You asked for this on 3 days lately. I could do it by itself every Monday at 09:00.", request: "Sum up the bills that are due this week", days: [0], time: "09:00", created_at: ago(3 * 60 * MIN) },
+];
+
 // The ids match the ones the Files screen links to (lib/preview.tsx).
 let tasks: TaskItem[] = [
   task("arjun", "Reply to Arjun about the rent", "waiting", ago(20 * MIN),
@@ -138,7 +143,7 @@ let tasks: TaskItem[] = [
     {
       sources: ["3 emails from Arjun", "Memory: Arjun is your landlord"],
       pending_action: {
-        action_id: "act-arjun", tool_name: "send_email",
+        action_id: "act-arjun", tool_name: "send_email", editable: ["subject", "body"],
         arguments: { to: ["arjun@example.com"], subject: "Re: Rent for January", body: "Hi Arjun,\n\nRent will go out on the 1st as usual. Could someone look at the kitchen tap this week? It’s still dripping.\n\nThanks" },
       },
     }),
@@ -440,6 +445,22 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
   await pause(250); // long enough to see the loading states
 
   switch (area) {
+    case "suggestions": {
+      if (!id) return json(suggestions);
+      const s = suggestions.find((x) => x.id === id);
+      if (!s) return fail(409, "You already answered this one.");
+      if (action === "dismiss") {
+        suggestions = suggestions.filter((x) => (body.less ? x.topic !== s.topic : x !== s));
+        return nothing();
+      }
+      const limit = limitReached("tasks");
+      if (s.topic !== "routine" && limit) return fail(402, limit);
+      suggestions = suggestions.filter((x) => x !== s);
+      if (s.topic === "routine") return json({ task_id: null, skill_id: skills[0]?.id ?? null });
+      used.tasks += 1;
+      tasks = [task(newId("task"), s.title, "running", ago(0), [step("Plan the steps", "big", 1200, "running"), step("Do the work", "small", 900, "pending")], { sources: ["Your request"], source: "check_in", request: s.request }), ...tasks];
+      return json({ task_id: tasks[0]!.id, skill_id: null });
+    }
     case "auth":
       return json({ access_token: "sample" });
     case "me":
@@ -679,6 +700,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
           }
         }, init.signal);
       }
+      if (action === "notes") change(id, (t) => ({ ...t, notes: [...(t.notes ?? []), { text: String(body.text), at: ago(0), read: false }] }));
       if (action === "cancel") change(id, (t) => ({ ...t, status: "cancelled", pending_action: null, watching: null, steps: t.steps.map((s) => (s.status === "done" ? s : { ...s, status: "skipped" })) }));
       if (action === "retry") {
         const from = found.steps.findIndex((s) => s.status !== "done");

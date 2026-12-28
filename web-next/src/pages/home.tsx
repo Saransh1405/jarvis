@@ -6,10 +6,11 @@ import { askWords, TaskAsk } from "@/components/app/ask-card";
 import { Composer } from "@/components/app/composer";
 import { Page, Rows, Section } from "@/components/app/page";
 import { BotAvatar, TaskBadge } from "@/components/app/status";
+import { Suggestions } from "@/components/app/suggestions";
 import { AnimatedShinyText } from "@/components/ui/animated-shiny-text";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { botOf, isWorking, useStore } from "@/data/store";
+import { botOf, isWorking, useNeed, useStore } from "@/data/store";
 import type { Resource, Task } from "@/data/types";
 import { ago, clock, dayName, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -130,7 +131,9 @@ function FirstSteps() {
 }
 
 const NEED: Resource[] = ["settings", "bots", "tasks", "reminders", "routines", "connections"];
+const OFFERS: Resource[] = ["suggestions"]; // not waited for: the rest of the page works without them
 export default function Home() {
+  useNeed(OFFERS);
   const navigate = useNavigate();
   const { name } = useStore((s) => s.settings);
   const tasks = useStore((s) => s.tasks);
@@ -157,12 +160,13 @@ export default function Home() {
       }
       skeleton={<div className="grid gap-10 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]"><div className="space-y-8"><Skeleton className="h-80 rounded-2xl" /><Skeleton className="h-36" /></div><div className="space-y-4"><Skeleton className="h-5 w-32" />{[1, 2, 3, 4].map((n) => <Skeleton key={n} className="h-8" />)}</div></div>}
     >
-      {isNew ? <FirstSteps /> : (
+      {isNew ? <div className="space-y-10"><Suggestions /><FirstSteps /></div> : (
         <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-10">
             {waiting.length > 0 ? <NeedsYou waiting={waiting} /> : (
               <div className="flex items-center gap-3.5 rounded-2xl bg-muted p-6"><CheckCheck className="size-5 text-success" aria-hidden="true" /><p className="text-base"><strong className="font-semibold">You’re all caught up.</strong> <span className="text-muted-foreground">Requests for your OK show up here first.</span></p></div>
             )}
+            <Suggestions />
             {working.length > 0 && <Section title="Working on it" action={<Button asChild variant="link" className="px-0"><Link to="/tasks">All tasks</Link></Button>}><Rows>{working.map((t) => <WorkingRow key={t.id} t={t} />)}</Rows></Section>}
             {finished.length > 0 && (
               <Section title="Finished lately" action={working.length === 0 && <Button asChild variant="link" className="px-0"><Link to="/tasks">All tasks</Link></Button>}>

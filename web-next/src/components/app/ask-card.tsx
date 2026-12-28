@@ -1,12 +1,15 @@
-import { Ellipsis, Loader, ShieldCheck } from "lucide-react";
+import { Ellipsis, Loader, Pencil, ShieldCheck, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { Field } from "@/components/app/field";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { answerTask } from "@/data/store";
 import type { PendingAction, Task } from "@/data/types";
-import { askTitle, canAlwaysAllow, HAND_OVER, REPLY, type AskWords } from "@/lib/api";
+import { askTitle, canAlwaysAllow, HAND_OVER, REPLY, type AskWords, type Edits } from "@/lib/api";
 import { argRows, clock, dayName, text } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -81,21 +84,42 @@ export function AskPreview({ action: { tool_name: tool, arguments: a } }: { acti
   return rows.length ? <Details className="text-base" rows={rows} /> : <p className="text-base text-muted-foreground">There are no other details.</p>;
 }
 
-type AskActions = { action: PendingAction; onYes: (always?: boolean) => void; onNo: () => void; busy?: boolean; botName?: string; className?: string };
+const label = (key: string) => key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, " ");
+/** The same, with its texts open to change. Who gets it stays as it was shown. */
+function AskEditor({ action, edits, onEdit }: { action: PendingAction; edits: Edits; onEdit: (e: Edits) => void }) {
+  return (
+    <div className="grid gap-4">
+      <Details rows={argRows(action.arguments, Object.keys(edits))} />
+      {Object.entries(edits).map(([k, v]) => (
+        <Field key={k} label={label(k)} error={v.trim() ? "" : "This can’t be empty."}>
+          {(p) => k === "subject" || k === "title"
+            ? <Input {...p} value={v} onChange={(e) => onEdit({ ...edits, [k]: e.target.value })} />
+            : <Textarea {...p} maxLength={20000} className="min-h-44 text-base md:text-base" value={v} onChange={(e) => onEdit({ ...edits, [k]: e.target.value })} />}
+        </Field>
+      ))}
+    </div>
+  );
+}
+
+type AskActions = { action: PendingAction; onYes: (always: boolean, edits: Edits) => void; onNo: () => void; busy?: boolean; botName?: string; className?: string };
 /** The request with its buttons. Used on Home, on a task and in a chat. */
 export function AskCard({ action, onYes, onNo, busy, botName = "Jarvis", className }: AskActions) {
   const words = askWords(action);
+  const [edits, setEdits] = useState<Edits | null>(null);
+  const texts = action.editable ?? [];
+  const stuck = busy || (!!edits && Object.values(edits).some((v) => !v.trim()));
   return (
     <div className={cn("overflow-hidden rounded-lg border bg-card shadow-sm", className)}>
-      <div className="p-5 sm:p-6"><AskPreview action={action} /></div>
+      <div className="p-5 sm:p-6">{edits ? <AskEditor action={action} edits={edits} onEdit={setEdits} /> : <AskPreview action={action} />}</div>
       <div className="flex flex-wrap items-center gap-2 border-t bg-muted px-5 py-3 sm:px-6">
-        <Button disabled={busy} onClick={() => onYes()}>{busy && <Loader className="animate-spin" />}{words.yes}</Button>
+        <Button disabled={stuck} onClick={() => onYes(false, edits ?? {})}>{busy && <Loader className="animate-spin" />}{words.yes}</Button>
+        {texts.length > 0 && <Button variant="outline" disabled={busy} onClick={() => setEdits(edits ? null : Object.fromEntries(texts.map((k) => [k, text(action.arguments[k])])))}>{edits ? <><Undo2 />Undo changes</> : <><Pencil />Edit</>}</Button>}
         {words.no && <Button variant="ghost" disabled={busy} onClick={onNo}>{words.no}</Button>}
         {canAlwaysAllow(action.tool_name) && (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="ml-auto" disabled={busy} aria-label="More choices"><Ellipsis /></Button></DropdownMenuTrigger>
+            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="ml-auto" disabled={stuck} aria-label="More choices"><Ellipsis /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-w-72">
-              <DropdownMenuItem onSelect={() => onYes(true)}>
+              <DropdownMenuItem onSelect={() => onYes(true, edits ?? {})}>
                 <span><span className="block font-medium">{words.yes}, and stop asking</span><span className="text-xs text-muted-foreground">{botName} will do this by itself from now on. You can change it on the bot’s page.</span></span>
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -113,11 +137,11 @@ export function TaskAsk({ task, botName = "Jarvis", className }: { task: Task; b
   const action = task.pending_action;
   if (!action) return null;
   const words = askWords(action);
-  const answer = async (yes: boolean, always = false) => {
+  const answer = async (yes: boolean, always = false, edits: Edits = {}) => {
     setBusy(true);
-    const ok = await answerTask(task, yes, always);
+    const ok = await answerTask(task, yes, always, edits);
     setBusy(false);
     if (ok) toast.success(yes ? words.done : words.declined, always ? { description: `${botName} won’t ask about this again.` } : undefined);
   };
-  return <AskCard key={action.action_id} action={action} busy={busy} botName={botName} className={className} onYes={(always) => (action.tool_name === HAND_OVER ? navigate("/browser") : void answer(true, always))} onNo={() => void answer(false)} />;
+  return <AskCard key={action.action_id} action={action} busy={busy} botName={botName} className={className} onYes={(always, edits) => (action.tool_name === HAND_OVER ? navigate("/browser") : void answer(true, always, edits))} onNo={() => void answer(false)} />;
 }

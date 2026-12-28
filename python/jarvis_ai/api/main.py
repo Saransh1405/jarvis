@@ -9,6 +9,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from jarvis_ai.actions.edit import EditError, editable
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.actions.repository import PendingActionsRepository
 from jarvis_ai.apps import build_apps
@@ -25,6 +26,9 @@ from jarvis_ai.findings import findings_store
 from jarvis_ai.findings.routes import router as findings_router
 from jarvis_ai.skills import Skills, skills_store
 from jarvis_ai.skills.routes import router as skills_router
+from jarvis_ai.suggestions import suggestions_store
+from jarvis_ai.suggestions.routes import router as suggestions_router
+from jarvis_ai.suggestions.service import Suggestions
 from jarvis_ai.bots.routes import router as bots_router, scope_for
 from jarvis_ai.channels.routes import router as channel_router
 from jarvis_ai.channels.service import TelegramService
@@ -196,6 +200,7 @@ async def lifespan(app: FastAPI):
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
     app.state.tasks = TaskService(tasks_store, task_runner, pending, dispatch, billing, bots)
     skills.tasks = app.state.tasks
+    app.state.suggestions = Suggestions(suggestions_store(pool), tasks=app.state.tasks, skills=skills)
     telegram_client = stack.telegram_client if stack is not None else None
     app.state.telegram = None
     app.state.notifier = stack.notifier if stack is not None else None
@@ -246,6 +251,7 @@ app.include_router(bots_router)
 app.include_router(builder_router)
 app.include_router(skills_router)
 app.include_router(findings_router)
+app.include_router(suggestions_router)
 app.include_router(browser_router)
 
 
@@ -266,6 +272,7 @@ class PendingActionResponse(BaseModel):
     tool_name: str
     arguments: dict
     words: dict[str, str] | None = None  # how to ask, for tools of connected apps
+    editable: list[str] = []  # the arguments whose text the user may rewrite
 
 
 class ChatResponse(BaseModel):
@@ -420,8 +427,15 @@ async def list_conversation_messages(
         raise HTTPException(status_code=404, detail="conversation not found")
     items = [MessageItem(**row) for row in rows]
     calls = (items[-1].metadata or {}).get("tool_calls") if items else None
-    if calls and (words := ask_words(calls[0].get("function", {}).get("name", ""))):  # a question still open at the end
-        items[-1].metadata = {**items[-1].metadata, "words": words}
+    if calls:  # a question still open at the end
+        call = calls[0].get("function", {})
+        name = call.get("name", "")
+        try:
+            arguments = json.loads(call.get("arguments") or "{}")
+        except ValueError:
+            arguments = {}
+        extra = {"words": ask_words(name), "editable": editable(name, arguments)}
+        items[-1].metadata = {**items[-1].metadata, **{k: v for k, v in extra.items() if v}}
     return items
 
 
@@ -460,6 +474,7 @@ async def chat_stream(
 
 class ApproveRequest(BaseModel):
     always: bool = False  # also stop asking about this kind of action, for this bot
+    edits: dict[str, str] = Field(default={}, max_length=5)  # texts the user rewrote, by name; see actions/edit.py
 
 
 @app.post("/api/v1/actions/{action_id}/approve", response_model=ChatResponse)
@@ -470,7 +485,8 @@ async def approve_action(
 ) -> ChatResponse:
     user_id = require_user_id(x_user_id) if getattr(app.state, "db_pool", None) else x_user_id
     always = body is not None and body.always
-    task_result = await _task_action("approve", action_id, user_id, always)
+    edits = body.edits if body is not None else {}
+    task_result = await _task_action("approve", action_id, user_id, always, edits)
     if task_result is not None:
         return ChatResponse(
             message=task_result["message"],
@@ -479,7 +495,7 @@ async def approve_action(
             task_id=task_result["task_id"],
         )
     orchestrator = get_orchestrator()
-    result = await orchestrator.approve_action(action_id, user_id or None, always=always)
+    result = await orchestrator.approve_action(action_id, user_id or None, always=always, edits=edits)
     status_code = result.pop("status_code", None)
     if status_code:
         raise HTTPException(status_code=status_code, detail=result.get("error", "error"))
@@ -516,14 +532,18 @@ async def reject_action(
     )
 
 
-async def _task_action(kind: str, action_id: str, user_id: str | None, always: bool = False) -> dict | None:
+async def _task_action(
+    kind: str, action_id: str, user_id: str | None, always: bool = False, edits: dict[str, str] | None = None
+) -> dict | None:
     """Approvals that belong to a background task go to the task service."""
     service: TaskService | None = getattr(app.state, "tasks", None)
     if service is None or not user_id:
         return None
     try:
         if kind == "approve":
-            return await service.approve_action(action_id, user_id, always=always)
+            return await service.approve_action(action_id, user_id, always=always, edits=edits)
         return await service.reject_action(action_id, user_id)
+    except EditError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     except TaskConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None

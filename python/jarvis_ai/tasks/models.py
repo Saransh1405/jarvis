@@ -68,12 +68,32 @@ class Task:
     finished_at: datetime | None = None
     goal: dict[str, Any] | None = None  # open-ended tasks only; see tasks/goal.py
     check_at: datetime | None = None  # when to look for the email again
+    notes: list[dict[str, str]] = field(default_factory=list)  # what the user added while it was going: {"text", "at"}
+    notes_read: int = 0  # how many of those the task has taken in
     steps: list[TaskStep] = field(default_factory=list)
 
     @property
+    def words(self) -> str:
+        """The user's own words: the request, and what they added since. Rules about what the user asked for must read only this."""
+        return "\n".join([self.request, *(n["text"] for n in self.notes)])
+
+    @property
+    def asked(self) -> str:
+        """The same for the model, which has to know that the later words count more."""
+        if not self.notes:
+            return self.request
+        added = "\n".join(f"- {n['text']}" for n in self.notes)
+        return f"{self.request}\n\nThe user added this later. Where it differs from the above, it counts instead, and the last line counts most:\n{added}"
+
+    @property
     def given(self) -> str:
-        """The request and what started it, for the model. Rules about what the user asked for must read `request` alone."""
-        return f"{self.request}\n\nWhat started this task:\n{self.input}" if self.input else self.request
+        """What the user asked and what started it, for the model."""
+        return f"{self.asked}\n\nWhat started this task:\n{self.input}" if self.input else self.asked
+
+    @property
+    def has_news(self) -> bool:
+        """The user added something that the task hasn't taken in yet."""
+        return len(self.notes) > self.notes_read
 
     @property
     def tokens(self) -> int:

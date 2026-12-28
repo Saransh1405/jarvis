@@ -30,7 +30,9 @@ from jarvis_ai.notes.repository import NotesRepository
 from jarvis_ai.observability.tool_log import ToolCallLogger
 from jarvis_ai.reminders.repository import RemindersRepository
 from jarvis_ai.skills import Skills, skills_store
-from jarvis_ai.tasks import TASK_JOB_KIND, JobDispatcher, ReplyWatcher, TaskRunHandler, TaskService, build_task_runner
+from jarvis_ai.suggestions import suggestions_store
+from jarvis_ai.suggestions.check_ins import CHECK_IN_KIND, CheckIns
+from jarvis_ai.tasks import TASK_JOB_KIND, JobDispatcher, ReplyWatcher, TaskRunHandler, TaskService, build_task_runner, step_llm_for
 from jarvis_ai.tasks.repository import TasksRepository
 from jarvis_ai.triggers.watcher import TriggerWatcher
 from jarvis_ai.user_settings.repository import UserSettingsRepository
@@ -81,6 +83,11 @@ async def _loop() -> None:
         notifier=stack.notifier,
     )
     triggers = TriggerWatcher(skills_store(pool), skills=skills, bots=bots, sources=skills.sources)
+    planner = stack.briefs._llm
+    check_ins = CheckIns(
+        suggestions_store(pool), settings_store=user_settings, notifier=stack.notifier, jobs=stack.jobs, tasks=TasksRepository(pool),
+        skills=skills, bots=bots, google=google, llm=step_llm_for(settings, planner, meter) if planner is not None else None, model_keys=model_keys,
+    )
     # Tasks can take minutes, so they run beside the quick jobs instead of holding up reminders.
     lane = TaskLane(
         stack.jobs,
@@ -93,6 +100,7 @@ async def _loop() -> None:
         "ping": ping_handler,
         "reminder_fire": ReminderFireHandler(reminders, stack.notifier, stack.jobs),
         "daily_brief": stack.briefs.handle,
+        CHECK_IN_KIND: check_ins.handle,
         "memory_embed": MemoryEmbedHandler(memory, embedder),
         "memory_extract": MemoryExtractHandler(
             memory,
@@ -113,6 +121,7 @@ async def _loop() -> None:
             try:
                 await stack.jobs.heartbeat()
                 await stack.briefs.ensure_scheduled(datetime.now(timezone.utc))
+                await check_ins.ensure_scheduled()
                 await enqueue_unembedded(memory, stack.jobs)
                 if skills.tasks is not None:
                     await skills.fire_due()

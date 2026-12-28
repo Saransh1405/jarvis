@@ -18,11 +18,11 @@ const SHORTCUTS = "jarvis_shortcuts_off";
 const DEFAULT_BUDGET_INR = 50;
 
 const blank = (): State => ({
-  loads: {}, flags: {}, bots: [], tasks: [], routines: [], chats: [], memories: [], findings: {}, reminders: [], notices: [], notices_seen: localStorage.getItem(SEEN) ?? "",
+  loads: {}, flags: {}, bots: [], tasks: [], routines: [], chats: [], memories: [], findings: {}, reminders: [], suggestions: [], notices: [], notices_seen: localStorage.getItem(SEEN) ?? "",
   connections: [], models: { configured: false, default: { provider: "", model: "" }, keys: [] }, billing: null, usage: null, browser: null,
   settings: {
     name: "", email: savedEmail(), timezone: api.browserTimezone(), preferred_channel: "web", brief_enabled: false, brief_time: "08:00",
-    brief_sections: { reminders: true, calendar: true, email: true, weather: false }, quiet_enabled: false, quiet_start: "23:00", quiet_end: "07:00",
+    brief_sections: { reminders: true, calendar: true, email: true, weather: false }, check_ins: true, quiet_enabled: false, quiet_start: "23:00", quiet_end: "07:00",
     daily_budget_inr: DEFAULT_BUDGET_INR, shortcuts: localStorage.getItem(SHORTCUTS) !== "1",
   },
 });
@@ -58,12 +58,12 @@ function toSettings(s: api.UserSettings): Partial<State> {
     settings: {
       ...old, name: typeof flags.display_name === "string" ? flags.display_name : "", timezone: s.timezone, preferred_channel: s.preferred_channel,
       brief_enabled: s.brief_enabled, brief_time: s.brief_time_local.slice(0, 5), brief_sections: s.brief_sections,
-      quiet_enabled: Boolean(s.quiet_hours_start && s.quiet_hours_end), quiet_start: s.quiet_hours_start?.slice(0, 5) ?? old.quiet_start, quiet_end: s.quiet_hours_end?.slice(0, 5) ?? old.quiet_end,
+      check_ins: flags.check_ins !== false, quiet_enabled: Boolean(s.quiet_hours_start && s.quiet_hours_end), quiet_start: s.quiet_hours_start?.slice(0, 5) ?? old.quiet_start, quiet_end: s.quiet_hours_end?.slice(0, 5) ?? old.quiet_end,
       daily_budget_inr: Number(flags.daily_budget_inr) || DEFAULT_BUDGET_INR,
     },
   };
 }
-const LINKS: Record<string, string> = { reminder: "/home", brief: "/home", daily_brief: "/home", memory: "/memory" };
+const LINKS: Record<string, string> = { reminder: "/home", brief: "/home", daily_brief: "/home", memory: "/memory", check_in: "/home" };
 const toNotice = (n: api.NotificationItem) => ({
   id: n.id, kind: n.kind, body: n.body || "Open Jarvis to see this.", at: n.sent_at ?? n.created_at,
   link: LINKS[n.kind] ?? (n.ref_id && state.tasks.some((t) => t.id === n.ref_id) ? `/tasks/${n.ref_id}` : n.kind === "approval" ? "/tasks?show=waiting" : n.kind === "routine" ? "/routines" : "/tasks"),
@@ -84,7 +84,7 @@ function openQuestion(m: api.ChatMessage): PendingAction | null {
   if (!call?.function?.name) return null;
   try {
     const args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
-    return api.withActionId({ action_id: null, tool_call_id: call.id ?? "", tool_name: call.function.name, arguments: args, words: m.metadata?.words }, m.content) as PendingAction | null;
+    return api.withActionId({ action_id: null, tool_call_id: call.id ?? "", tool_name: call.function.name, arguments: args, words: m.metadata?.words, editable: m.metadata?.editable }, m.content) as PendingAction | null;
   } catch {
     return null;
   }
@@ -128,6 +128,7 @@ const LOADERS: Record<Resource, () => Promise<Partial<State> | (() => Partial<St
   },
   memories: async () => { const m = await everyBot(async (id) => (await api.fetchMemories("", "", apiBot(id))).map(toMemory)); return () => ({ memories: staying(m) }); },
   reminders: async () => ({ reminders: (await api.fetchReminders()).filter((r) => !r.done).sort((a, b) => a.due_at.localeCompare(b.due_at)) }),
+  suggestions: async () => { const s = await api.fetchSuggestions(); return () => ({ suggestions: s.map((x) => ({ ...x, bot_id: viewBot(x.bot_id) })) }); },
   notices: async () => {
     const n = (await api.fetchNotifications(30)).filter((x) => x.status !== "skipped" && x.status !== "deduped");
     return () => ({ notices: n.map(toNotice) });
@@ -342,10 +343,28 @@ async function moveTask(what: string, call: () => Promise<api.TaskItem>) {
 export const stopTask = (id: string) => moveTask("The task didn’t stop", () => api.cancelTask(id));
 export const retryTask = (id: string) => moveTask("The task didn’t start again", () => api.retryTask(id));
 
+/** Change or add something while it runs. */
+export const addNote = (id: string, text: string) => moveTask("The task wasn’t changed", () => api.addTaskNote(id, text));
+
+/** Say yes to what Jarvis offered. Returns where to see it, or "" when it didn't start. */
+export async function acceptSuggestion(id: string): Promise<string> {
+  const r = await change("That didn’t start", () => api.acceptSuggestion(id));
+  void refresh("suggestions", "billing");
+  if (!r.ok) return "";
+  if (!r.value.task_id) { void refresh("routines"); return "/routines"; }
+  await findTask(r.value.task_id);
+  return `/tasks/${r.value.task_id}`;
+}
+/** less = and nothing about this topic for a month. */
+export async function dismissSuggestion(id: string, less = false): Promise<boolean> {
+  const r = await change("That wasn’t dismissed", () => api.dismissSuggestion(id, less), () => ({ suggestions: state.suggestions.filter((s) => s.id !== id) }));
+  return r.ok;
+}
+
 /** Say yes or no to what a task asked. always also stops this bot asking about it. */
-export async function answerTask(task: Task, yes: boolean, always = false): Promise<boolean> {
+export async function answerTask(task: Task, yes: boolean, always = false, edits: api.Edits = {}): Promise<boolean> {
   const id = task.pending_action!.action_id;
-  const r = await change<unknown>(yes ? "That didn’t go through" : "The task didn’t stop", () => (yes ? api.approveAction(id, always) : api.rejectAction(id)));
+  const r = await change<unknown>(yes ? "That didn’t go through" : "The task didn’t stop", () => (yes ? api.approveAction(id, always, edits) : api.rejectAction(id)));
   if (r.ok) await findTask(task.id);
   else void refresh("tasks"); // it may have been answered on Telegram
   void refresh("bots", "notices");
@@ -514,10 +533,10 @@ async function answer(chatId: string, text: string, botId: string) {
 }
 
 /** Say yes or no to what a bot asked in a chat. */
-export async function answerInChat(chatId: string, m: Message, yes: boolean, always = false): Promise<boolean> {
+export async function answerInChat(chatId: string, m: Message, yes: boolean, always = false, edits: api.Edits = {}): Promise<boolean> {
   const mark = (a: Message["answer"]) => editChat(chatId, (c) => ({ ...c, messages: c.messages?.map((x) => (x.id === m.id ? { ...x, answer: a } : x)) ?? null }));
   mark(yes ? "approved" : "declined");
-  const r = await change<{ message?: string; bot_id?: string | null; pending_action?: api.PendingAction | null }>(yes ? "That didn’t go through" : "That wasn’t cancelled", () => (yes ? api.approveAction(m.pending!.action_id, always) : api.rejectAction(m.pending!.action_id)));
+  const r = await change<{ message?: string; bot_id?: string | null; pending_action?: api.PendingAction | null }>(yes ? "That didn’t go through" : "That wasn’t cancelled", () => (yes ? api.approveAction(m.pending!.action_id, always, edits) : api.rejectAction(m.pending!.action_id)));
   if (!r.ok) {
     mark(undefined);
     return false;
@@ -603,7 +622,7 @@ export async function updateSettings(patch: Partial<Settings>): Promise<boolean>
     body.quiet_hours_end = next.quiet_enabled ? next.quiet_end : null;
   }
   // The server keeps these for the web app but has no fields of its own for them.
-  if ("name" in patch || "daily_budget_inr" in patch) body.feature_flags = { ...state.flags, display_name: next.name, daily_budget_inr: next.daily_budget_inr };
+  if ("name" in patch || "daily_budget_inr" in patch || "check_ins" in patch) body.feature_flags = { ...state.flags, display_name: next.name, daily_budget_inr: next.daily_budget_inr, check_ins: next.check_ins };
   const mine = ++saves;
   const r = await change("The change wasn’t saved", () => inOrder(() => api.updateSettings(body)), () => ({ settings: next, flags: body.feature_flags ?? state.flags }));
   if (r.ok && mine === saves) setState(toSettings(r.value)); // a newer change is already on screen otherwise

@@ -14,7 +14,7 @@ _JSON_FIELDS = frozenset({"sources", "ask", "arguments", "goal"})
 
 _TASK_COLUMNS = """
     id::text, user_id, bot_id, title, request, source, status, result, error, sources,
-    created_at, updated_at, started_at, finished_at, skill_id, goal, input
+    created_at, updated_at, started_at, finished_at, skill_id, goal, input, notes, notes_read
 """
 _STEP_COLUMNS = """
     id::text, task_id::text, idx, name, model_tier, tool, arguments, status, output, calls,
@@ -61,6 +61,8 @@ def _task(row: asyncpg.Record, steps: list[TaskStep]) -> Task:
         started_at=row["started_at"],
         finished_at=row["finished_at"],
         goal=_json(row["goal"]),
+        notes=list(_json(row["notes"]) or []),
+        notes_read=row["notes_read"],
         steps=steps,
     )
 
@@ -164,6 +166,16 @@ class TasksRepository:
         steps = await self._steps_for([r["id"] for r in rows])
         return [_task(r, steps.get(r["id"], [])) for r in rows]
 
+    async def list_since(self, user_id: str, since: datetime, limit: int = 500) -> list[Task]:
+        """What the user started themselves, newest first, without its steps."""
+        rows = await self._pool.fetch(
+            f"SELECT {_TASK_COLUMNS} FROM tasks WHERE user_id = $1 AND source = 'user' AND created_at > $2 ORDER BY created_at DESC LIMIT $3",
+            user_id,
+            since,
+            limit,
+        )
+        return [_task(r, []) for r in rows]
+
     async def reports(self, user_id: str, bot_id: str | None, limit: int = 30) -> list[Task]:
         """Finished open-ended tasks, newest first, without their steps."""
         rows = await self._pool.fetch(
@@ -194,20 +206,37 @@ class TasksRepository:
             out.setdefault(row["task_id"], []).append(_step(row))
         return out
 
+    async def add_note(self, user_id: str, task_id: str, note: dict[str, str], from_statuses: Iterable[str], most: int) -> bool:
+        """False when the task is over, or has as many notes as it may."""
+        result = await self._pool.execute(
+            """
+            UPDATE tasks SET notes = notes || $3::jsonb, updated_at = NOW()
+            WHERE id = $1::uuid AND user_id = $2 AND status = ANY($4::text[]) AND jsonb_array_length(notes) < $5
+            """,
+            task_id,
+            user_id,
+            json.dumps([note]),
+            list(from_statuses),
+            most,
+        )
+        return result.endswith(" 1")
+
     async def transition(
-        self, task_id: str, from_statuses: Iterable[str], to: str, **fields: Any
+        self, task_id: str, from_statuses: Iterable[str], to: str, *, notes: int | None = None, **fields: Any
     ) -> bool:
+        """notes = only while the user has added this many, so one that comes in at the last moment isn't lost."""
         check_fields(fields, TASK_FIELDS)
-        clause, values = _set_clause(fields, 4)
+        clause, values = _set_clause(fields, 5)
         extra = f", {clause}" if clause else ""
         result = await self._pool.execute(
             f"""
             UPDATE tasks SET status = $3, updated_at = NOW(){extra}
-            WHERE id = $1::uuid AND status = ANY($2::text[])
+            WHERE id = $1::uuid AND status = ANY($2::text[]) AND ($4::int IS NULL OR jsonb_array_length(notes) = $4)
             """,
             task_id,
             list(from_statuses),
             to,
+            notes,
             *values,
         )
         return result.endswith(" 1")

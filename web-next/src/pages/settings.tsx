@@ -100,6 +100,11 @@ function Messages() {
           )}
         </Card>
       </Section>
+      <Section title="Check-ins" note="Jarvis does nothing until you say yes.">
+        <Card>
+          <SwitchRow label="Offer help with what it notices" hint="Once a day it looks at your new email, events and failed tasks, and offers help when it’s worth it. It also suggests routines for what you ask often." checked={s.check_ins} onChange={(check_ins) => save({ check_ins })} />
+        </Card>
+      </Section>
       <Section title="How Jarvis reaches you">
         <Card>
           <SettingRow label="Send messages to" hint={!telegram && <><Link to="/apps" className="font-medium text-link hover:underline">Connect Telegram</Link> to get them on your phone.</>}>{(id) => <Pick id={id} className="w-48" value={s.preferred_channel} onChange={(v) => { if (v === "telegram" && !telegram) return void toast.error("Telegram isn’t connected yet", { description: "Connect it in Apps, then choose it here." }); save({ preferred_channel: v as "web" | "telegram" }); }} options={[["web", "This app"], ["telegram", "Telegram"]]} />}</SettingRow>

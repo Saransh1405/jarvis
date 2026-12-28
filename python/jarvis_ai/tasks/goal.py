@@ -360,7 +360,7 @@ def unknown_links(result: str, goal: dict[str, Any], request: str) -> list[str]:
 def unopened_links(result: str, task: Task) -> list[str]:
     """Pages cited from a search preview alone. A preview often says something else than the page."""
     opened = {_same(str((s.arguments or {}).get("url") or "")) for s in task.steps if _opened(s)}
-    invented = unknown_links(result, task.goal, task.request)
+    invented = unknown_links(result, task.goal, task.words)
     # The app itself said it, and a private page can't be opened anyway.
     opened |= {_same(u) for u in task.goal.get("app_links", [])}
     return [u for u in links(result) if _same(u) not in opened and u not in invented]
@@ -390,7 +390,7 @@ def _old_page(goal: dict[str, Any], url: str) -> date | None:
 
 def _names(task: Task) -> list[str]:
     """What the request puts in quotes, such as a product's name."""
-    return [n for n in dict.fromkeys(_QUOTED.findall(task.request)) if len(_WORDS.findall(n)) >= 2][:5]
+    return [n for n in dict.fromkeys(_QUOTED.findall(task.words)) if len(_WORDS.findall(n)) >= 2][:5]
 
 
 def _unseen(task: Task) -> list[str]:
@@ -709,7 +709,7 @@ class GoalRun:
         return merge(judge(
             self._with_better_pages(goal, findings),
             opened=opened,
-            seen={_same(u) for u in [*goal["urls"], *links(task.request)]},
+            seen={_same(u) for u in [*goal["urls"], *links(task.words)]},
             published=goal["published"],
             days=set(goal["days"]),
             sources=self._sources(task),
@@ -911,7 +911,7 @@ class GoalRun:
             items = self._items(task, findings, ctx)
         left_out, limits = self._left_out(task, items), self._limits(goal, items)
         draft, short = self._report(task, answer, items)
-        invented = unknown_links(cited, goal, task.request)
+        invented = unknown_links(cited, goal, task.words)
         missing: list[str] = [f"This address never came up in your work, so remove it or find the real one: {u}" for u in invented[:5]]
         if strange := strange_numbers(f"{answer} {' '.join(' '.join([f['text'], *f.get('more', [])]) for f in findings)}", self._sources(task)):
             missing.append(f"These numbers are not in your notes, so correct or remove them: {', '.join(strange[:8])}")
@@ -1133,7 +1133,7 @@ class GoalRun:
     @staticmethod
     def _with_doubts(result: str, task: Task) -> str:
         parts = [result]
-        if invented := unknown_links(result, task.goal, task.request):
+        if invented := unknown_links(result, task.goal, task.words):
             parts.append(f"I couldn’t confirm these links, so check them first: {', '.join(invented[:10])}")
         if unopened := unopened_links(result, task):
             named = ", ".join(f"[{urlsplit(u).netloc.removeprefix('www.')}]({u})" for u in unopened[:10])

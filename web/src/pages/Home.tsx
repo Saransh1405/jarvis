@@ -1,34 +1,31 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { fetchConversations, fetchReminders, fetchSettings, fetchTasks, fetchTelegram, fetchUsage, askTitle, REPLY } from "../lib/api";
+import { fetchConversations, fetchReminders, fetchSettings, fetchSuggestions, fetchTasks, fetchTelegram, fetchUsage, askTitle, REPLY } from "../lib/api";
 import { compact, greeting, inr, when } from "../lib/format";
 import { useLoad } from "../lib/hooks";
+import SuggestionCard from "../components/SuggestionCard";
 import { Bar, ErrorNote, Loading } from "../components/ui";
 
 export const DEFAULT_BUDGET = 20000;
 
-const NOTICES = [
-  { id: "inbox", title: "412 promotional emails since November", text: "Want me to archive them? Nothing from people you’ve replied to.", yes: "Archive them", done: "Archived 412 emails. You can undo it from Gmail.", bg: "#e9eef8" },
-  { id: "contract", title: "Vendor contract due Monday", text: "Nisha mentioned it twice in #launch. Should I draft the renewal email?", yes: "Draft it", done: "Draft saved. I’ll show you before anything is sent.", bg: "#ffe7df" },
-];
-
 export default function Home() {
   const navigate = useNavigate();
   const [ask, setAsk] = useState("");
-  const [answers, setAnswers] = useState<Record<string, "yes" | "no">>({});
-  const notices = NOTICES.filter((n) => answers[n.id] !== "no");
+  const [gone, setGone] = useState<string[]>([]);
   const { data, error, loading, reload } = useLoad(async () => {
-    const [reminders, usage, chats, settings, telegram, waiting] = await Promise.all([
+    const [reminders, usage, chats, settings, telegram, waiting, offered] = await Promise.all([
       fetchReminders(),
       fetchUsage(7),
       fetchConversations(),
       fetchSettings(),
       fetchTelegram().catch(() => null),
       fetchTasks("waiting").catch(() => []),
+      fetchSuggestions().catch(() => []),
     ]);
-    return { reminders, usage, chats, settings, telegram, waiting };
+    return { reminders, usage, chats, settings, telegram, waiting, offered };
   });
   const waiting = data?.waiting ?? [];
+  const offers = (data?.offered ?? []).filter((s) => !gone.includes(s.id));
 
   function go(e: FormEvent) {
     e.preventDefault();
@@ -63,11 +60,10 @@ export default function Home() {
         <button className="btn go" type="submit">Ask</button>
       </form>
 
-      {(waiting.length > 0 || notices.length > 0) && (
+      {(waiting.length > 0 || offers.length > 0) && (
         <section className="mt">
           <div className="between" style={{ alignItems: "baseline", marginBottom: 12 }}>
-            <h2>Needs you, and things I noticed</h2>
-            {notices.length > 0 && <span className="preview-note" style={{ margin: 0 }}>“I noticed” is a preview, sample data</span>}
+            <h2>{waiting.length === 0 ? "Things I noticed" : offers.length === 0 ? "Needs you" : "Needs you, and things I noticed"}</h2>
           </div>
           <div className="grid">
             {waiting.map((t) => (
@@ -77,18 +73,7 @@ export default function Home() {
                 <p className="muted small">{t.title}</p>
               </Link>
             ))}
-            {notices.map((n) => (
-              <section key={n.id} className="card page" style={{ padding: 22, background: n.bg, boxShadow: "none", display: "flex", flexDirection: "column", gap: 10 }}>
-                <h3>{n.title}</h3>
-                <p className="small">{answers[n.id] ? n.done : n.text}</p>
-                {!answers[n.id] && (
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: "auto" }}>
-                    <button className="btn ink" onClick={() => setAnswers({ ...answers, [n.id]: "yes" })}>{n.yes}</button>
-                    <button className="btn quiet" onClick={() => setAnswers({ ...answers, [n.id]: "no" })}>Not now</button>
-                  </div>
-                )}
-              </section>
-            ))}
+            {offers.map((s) => <SuggestionCard key={s.id} s={s} onGone={() => setGone([...gone, s.id])} />)}
           </div>
         </section>
       )}

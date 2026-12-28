@@ -27,7 +27,11 @@ export type PendingAction = {
   arguments: Record<string, unknown>;
   /** How to ask, for tools of connected apps. */
   words?: AskWords | null;
+  /** The arguments whose text may be rewritten before saying yes. */
+  editable?: string[];
 };
+/** Texts the user rewrote, by argument. */
+export type Edits = Record<string, string>;
 export type AskWords = { title: string; yes: string; no: string; done: string; declined: string };
 
 export type StreamResult = { conversationId: string | null; message: string; pendingAction: PendingAction | null };
@@ -295,12 +299,12 @@ export async function streamChat(
 }
 
 /** always = also stop asking about this kind of action, for the bot that asked. */
-export const approveAction = (id: string, always = false) =>
+export const approveAction = (id: string, always = false, edits: Edits = {}) =>
   request<{ message: string; conversation_id: string; task_id?: string | null; bot_id?: string | null; pending_action?: PendingAction | null }>(
     "POST",
     `/api/v1/actions/${encodeURIComponent(id)}/approve`,
     "Couldn’t approve that.",
-    { always },
+    { always, edits },
   );
 export const rejectAction = (id: string) =>
   request<{ message?: string }>("POST", `/api/v1/actions/${encodeURIComponent(id)}/reject`, "Couldn’t cancel that.", {});
@@ -601,7 +605,9 @@ export type TaskItem = {
   tokens: number;
   cost_usd: number | null;
   steps: TaskStepItem[];
-  pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: AskWords | null } | null;
+  pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: AskWords | null; editable?: string[] } | null;
+  /** What the user added while it was going. read = the task has taken it in. */
+  notes?: { text: string; at: string; read: boolean }[];
   /** Open-ended tasks only: what finished means, and why it stopped early. */
   goal: { done_when: string[]; limit_inr: number; stopped: "budget" | "actions" | "stuck" | null } | null;
   /** Set while the task sleeps until one of these people emails back. */
@@ -633,6 +639,25 @@ export const cancelTask = (id: string) =>
   request<TaskItem>("POST", `/api/v1/tasks/${encodeURIComponent(id)}/cancel`, "Couldn’t stop the task.", {});
 export const retryTask = (id: string) =>
   request<TaskItem>("POST", `/api/v1/tasks/${encodeURIComponent(id)}/retry`, "Couldn’t restart the task.", {});
+
+/** Change or add something while the task is going. It reads this before its next step. */
+export const addTaskNote = (id: string, text: string) =>
+  request<TaskItem>("POST", `/api/v1/tasks/${encodeURIComponent(id)}/notes`, "Couldn’t change the task.", { text });
+
+// ---------- what Jarvis offers to do ----------
+
+/** Nothing happens until the user says yes. days and time are for a routine. */
+export type Suggestion = {
+  id: string; bot_id: string | null; topic: "email" | "calendar" | "tasks" | "routine"; title: string; text: string;
+  /** What a yes starts, word for word. */
+  request: string; days: number[] | null; time: string | null; created_at: string;
+};
+export const fetchSuggestions = () => request<Suggestion[]>("GET", "/api/v1/suggestions", "Couldn’t load what I noticed.");
+export const acceptSuggestion = (id: string) =>
+  request<{ task_id: string | null; skill_id: string | null }>("POST", `/api/v1/suggestions/${encodeURIComponent(id)}/accept`, "Couldn’t start that.", {});
+/** less = and offer nothing about this topic for a month. */
+export const dismissSuggestion = (id: string, less = false) =>
+  request<null>("POST", `/api/v1/suggestions/${encodeURIComponent(id)}/dismiss`, "Couldn’t dismiss that.", { less });
 
 /** Follow a task over SSE until it finishes or waits for you. Resolves when the stream ends. */
 export async function watchTask(id: string, onTask: (t: TaskItem) => void, signal: AbortSignal): Promise<void> {

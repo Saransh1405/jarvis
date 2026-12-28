@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from jarvis_ai.actions.edit import editable
 from jarvis_ai.apps.catalog import ask_words
 from jarvis_ai.browser.providers import BrowserError
 from jarvis_ai.browser.service import Browsers
@@ -46,7 +47,7 @@ async def _view(request: Request, user_id: str) -> dict:
     return {
         "set_up": True,
         **status,
-        "task": {"id": task.id, "title": task.title, "status": task.status, "bot_id": task.bot_id, "pending_action": ask and {**ask, "words": ask_words(ask["tool_name"])}}
+        "task": {"id": task.id, "title": task.title, "status": task.status, "bot_id": task.bot_id, "pending_action": ask and {**ask, "words": ask_words(ask["tool_name"]), "editable": editable(ask["tool_name"], ask["arguments"])}}
         if task is not None
         else None,
     }

@@ -8,10 +8,13 @@ from uuid import uuid4
 
 from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
 
-TASK_FIELDS = frozenset({"title", "result", "error", "sources", "started_at", "finished_at", "status", "check_at", "goal"})
+TASK_FIELDS = frozenset({"title", "result", "error", "sources", "started_at", "finished_at", "status", "check_at", "goal", "notes_read"})
 STEP_FIELDS = frozenset(
     {
         "status",
+        "model_tier",
+        "tool",
+        "arguments",
         "output",
         "calls",
         "input_tokens",
@@ -89,17 +92,32 @@ class InMemoryTasksStore:
         rows.sort(key=lambda t: t.created_at, reverse=True)
         return [copy.deepcopy(t) for t in rows[:limit]]
 
+    async def list_since(self, user_id: str, since: datetime, limit: int = 500) -> list[Task]:
+        """What the user started themselves, newest first."""
+        rows = await self.list_for_user(user_id, limit=len(self._tasks))
+        return [t for t in rows if t.source == "user" and t.created_at > since][:limit]
+
     async def reports(self, user_id: str, bot_id: str | None, limit: int = 30) -> list[Task]:
         done = await self.list_for_user(user_id, "done", len(self._tasks))
         rows = [t for t in done if t.bot_id == bot_id and t.goal is not None]
         return sorted(rows, key=lambda t: t.finished_at, reverse=True)[:limit]
 
+    async def add_note(self, user_id: str, task_id: str, note: dict[str, str], from_statuses: Iterable[str], most: int) -> bool:
+        """False when the task is over, or has as many notes as it may."""
+        task = self._tasks.get(task_id)
+        if task is None or task.user_id != user_id or task.status not in tuple(from_statuses) or len(task.notes) >= most:
+            return False
+        task.notes.append(dict(note))
+        task.updated_at = _now()
+        return True
+
     async def transition(
-        self, task_id: str, from_statuses: Iterable[str], to: str, **fields: Any
+        self, task_id: str, from_statuses: Iterable[str], to: str, *, notes: int | None = None, **fields: Any
     ) -> bool:
+        """notes = only while the user has added this many, so one that comes in at the last moment isn't lost."""
         check_fields(fields, TASK_FIELDS)
         task = self._tasks.get(task_id)
-        if task is None or task.status not in tuple(from_statuses):
+        if task is None or task.status not in tuple(from_statuses) or (notes is not None and len(task.notes) != notes):
             return False
         task.status = to
         for key, value in fields.items():

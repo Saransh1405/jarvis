@@ -60,6 +60,7 @@ class AppTool:
     done: str = ""  # what the user is told when a change went through
     key: str = ""  # where the answer has the short name people use for it, such as ENG-12, to report when it is done
     ask: Ask | None = None  # every tool that changes something has one
+    edit: tuple[str, ...] = ()  # texts the user may rewrite before saying yes
 
     @property
     def parameters(self) -> dict[str, Any]:
@@ -201,7 +202,7 @@ GITHUB = App(
                 "Add a comment to an issue or a pull request, under the user's name.",
                 {**_REPO, "number": _number("The issue's or pull request's number"), "body": _text("The comment, in Markdown")},
                 ("owner", "repo", "number", "body"), reads=False, rename={"number": "issue_number"}, done="Commented on GitHub",
-                ask=Ask("Post this comment on GitHub?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
+                edit=("body",), ask=Ask("Post this comment on GitHub?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
         AppTool("github_review", "pull_request_review_write", "Post a review on GitHub", "github_review",
                 "Post one finished review on a pull request, under the user's name.",
                 {**_REPO, "number": _number("The pull request's number"),
@@ -209,16 +210,16 @@ GITHUB = App(
                  "body": _text("The whole review, in Markdown, with file and line for each point")},
                 ("owner", "repo", "number", "verdict", "body"), reads=False, fixed={"method": "create"},
                 rename={"number": "pullNumber", "verdict": "event"}, done="Posted a review on GitHub",
-                ask=Ask("Post this review on GitHub?", "Post review", "Don’t post", "Review approved", "The review wasn’t posted")),
+                edit=("body",), ask=Ask("Post this review on GitHub?", "Post review", "Don’t post", "Review approved", "The review wasn’t posted")),
         AppTool("github_create_issue", "issue_write", "Create a GitHub issue", "github_issues", "Open a new issue, under the user's name.",
                 {**_REPO, **_ISSUE}, ("owner", "repo", "title"), reads=False, fixed={"method": "create"}, done="Created an issue on GitHub",
-                ask=Ask("Create this GitHub issue?", "Create issue", "Don’t create", "Issue approved", "No issue was created")),
+                edit=("title", "body"), ask=Ask("Create this GitHub issue?", "Create issue", "Don’t create", "Issue approved", "No issue was created")),
         AppTool("github_change_issue", "issue_write", "Change a GitHub issue", "github_issues",
                 "Edit, label, close or reopen an issue. Send only what changes. labels replaces all its labels.",
                 {**_REPO, "number": _number("The issue's number"), **_ISSUE, "state": _one_of("Close or reopen it", "open", "closed")},
                 ("owner", "repo", "number"), reads=False, fixed={"method": "update"}, rename={"number": "issue_number"},
                 done="Changed the issue on GitHub",
-                ask=Ask("Change this GitHub issue?", "Change issue", "Don’t change", "Change approved", "The issue wasn’t changed")),
+                edit=("title", "body"), ask=Ask("Change this GitHub issue?", "Change issue", "Don’t change", "Change approved", "The issue wasn’t changed")),
     ),
 )
 
@@ -282,24 +283,24 @@ NOTION = App(
                  "page_id": _text("The id of the page to put it under. Leave out for a private page")}, ("title", "content"), reads=False,
                 rename={"title": "pages.0.properties.title", "content": "pages.0.content", "page_id": "parent.page_id"},
                 about=(Named("page_id", "under", "notion-fetch", "id", "title"),), done="Created a page in Notion",
-                ask=Ask("Create this page in Notion?", "Create page", "Don’t create", "Page approved", "No page was created")),
+                edit=("title", "content"), ask=Ask("Create this page in Notion?", "Create page", "Don’t create", "Page approved", "No page was created")),
         AppTool("notion_add_row", "notion-create-pages", "Add to a Notion database", "notion_write", "Add one row to a database.",
                 {"data_source": _text("The data source's id, starting with collection://, from notion_read"), "values": _VALUES,
                  "content": _text("Text for the row's own page, in Markdown")}, ("data_source", "values"), reads=False,
                 rename={"data_source": "parent.data_source_id", "values": "pages.0.properties", "content": "pages.0.content"},
                 about=(Named("data_source", "database", "notion-fetch", "id", "title"),), done="Added a row in Notion",
-                ask=Ask("Add this to your Notion database?", "Add it", "Don’t add", "Row approved", "Nothing was added")),
+                edit=("content",), ask=Ask("Add this to your Notion database?", "Add it", "Don’t add", "Row approved", "Nothing was added")),
         AppTool("notion_add_text", "notion-update-page", "Add to a Notion page", "notion_write", "Add text at the end of a page.",
                 {"page_id": _PAGE_ID, "text": _text("What to add, in Markdown")}, ("page_id", "text"), reads=False,
                 fixed={"command": "insert_content"}, rename={"text": "content"}, about=(_PAGE,), done="Added to the page in Notion",
-                ask=Ask("Add this to your Notion page?", "Add it", "Don’t add", "Text approved", "Nothing was added")),
+                edit=("text",), ask=Ask("Add this to your Notion page?", "Add it", "Don’t add", "Text approved", "Nothing was added")),
         AppTool("notion_edit_page", "notion-update-page", "Edit a Notion page", "notion_write",
                 "Replace one piece of a page's text.",
                 {"page_id": _PAGE_ID, "old_text": _text("The text to replace, copied exactly. It must be on the page only once"),
                  "new_text": _text("What to put there, in Markdown")}, ("page_id", "old_text", "new_text"), reads=False,
                 fixed={"command": "update_content"},
                 rename={"old_text": "content_updates.0.old_str", "new_text": "content_updates.0.new_str"}, about=(_PAGE,), done="Edited the page in Notion",
-                ask=Ask("Edit this Notion page?", "Edit page", "Don’t edit", "Edit approved", "The page wasn’t changed")),
+                edit=("new_text",), ask=Ask("Edit this Notion page?", "Edit page", "Don’t edit", "Edit approved", "The page wasn’t changed")),
         AppTool("notion_set_values", "notion-update-page", "Change Notion properties", "notion_write",
                 "Change a page's title or a row's properties, such as its status. Send only what changes.",
                 {"page_id": _PAGE_ID, "values": _VALUES}, ("page_id", "values"), reads=False, fixed={"command": "update_properties"},
@@ -308,7 +309,7 @@ NOTION = App(
         AppTool("notion_comment", "notion-create-comment", "Comment in Notion", "notion_comment", "Comment on a page, under the user's name.",
                 {"page_id": _PAGE_ID, "text": _text("The comment")}, ("page_id", "text"), reads=False,
                 rename={"text": "rich_text.0.text.content"}, about=(_PAGE,), done="Commented in Notion",
-                ask=Ask("Post this comment in Notion?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
+                edit=("text",), ask=Ask("Post this comment in Notion?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
     ),
 )
 
@@ -389,17 +390,17 @@ LINEAR = App(
         AppTool("linear_create_issue", "CreateIssue", "Create a Linear issue", "linear_issues", "Create an issue.",
                 {"title": _text("Title"), "team_id": _text("The team's id"), **_ISSUE_PARTS}, ("title", "team_id"), reads=False,
                 rename=_ISSUE_NAMES, about=_LINEAR_NAMES, done="Created the issue in Linear", key="issue.identifier",
-                ask=Ask("Create this issue in Linear?", "Create issue", "Don’t create", "Issue approved", "No issue was created")),
+                edit=("title", "description"), ask=Ask("Create this issue in Linear?", "Create issue", "Don’t create", "Issue approved", "No issue was created")),
         AppTool("linear_change_issue", "UpdateIssue", "Change a Linear issue", "linear_issues",
                 "Change an issue. Send only what changes. A new description replaces all of the old one.",
                 {"issue": _KEY, "title": _text("New title"), **_ISSUE_PARTS}, ("issue",), reads=False,
                 rename={"issue": "issue.id", **{k: v for k, v in _ISSUE_NAMES.items() if k != "team_id"}}, about=(_LINEAR_ISSUE, *_LINEAR_NAMES[1:]),
                 done="Changed the issue in Linear", key="issue.identifier",
-                ask=Ask("Change this issue in Linear?", "Change issue", "Don’t change", "Change approved", "The issue wasn’t changed")),
+                edit=("title", "description"), ask=Ask("Change this issue in Linear?", "Change issue", "Don’t change", "Change approved", "The issue wasn’t changed")),
         AppTool("linear_comment", "PostComment", "Comment in Linear", "linear_comment", "Comment on an issue, under the user's name.",
                 {"issue": _KEY, "text": _text("The comment, in Markdown")}, ("issue", "text"), reads=False, fixed={"target.type": "Issue"},
                 rename={"issue": "target.id", "text": "body"}, about=(_LINEAR_ISSUE,), done="Commented in Linear",
-                ask=Ask("Post this comment in Linear?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
+                edit=("text",), ask=Ask("Post this comment in Linear?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
     ),
 )
 

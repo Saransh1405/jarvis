@@ -8,10 +8,10 @@ export type PlanId = api.Plan["id"];
 /** The main bot is always MAIN here. On the server its chats, tasks and memories have no bot id. */
 export type Bot = api.Bot;
 
-export type PendingAction = { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: api.AskWords | null };
+export type PendingAction = { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: api.AskWords | null; editable?: string[] };
 export type StepStatus = api.TaskStepItem["status"];
 export type TaskStep = { id: string; name: string; status: StepStatus; cost_inr: number };
-export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "goal" | "watching" | "created_at" | "updated_at"> & {
+export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "goal" | "watching" | "notes" | "created_at" | "updated_at"> & {
   bot_id: string; routine_id: string | null; scheduled: boolean; input?: string | null; steps: TaskStep[]; pending_action: PendingAction | null; cost_inr: number;
 };
 
@@ -49,19 +49,21 @@ export type Connection = AppInfo & {
   read_only?: boolean;
 };
 
+export type Suggestion = Omit<api.Suggestion, "bot_id"> & { bot_id: string };
+
 export type Settings = {
   name: string; email: string; timezone: string; preferred_channel: "web" | "telegram";
   brief_enabled: boolean; brief_time: string; brief_sections: api.BriefSections;
-  quiet_enabled: boolean; quiet_start: string; quiet_end: string; daily_budget_inr: number; shortcuts: boolean;
+  check_ins: boolean; quiet_enabled: boolean; quiet_start: string; quiet_end: string; daily_budget_inr: number; shortcuts: boolean;
 };
 
 /** Each of these is one answer from the gateway, loaded when a screen needs it. */
-export type Resource = "settings" | "bots" | "tasks" | "routines" | "chats" | "memories" | "reminders" | "notices" | "connections" | "models" | "billing" | "usage" | "browser";
+export type Resource = "settings" | "bots" | "tasks" | "routines" | "chats" | "memories" | "reminders" | "notices" | "connections" | "models" | "billing" | "usage" | "browser" | "suggestions";
 export type Load = { ready: boolean; error: string };
 
 export type State = {
   loads: Partial<Record<Resource, Load>>;
   settings: Settings; flags: Record<string, unknown>; bots: Bot[]; tasks: Task[]; routines: Routine[]; chats: Chat[]; memories: Memory[];
   findings: Record<string, api.Finding[]>; reminders: Reminder[]; notices: Notice[]; notices_seen: string; connections: Connection[];
-  models: api.ModelKeys; billing: api.Billing | null; usage: api.UsageSummary | null; browser: api.BrowserStatus | null;
+  suggestions: Suggestion[]; models: api.ModelKeys; billing: api.Billing | null; usage: api.UsageSummary | null; browser: api.BrowserStatus | null;
 };

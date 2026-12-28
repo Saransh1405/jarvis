@@ -27,6 +27,15 @@ jobs:
 
   python:
     runs-on: ubuntu-latest
+    services:
+      postgres: # empty, for the tests that check the real SQL; the same version as production
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 20
+    env:
+      JARVIS_TEST_DATABASE_URL: postgresql://postgres:test@127.0.0.1:5432/postgres
     defaults:
       run:
         working-directory: python

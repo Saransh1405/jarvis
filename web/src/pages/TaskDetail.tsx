@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import TaskAsk from "../components/TaskAsk";
+import TaskNotes from "../components/TaskNotes";
 import { Bar, Chip, ErrorNote, Loading, Report, Toast } from "../components/ui";
 import {
   cancelTask,
@@ -196,6 +197,7 @@ export default function TaskDetail() {
               </ol>
             )}
           </section>
+          <TaskNotes task={t} onChange={setData} onProblem={(e) => (e instanceof UnauthorizedError ? signOut() : show(e instanceof Error ? e.message : "That didn’t work."))} />
         </div>
 
         <aside style={{ flex: "1 1 320px", display: "flex", flexDirection: "column", gap: 24, minWidth: 0 }}>

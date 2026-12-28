@@ -7,6 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 
+from jarvis_ai.actions.edit import with_edits
 from jarvis_ai.bots import BotUnavailable
 from jarvis_ai.policy.rules import always_problem
 from jarvis_ai.tasks.models import ACTIVE_STATUSES, StepSpec, Task
@@ -16,6 +17,7 @@ from jarvis_ai.tasks.runner import TaskRunner
 logger = logging.getLogger(__name__)
 
 TASK_JOB_KIND = "task_run"
+MAX_NOTES = 10  # each can mean one more step
 
 Dispatch = Callable[[Task], Awaitable[None]]
 
@@ -124,6 +126,17 @@ class TaskService:
         await self._runner.tidy_browser(user_id, task_id)
         return await self._require(user_id, task_id)
 
+    async def add_note(self, user_id: str, task_id: str, text: str) -> Task:
+        """Something the user wants to change or add while the task is going. The runner reads it before the next step."""
+        task = await self._require(user_id, task_id)
+        note = {"text": text.strip(), "at": _now().isoformat()}
+        if not await self.store.add_note(user_id, task.id, note, ACTIVE_STATUSES, MAX_NOTES):
+            task = await self._require(user_id, task_id)
+            if task.status in ACTIVE_STATUSES:
+                raise TaskConflict(f"You’ve changed this task {MAX_NOTES} times, which is the most it can take. Stop it and start again with all of it.")
+            raise TaskConflict("This task has already ended, so it can’t be changed. Start a new one instead.")
+        return await self._require(user_id, task_id)
+
     async def retry(self, user_id: str, task_id: str) -> Task:
         task = await self._require(user_id, task_id)
         if task.status != "failed":
@@ -139,8 +152,11 @@ class TaskService:
         await self._dispatch(task)
         return task
 
-    async def approve_action(self, action_id: str, user_id: str, *, always: bool = False) -> dict | None:
-        """Approve a task's waiting step. always = and stop asking about this kind of action. Returns None when the action is not a task's."""
+    async def approve_action(
+        self, action_id: str, user_id: str, *, always: bool = False, edits: dict[str, str] | None = None
+    ) -> dict | None:
+        """Approve a task's waiting step. always = and stop asking about this kind of action. edits = texts the user rewrote.
+        Returns None when the action is not a task's. Raises EditError or TaskConflict."""
         record = await self._task_action(action_id, user_id)
         if record is None:
             return None
@@ -148,6 +164,7 @@ class TaskService:
             raise TaskConflict(f"action already {record.status}")
         if always and (problem := always_problem(record.tool_name)):
             raise TaskConflict(problem)
+        record, note = with_edits(record, edits)
         task = await self.store.get(user_id, record.task_id)
         if task is not None:
             try:
@@ -161,7 +178,7 @@ class TaskService:
                 await self._bots.always_allow(user_id, task.bot_id, record.tool_name)
             if self._runner.is_interactive(record.tool_name):
                 return await self._hand_over(record)
-            outcome = await self._runner.resume_after_approval(record)
+            outcome = await self._runner.resume_after_approval(record, note)
         except LookupError as exc:
             await self._pending.set_status(action_id, user_id, "expired", only_if="executing")
             raise TaskConflict(str(exc)) from exc

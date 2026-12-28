@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { answerInChat, botOf, loadMessages, MAIN, movedTo, retryMessage, sendMessage, stopAnswer, useAnswering, useStore } from "@/data/store";
 import type { Bot, Chat as ChatT, Message, Resource } from "@/data/types";
-import { HAND_OVER } from "@/lib/api";
+import { HAND_OVER, type Edits } from "@/lib/api";
 import { ago, daysFromToday, text } from "@/lib/format";
 import { useScreen, useTitle } from "@/lib/screen";
 import { ListSkeleton, LoadError } from "@/components/app/page";
@@ -63,9 +63,9 @@ function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   if (m.role === "user") return <li className="flex justify-end"><p className="max-w-[min(34rem,86%)] rounded-xl rounded-br-xs bg-bubble text-bubble-foreground px-4 py-2.5 text-base whitespace-pre-wrap [overflow-wrap:anywhere]"><span className="sr-only">You: </span>{m.content}</p></li>;
-  const answer = async (yes: boolean, always = false) => {
+  const answer = async (yes: boolean, always = false, edits: Edits = {}) => {
     setBusy(true);
-    const ok = await answerInChat(chat.id, m, yes, always);
+    const ok = await answerInChat(chat.id, m, yes, always, edits);
     setBusy(false);
     if (ok && always) toast.success(`${bot.name} won’t ask about this again`);
   };
@@ -87,7 +87,7 @@ function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot
         ) : (
           <div className="mt-4 rounded-2xl bg-attention-soft p-3">
             <h3 className="px-2 pt-0.5 pb-3 text-base font-semibold">{askWords(m.pending).title}</h3>
-            <AskCard action={m.pending} busy={busy} botName={bot.name} onYes={(always) => (m.pending!.tool_name === HAND_OVER ? navigate("/browser") : void answer(true, always))} onNo={() => void answer(false)} />
+            <AskCard action={m.pending} busy={busy} botName={bot.name} onYes={(always, edits) => (m.pending!.tool_name === HAND_OVER ? navigate("/browser") : void answer(true, always, edits))} onNo={() => void answer(false)} />
           </div>
         ))}
         {!m.error && !live && <div className="mt-1.5 -ml-1.5 flex items-center gap-1 text-xs text-muted-foreground"><CopyButton text={m.content} />{m.at && ago(m.at)}</div>}

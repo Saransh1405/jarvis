@@ -66,6 +66,8 @@ from jarvis_ai.web import WEB_PROMPT
 logger = logging.getLogger(__name__)
 
 PRIOR_OUTPUT_LIMIT = 2000
+CHANGED_OUTPUT_LIMIT = 12_000  # a result that has to be written again with a change must be there in full
+CHANGE_STEP = "Work in what you added"
 BROWSER_TURNS = 30  # one website form can take twenty looks, presses and fields
 PLAN_STEP_NAME = "Plan the work"
 
@@ -178,7 +180,7 @@ def _not_asked(task: Task) -> set[str]:
     """Tools a run of a skill has no use for. Small models take "every day" for a new skill and "write down" for a note."""
     if task.skill_id is None:
         return set()
-    if _NOTE.search(task.request):
+    if _NOTE.search(task.words):
         return {"save_skill"}
     # With something that started it, they look for it in the notes instead of reading it.
     return {"save_skill", "save_note", *(["get_note"] if task.input else [])}
@@ -279,11 +281,11 @@ class TaskRunner:
         tool = self._registry.get(tool_name)
         return tool is not None and tool.interactive
 
-    async def resume_after_approval(self, record: PendingActionRecord) -> StepOutcome:
-        """Run the approved call for the waiting step. The caller re-queues the task if done."""
+    async def resume_after_approval(self, record: PendingActionRecord, note: str = "") -> StepOutcome:
+        """Run the approved call for the waiting step. The caller re-queues the task if done. note = for the model, such as what the user rewrote."""
         task, step = await self._waiting_step(record)
         bot = await self._bots.resolve(task.user_id, task.bot_id) if self._bots is not None else MAIN
-        outcome = await self._run_approved(task, step, record, bot)
+        outcome = await self._run_approved(task, step, record, bot, note)
         if outcome.status == "failed":
             await self._store.transition(
                 task.id, ("waiting",), "failed", error=outcome.output, finished_at=_now()
@@ -306,7 +308,7 @@ class TaskRunner:
             return outcome
         return await self._run_approved(task, step, record, bot)
 
-    async def _run_approved(self, task: Task, step: TaskStep, record: PendingActionRecord, bot: Bot) -> StepOutcome:
+    async def _run_approved(self, task: Task, step: TaskStep, record: PendingActionRecord, bot: Bot, note: str = "") -> StepOutcome:
         ctx = await self._tool_context(task, bot)
         with usage_scope("task_step", user_id=task.user_id, task_id=task.id, conversation_id=None, bot_id=bot.scope), usage_tally() as tally:
             try:
@@ -320,7 +322,7 @@ class TaskRunner:
                     if problem and task.goal is None:
                         outcome = StepOutcome("failed", problem, tools_used=[record.tool_name])
                     else:  # an open-ended task reads the problem and finds another way
-                        outcome = StepOutcome("done", output, tools_used=[record.tool_name])
+                        outcome = StepOutcome("done", output if task.goal is None else output + note, tools_used=[record.tool_name])
                 else:
                     result = await resume_agent_after_approval(
                         await llm_for(self._model_keys, task.user_id, self._step_llm),
@@ -332,6 +334,7 @@ class TaskRunner:
                         policy=self._policy,
                         pending_store=TaskActions(self._pending, task.id),
                         tool_logger=self._tool_logger,
+                        note=note,
                     )
                     outcome = self._agent_outcome(result)
             except Exception as exc:
@@ -379,14 +382,14 @@ class TaskRunner:
             if not await self._store.transition(task_id, ("queued",), "running", started_at=started):
                 return False
         if not task.steps:
-            first = deterministic_plan(task.request, self._registry)
+            first = None if task.notes else deterministic_plan(task.request, self._registry)
             await self._store.add_steps(
                 task_id,
                 first.steps if first else [StepSpec(name=PLAN_STEP_NAME, model_tier="big")],
             )
 
         if self._web is not None:
-            self._web.allow(user_id, task.request, ours(task.input or ""))
+            self._web.allow(user_id, task.words, ours(task.input or ""))
         while True:
             task = await self._store.get(user_id, task_id)
             if task is None or task.status != "running":
@@ -396,9 +399,14 @@ class TaskRunner:
                 if (paused.ask or {}).get("tool_name") == WAIT_TOOL:
                     return await self._store.transition(task_id, ("running",), "watching", check_at=_now() + FIRST_CHECK)
                 return await self._store.transition(task_id, ("running",), "waiting")
+            if task.has_news:
+                await self._take_in(task)
+                continue
             step = next((s for s in task.steps if s.status in ("pending", "running")), None)
             if step is None and (task.goal is None or task.goal["result"]):
-                return await self._finish(task)
+                if await self._finish(task):
+                    return True
+                continue  # stopped by the user, or they added something just now
             try:  # checked before every step, so a pause or the spending limit stops a long task
                 bot = await self._bots.ready(user_id, task.bot_id) if self._bots is not None else MAIN
             except (BotUnavailable, LookupError) as exc:
@@ -450,10 +458,23 @@ class TaskRunner:
         await self._save_step(task, step, outcome, tally)
         return outcome
 
+    async def _take_in(self, task: Task) -> None:
+        """The user added something. What was planned before must not simply go ahead."""
+        for step in task.steps:
+            if step.status == "pending" and step.tool:  # its arguments were filled in without it
+                await self._store.update_step(step.id, model_tier="small", tool=None, arguments=None)
+        if task.goal is not None:
+            task.goal["done_when"] += [f"What the user added is done: {n['text']}" for n in task.notes[task.notes_read:]]
+            task.goal["result"] = task.goal["stopped"] = None
+            await self._store.update(task.id, goal=task.goal)
+        elif not any(s.status in ("pending", "running") for s in task.steps):
+            await self._store.add_steps(task.id, [StepSpec(name=CHANGE_STEP, model_tier="small")])
+        await self._store.update(task.id, notes_read=len(task.notes))
+
     async def _finish(self, task: Task) -> bool:
         outputs = [s.output for s in task.steps if s.status == "done" and s.output and s.model_tier != "big"]
         result = (task.goal or {}).get("result") or (outputs[-1] if outputs else "Done.")
-        return await self._store.transition(task.id, ("running",), "done", result=result, finished_at=_now())
+        return await self._store.transition(task.id, ("running",), "done", notes=len(task.notes), result=result, finished_at=_now())
 
     # ---------- step kinds ----------
 
@@ -461,14 +482,14 @@ class TaskRunner:
         llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
         about = await self._about(task, ctx)
-        prompt = plan_prompt(f"{task.request}\n\n{STARTED}" if task.input else task.request, self._registry, now, never(ctx.rules) | ctx.hidden, about)
+        prompt = plan_prompt(f"{task.asked}\n\n{STARTED}" if task.input else task.asked, self._registry, now, never(ctx.rules) | ctx.hidden, about)
         system = "\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot, on_task=True)]))
-        website = ctx.browser is not None and "://" in task.request
+        website = ctx.browser is not None and "://" in task.words
         plan = parse_plan(await patiently(lambda: llm.complete(prompt, system=system)), self._registry, website)
-        if bot.job and drifted(plan, task.request, bot.job):
+        if bot.job and drifted(plan, task.words, bot.job):
             system = "\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot, job=False)]))
             plan = parse_plan(await patiently(lambda: llm.complete(prompt, system=system)), self._registry, website)
-        given = task.input is not None and not looks_further(task.request)  # everything it needs has arrived
+        given = task.input is not None and not looks_further(task.words)  # everything it needs has arrived
         if is_research(plan) and not given:
             again = f"{prompt}\n\n{RESEARCH_AGAIN}"
             title, plan = plan.title, parse_plan(await patiently(lambda: llm.complete(again, system=system)), self._registry, website)
@@ -479,15 +500,15 @@ class TaskRunner:
             await self._store.update(task.id, title=plan.title)
         if plan.done_when and not given:
             # A scheduled report tells what changed. A question gets the whole answer, whatever was told before.
-            repeated = task.source == "routine" or (task.source != "try" and only_new(task.request))
+            repeated = task.source == "routine" or (task.source != "try" and only_new(task.words))
             known, last = await self._goals.known(task, ctx.timezone) if repeated else ([], "")
             today = datetime.now(resolve_zone(ctx.timezone)).date()
-            named = start.isoformat() if (start := period_start(task.request, today)) else ""
-            goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or named or (plan.since if is_news(task.request) else ""),
-                            asked_for(task.request, plan.at_least), named_in(task.request, plan.subjects))
+            named = start.isoformat() if (start := period_start(task.words, today)) else ""
+            goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or named or (plan.since if is_news(task.words) else ""),
+                            asked_for(task.words, plan.at_least), named_in(task.words, plan.subjects))
             goal["about"] = about
             goal["urls"] += links(task.input or "")
-            goal["money"] = list(home(task.request, ctx.timezone))
+            goal["money"] = list(home(task.words, ctx.timezone))
             await self._store.update(task.id, goal=goal)
             return StepOutcome("done", "Set the goal.")
         steps = with_answer(plan.steps)
@@ -551,7 +572,7 @@ class TaskRunner:
 
         result = await work()
         untouched = not result.tools_used and result.pending_action is None and not task.sources
-        if ctx.browser is not None and "://" in task.request and untouched:
+        if ctx.browser is not None and "://" in task.words and untouched:
             # Models sometimes describe a filled-in form they never opened.
             messages.append({"role": "user", "content": NOT_OPENED})
             result = await work()
@@ -617,7 +638,7 @@ class TaskRunner:
     @staticmethod
     async def _about(task: Task, ctx: ToolContext) -> str:
         try:
-            return await memory_block(ctx.memory, task.user_id, task.request)
+            return await memory_block(ctx.memory, task.user_id, task.words)
         except Exception:  # the task can still be done without it
             logger.exception("could not load memories for task %s", task.id)
             return ""
@@ -626,7 +647,7 @@ class TaskRunner:
         work = [s for s in task.steps if s.model_tier != "big"]
         plan = "\n".join(f"{i + 1}. {s.name}" for i, s in enumerate(work))
         done = "\n\n".join(
-            f"Step {i + 1} ({s.name}):\n{(s.output or '')[:PRIOR_OUTPUT_LIMIT]}"
+            f"Step {i + 1} ({s.name}):\n{(s.output or '')[:CHANGED_OUTPUT_LIMIT if task.notes else PRIOR_OUTPUT_LIMIT]}"
             for i, s in enumerate(work)
             if s.status == "done"
         )
@@ -663,6 +684,11 @@ class TaskRunner:
         text = "Do the whole task now." if _whole(work) else f"Do step {number}: {step.name}"
         if task.input:
             text += "\nWhat started this task is in the task above, in full. Work from that, and don’t look for it with a tool."
+        if task.notes:
+            text += (
+                "\nThe user added something after the task began; it is at the end of the task above. Follow it here. If it makes this step "
+                "pointless, leave the step out and say so in one line. Never send or change again what an earlier step already did, unless they ask for that."
+            )
         if _whole(work):
             text += (
                 "\nDo only what the task asks for. Never set a reminder, save, send or change anything unless the task says to."
@@ -743,7 +769,7 @@ class TaskRunner:
             hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task) | (mine.hidden if mine else frozenset()),
             browser=browser,
             task_id=task.id,
-            task_text=task.request,
+            task_text=task.words,
             check=lambda: self._check(user_id, task.id, bot),
         )
 

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, computed_field
 
+from jarvis_ai.actions.edit import editable
 from jarvis_ai.apps.catalog import ask_words
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import BotUnavailable
@@ -55,6 +56,20 @@ class TaskAsk(BaseModel):
     def words(self) -> dict[str, str] | None:
         return ask_words(self.tool_name)
 
+    @computed_field  # the arguments whose text the user may rewrite
+    def editable(self) -> list[str]:
+        return editable(self.tool_name, self.arguments)
+
+
+class NoteIn(BaseModel):
+    text: str = Field(..., min_length=1, max_length=1000, pattern=r"\S")
+
+
+class NoteOut(BaseModel):
+    text: str
+    at: str
+    read: bool  # the task has taken it in
+
 
 class Watching(BaseModel):
     senders: list[str]
@@ -85,6 +100,7 @@ class TaskOut(BaseModel):
     pending_action: TaskAsk | None = None
     goal: GoalOut | None = None  # open-ended tasks only
     watching: Watching | None = None  # whose email it is waiting for
+    notes: list[NoteOut] = []  # what the user added while it was going
     created_at: str
     updated_at: str
     started_at: str | None = None
@@ -141,6 +157,7 @@ def task_out(task: Task) -> TaskOut:
         steps=[_step_out(s) for s in task.steps],
         pending_action=ask,
         watching=watching,
+        notes=[NoteOut(**n, read=i < task.notes_read) for i, n in enumerate(task.notes)],
         goal=GoalOut(**{k: task.goal[k] for k in GoalOut.model_fields}) if task.goal else None,
         created_at=_iso(task.created_at) or "",
         updated_at=_iso(task.updated_at) or "",
@@ -220,6 +237,23 @@ async def cancel_task(
     user_id = _user(request, x_user_id)
     try:
         return task_out(await _service(request).cancel(user_id, task_id))
+    except LookupError:
+        raise HTTPException(status_code=404, detail="task not found") from None
+    except TaskConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.post("/api/v1/tasks/{task_id}/notes", response_model=TaskOut)
+async def add_note(
+    task_id: str,
+    body: NoteIn,
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+) -> TaskOut:
+    """Change or add something while the task is going."""
+    user_id = _user(request, x_user_id)
+    try:
+        return task_out(await _service(request).add_note(user_id, task_id, body.text))
     except LookupError:
         raise HTTPException(status_code=404, detail="task not found") from None
     except TaskConflict as exc:
