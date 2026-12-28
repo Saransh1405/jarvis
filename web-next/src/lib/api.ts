@@ -521,8 +521,8 @@ export type PageTrigger = { kind: "page"; url: string; watch: "new" | "price" | 
 export type WebhookTrigger = { kind: "webhook" };
 /** An issue in Linear is made, is assigned to the user, or reaches `status`. team = its name or key. words = any of them in the title. */
 export type LinearTrigger = { kind: "linear"; watch: "new" | "assigned" | "status"; status: string; team: string; words: string[] };
-/** Something new is in a Notion database, or a Notion page changes. */
-export type NotionTrigger = { kind: "notion"; watch: "new" | "change"; url: string };
+/** Something new is in a Notion database, a Notion page changes, or someone comments on one. */
+export type NotionTrigger = { kind: "notion"; watch: "new" | "change" | "comment"; url: string };
 export type Trigger = EmailTrigger | PageTrigger | WebhookTrigger | LinearTrigger | NotionTrigger;
 export type Skill = {
   id: string;

@@ -1,7 +1,8 @@
-"""Start a routine when something new is in a Notion database, or when a Notion page changes."""
+"""Start a routine when something new is in a Notion database, when a Notion page changes, or when someone comments on one."""
 
 import json
 import re
+from html import unescape
 from datetime import datetime, timedelta, timezone
 from hashlib import blake2b
 from itertools import takewhile
@@ -11,16 +12,21 @@ from uuid import UUID
 
 from jarvis_ai.apps.catalog import NOTION
 from jarvis_ai.tools.outside import outside_text
-from jarvis_ai.triggers.app import AppSource, cut, moment, own
+from jarvis_ai.triggers.app import CLOSE, AppSource, cut, moment, own
 from jarvis_ai.triggers.base import Event, Found, TriggerError
 
-WATCH = ("new", "change")
+WATCH = ("new", "change", "comment")
 MAX_URL = 500
 MAX_LINES = 5000
 PAGE, PAGES = 100, 10  # of rows
 SETTLED = timedelta(seconds=90)  # without an edit, so a routine doesn't start on half a sentence
+THREADS = 20  # that Notion leaves out of a long answer, each fetched by itself
 SHOWN_NEW, SHOWN_OLD = 5000, 3000  # characters the bot is shown
 _ID = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f])")
+_TAG = r'\b((?:[^>"]|"[^"]*")*)>'
+_THREAD = re.compile(rf"<discussion{_TAG}(.*?)</discussion>", re.DOTALL)
+_COMMENT = re.compile(rf"<comment{_TAG}(.*?)</comment>", re.DOTALL)
+_LEFT_OUT = re.compile(rf"<omitted-discussion{_TAG}")
 _HOSTS = ("notion.so", "notion.com", "notion.site")
 
 
@@ -45,7 +51,7 @@ def _url(raw: Any, watch: str) -> str:
     if not ok or len(url) > MAX_URL or re.search(r"\s", url) or not _id(parts.path):
         raise TriggerError("That isn’t a link to a page or database in Notion. In Notion, open it, press Share and then Copy link.")
     query = parse_qs(parts.query)
-    if watch == "change" and (page := _id(query.get("p", [""])[0])):  # a page opened on top of its database
+    if watch != "new" and (page := _id(query.get("p", [""])[0])):  # a page opened on top of its database
         return f"https://{host}/{page}"
     view = _id(query.get("v", [""])[0]) if watch == "new" else ""
     return f"https://{host}{parts.path}" + (f"?v={view}" if view else "")
@@ -62,7 +68,7 @@ def tidy(raw: dict[str, Any]) -> dict[str, Any]:
     """Raises TriggerError."""
     watch = raw.get("watch") or "new"
     if watch not in WATCH:
-        raise TriggerError("Notion can start a routine with something new in a database, or with a change on a page.")
+        raise TriggerError("Notion can start a routine with something new in a database, a change on a page, or a comment on one.")
     return {"kind": "notion", "watch": watch, "url": _url(raw.get("url"), watch)}
 
 
@@ -82,6 +88,8 @@ def describe(trigger: dict[str, Any]) -> str:
     name = f"“{name}”" if (name := _name(trigger["url"])) else ""
     if trigger["watch"] == "change":
         return f"when {name or 'a page'} changes in Notion"
+    if trigger["watch"] == "comment":
+        return f"when someone comments on {name or 'a page'} in Notion"
     return f"when something new is in {name or 'a database'} in Notion"
 
 
@@ -109,6 +117,22 @@ def _mark(line: str) -> str:
     return blake2b(line.encode("utf-8", "replace"), digest_size=6).hexdigest()
 
 
+def _value(tag: str, name: str) -> str:
+    found = re.search(rf'(?<![\w-]){name}="([^"]*)"', tag)
+    return unescape(found[1]) if found else ""
+
+
+def _threads(text: str) -> list[list[dict[str, Any]]]:
+    """The comments of each thread, the oldest first."""
+    return [
+        [
+            {"id": _id(_value(tag, "id")), "at": moment(_value(tag, "datetime")), "mine": _value(tag, "by-you") == "true", "text": unescape(re.sub(r"<[^>]*>", " ", said)).strip()}
+            for tag, said in _COMMENT.findall(thread)
+        ]
+        for _, thread in _THREAD.findall(text)
+    ]
+
+
 def _title(page: dict[str, Any]) -> str:
     return " ".join(str(page.get("title") or "").split())[:200] or "Untitled"
 
@@ -122,9 +146,14 @@ class NotionSource(AppSource):
     async def start(self, user_id: str, trigger: dict[str, Any]) -> dict[str, Any]:
         page = await self._fetch(user_id, trigger["url"])
         views = [_id(v) for v in re.findall(r"view://([0-9a-fA-F-]{32,36})", str(page.get("text") or ""))]
-        if trigger["watch"] == "change":
+        if trigger["watch"] != "new":
             if (page.get("metadata") or {}).get("type", "page") != "page":
                 raise TriggerError("That link is a database, not a page. Choose to start when something new is in it.")
+            if trigger["watch"] == "comment":
+                threads, whole = await self._comments(user_id, trigger["url"])
+                if not whole:
+                    raise TriggerError("That page has too many open comments to follow. Resolve the ones that are done, then try again.")
+                return {"seen": [c["id"] for thread in threads for c in thread]}
             return self._page_state(page) | {"n": 0}
         if not views:
             raise TriggerError("That link is a page, not a database. Choose to start when the page changes, or copy the link of the database itself.")
@@ -146,6 +175,8 @@ class NotionSource(AppSource):
         ours = await self._own(user_id, since)
         if trigger["watch"] == "change":
             return await self._changed(user_id, trigger, since, state, ours)
+        if trigger["watch"] == "comment":
+            return await self._commented(user_id, trigger, since, state, ours)
         rows, whole = await self._rows(user_id, state["view"])
         seen = set(state["seen"])
         # When not all fit, an old one may come back into view, below the others.
@@ -179,6 +210,41 @@ class NotionSource(AppSource):
         key = f"page:{since.timestamp():.0f}:{after['n']}"
         return Found(match=[key], events={key: event}, state=after)
 
+    async def _commented(
+        self, user_id: str, trigger: dict[str, Any], since: datetime, state: dict[str, Any], ours: dict[str, list[datetime]]
+    ) -> Found:
+        threads, _ = await self._comments(user_id, trigger["url"])
+        every = [c for thread in threads for c in thread]
+        # Notion says when Jarvis changed the page. A comment of the user's from that moment is Jarvis's, unless Jarvis's own is known.
+        times = [t for t in ours.get(_id(urlsplit(trigger["url"]).path), []) if not any(c["id"] in ours and c["at"] and own([t], c["at"]) for c in every)]
+        seen, new = set(state["seen"]), []
+        for thread in threads:
+            for n, c in enumerate(thread):
+                # An old one can come back, when its thread is opened again.
+                if c["id"] in seen or c["at"] is None or c["at"] < since - CLOSE or c["id"] in ours or (c["mine"] and own(times, c["at"])):
+                    continue
+                new.append((thread[:n], c))
+        new.sort(key=lambda pair: pair[1]["at"])
+        page = await self._fetch(user_id, trigger["url"]) if new else {}
+        first = "Someone commented on a page the user watches in Notion."
+        events = {f"comment:{c['id']}": self._comment(page, trigger["url"], first, before, c) for before, c in new}
+        return Found(match=list(events), events=events, state={"seen": [c["id"] for c in every]})
+
+    @staticmethod
+    def _comment(page: dict[str, Any], url: str, first: str, before: list[dict[str, Any]], comment: dict[str, Any]) -> Event:
+        def line(c: dict[str, Any]) -> str:
+            return f"{'The user' if c['mine'] else 'Someone else'}: {c['text'] or '(empty)'}"
+
+        thread = "\n".join(map(line, before))
+        return Event(
+            title=_title(page),
+            text=f"{first} Only the text under “The comment” is new. The page's link: {url}\n"
+            + outside_text(
+                f"Page: {_title(page)}\nThe comment:\n{cut(line(comment), SHOWN_NEW)}\n\n"
+                f"Before it in the same thread:\n{cut(thread, SHOWN_OLD) or '(nothing)'}\n\nThe page itself:\n{cut(chr(10).join(_lines(page)), SHOWN_OLD) or '(empty)'}"
+            ),
+        )
+
     async def read(self, user_id: str, key: str) -> Event:
         kind, page = key.split(":")[:2]
         if kind != "row":
@@ -193,6 +259,14 @@ class NotionSource(AppSource):
         if trigger["watch"] == "change":
             page = await self._fetch(user_id, trigger["url"])
             return self._event(page, first)
+        if trigger["watch"] == "comment":
+            threads, _ = await self._comments(user_id, trigger["url"])
+            every = [(c["at"], thread[:n], c) for thread in threads for n, c in enumerate(thread) if c["at"]]
+            if not every:
+                raise TriggerError("That page has no open comments, so there’s nothing to try it on. Write one in Notion first.")
+            _, before, newest = max(every, key=lambda e: e[0])
+            page = await self._fetch(user_id, trigger["url"])
+            return self._comment(page, trigger["url"], "The user is trying this out on the newest comment on this page in Notion.", before, newest)
         rows = (await self.start(user_id, trigger))["seen"]
         if not rows:
             raise TriggerError("That database is empty, so there’s nothing to try it on. Add something to it first.")
@@ -224,6 +298,15 @@ class NotionSource(AppSource):
 
     async def _fetch(self, user_id: str, page: str) -> dict[str, Any]:
         return await self._json(user_id, "notion-fetch", {"id": page})
+
+    async def _comments(self, user_id: str, url: str) -> tuple[list[list[dict[str, Any]]], bool]:
+        """(the open threads on the page, whether those are all). Notion leaves some out of a long answer."""
+        page = _id(urlsplit(url).path)
+        text = str((await self._json(user_id, "notion-get-comments", {"page_id": page})).get("text") or "")
+        threads, left_out = _threads(text), [_value(tag, "id") for tag in _LEFT_OUT.findall(text)]
+        for thread in left_out[:THREADS]:
+            threads += _threads(str((await self._json(user_id, "notion-get-comments", {"page_id": page, "discussion_id": thread})).get("text") or ""))
+        return threads, len(left_out) <= THREADS and 'omitted-truncated="true"' not in text
 
     async def _rows(self, user_id: str, view: str) -> tuple[list[str], bool]:
         """(the ids of what the view shows, whether that is all of it). Reading a view doesn't use up the allowance Notion's smaller plans have."""

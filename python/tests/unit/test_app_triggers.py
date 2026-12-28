@@ -1,6 +1,7 @@
 """Routines that start from Linear and Notion, against servers that answer the way the real ones do."""
 
 import json
+from html import escape
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -49,6 +50,8 @@ class Apps(AppsService):
         self.rows: dict[str, list[UUID]] = {str(VIEW): [], str(DONE): []}
         self.cursors = True
         self.pages: dict[str, dict] = {}
+        self.threads: list[list[dict]] = []
+        self.shown = 99  # threads in one answer
 
     # ---------- what people do ----------
 
@@ -71,6 +74,14 @@ class Apps(AppsService):
         self.page(id, title, text, values)
         self.rows[str(view)].insert(0 if first else len(self.rows[str(view)]), id)
         return id
+
+    def comment(self, text, thread=None, mine=True, ago=timedelta(0)) -> str:
+        """The number of a thread to answer in it, or None for a new one."""
+        if thread is None:
+            self.threads.append([])
+        said = {"id": str(uuid4()), "text": text, "mine": mine, "at": self.now - ago}
+        self.threads[-1 if thread is None else thread].append(said)
+        return said["id"]
 
     # ---------- how the apps answer ----------
 
@@ -133,6 +144,19 @@ class Apps(AppsService):
             more = len(rows) > at + data["page_size"]
             some = [{"Name": self.pages[r.hex]["title"], "url": f"https://app.notion.com/p/{r.hex}"} for r in rows[at : at + data["page_size"]]]
             return json.dumps({"results": some, "has_more": more, **({"next_cursor": str(at + data["page_size"])} if more and self.cursors else {})})
+        if remote == "notion-get-comments":
+            assert sent["page_id"] == PAGE.hex
+            names = [f"discussion://{PAGE}/{PAGE}/{UUID(int=n)}" for n in range(len(self.threads))]
+            chosen = [n for n, name in enumerate(names) if sent.get("discussion_id", name) == name]
+            said = f'<discussions total-count="{len(chosen)}" shown-count="{min(len(chosen), self.shown)}">\n'
+            for n in chosen[: self.shown]:
+                said += f'<discussion id="{names[n]}" comment-count="{len(self.threads[n])}" resolved="false" type="comment" context="page">\n'
+                for c in self.threads[n]:
+                    by = 'by-you="true"' if c["mine"] else ""
+                    said += f'<comment id="{c["id"]}" url="https://app.notion.com/p/{PAGE.hex}?d=1&amp;pvs=42" user-url="user://1/a@example.com" datetime="{self._iso(c["at"])}" {by}>{escape(c["text"], quote=False)}</comment>\n'
+                said += "</discussion>\n"
+            said += "".join(f'<omitted-discussion id="{names[n]}"/>\n' for n in chosen[self.shown :])
+            return json.dumps({"suggested_edits_status": "upgrade_required", "text": f"{said}</discussions>"})
         assert remote == "notion-fetch"
         id = sent["id"].partition("?")[0][-36:].replace("-", "")[-32:]
         if id == DB.hex:
@@ -301,6 +325,8 @@ def test_what_to_watch_in_notion() -> None:
     peek = tidy(on_notion("change", f"https://www.notion.so/acme/{DB.hex}?v={VIEW.hex}&p={PAGE.hex}&pm=s"))
     assert peek["url"].endswith(PAGE.hex) and describe(peek) == "when a page changes in Notion"
     assert describe(on_notion("change", f"https://app.notion.com/p/{PAGE}")) == "when a page changes in Notion"
+    talk = tidy(on_notion("comment", f"https://app.notion.com/p/Plan-{PAGE.hex}?d={VIEW.hex}&pvs=42"))
+    assert talk["url"].endswith(PAGE.hex) and describe(talk) == "when someone comments on “Plan” in Notion"
     for bad in ("", "https://notion.so/", f"https://evilnotion.so/{DB.hex}", f"https://notion.so.evil.example/{DB.hex}", f"ftp://notion.so/{DB.hex}", "https://example.com/x"):
         with pytest.raises(TriggerError):
             tidy({"kind": "notion", "url": bad})
@@ -391,6 +417,68 @@ async def test_the_wrong_kind_of_link_is_said(w) -> None:
         await w.skills.run("u", empty.id)
     w.apps.row("One", "text")
     assert (await w.skills.run("u", empty.id)).title == "Watch: One"
+
+
+@pytest.mark.asyncio
+async def test_a_comment_on_a_page(w) -> None:
+    w.apps.page(PAGE, "Launch plan", "Ship in May")
+    w.apps.comment("Old one", ago=timedelta(days=1))
+    skill = await w.watch(on_notion("comment"))
+    assert await w.look() == []
+    w.apps.page(PAGE, "Launch plan", "Ship in June")  # a change of the text isn't a comment
+    assert await w.look() == []
+    w.apps.comment("Is <May> & June ok?", mine=False)
+    w.apps.comment("A reply", thread=0)
+    assert await w.look() == ["Watch: Launch plan"] * 2
+    texts = [t.input for t in await w.tasks.list("u")]
+    asked, reply = (next(t for t in texts if s in t.split("Before it")[0]) for s in ("Someone else: Is <May> & June ok?", "The user: A reply"))
+    assert "thread:\n(nothing)" in asked and "Ship in June" in asked and "thread:\nThe user: Old one" in reply
+    w.apps.threads.insert(0, [{"id": str(uuid4()), "text": "Opened again", "mine": False, "at": w.apps.now - timedelta(days=3)}])
+    assert await w.look() == [] == await w.look() and (await w.one(skill)).last_error is None
+
+
+@pytest.mark.asyncio
+async def test_a_comment_by_jarvis_starts_nothing(w) -> None:
+    w.apps.page(PAGE, "Launch plan", "x")
+    await w.watch(on_notion("comment"))
+    w.apps.now += LOOK
+    made = w.apps.comment("By Jarvis")
+    await w.apps._remember("u", NOTION, f"{made} {PAGE}")
+    w.apps.now += timedelta(seconds=20)
+    w.apps.comment("Thanks", thread=0)  # the user, right after
+    assert await w.look() == ["Watch: Launch plan"] and "Thanks" in (await w.tasks.list("u"))[0].input.split("Before it")[0]
+    w.apps.comment("By Jarvis again")
+    await w.apps._remember("u", NOTION, str(PAGE))  # its own id wasn't told
+    assert await w.look() == []
+
+
+@pytest.mark.asyncio
+async def test_a_page_with_many_comments(w) -> None:
+    w.apps.page(PAGE, "Launch plan", "x")
+    for n in range(5):
+        w.apps.comment(f"Thread {n}", ago=timedelta(days=1))
+    w.apps.shown = 2
+    first = await w.watch(on_notion("comment"))
+    w.apps.comment("In a thread that is left out", thread=4)
+    assert await w.look() == ["Watch: Launch plan"]
+    await w.skills.delete("u", first.id)
+    for n in range(20):
+        w.apps.comment(f"More {n}")
+    with pytest.raises(SkillError, match="too many open comments"):
+        await w.watch(on_notion("comment"))
+
+
+@pytest.mark.asyncio
+async def test_trying_it_on_a_comment(w) -> None:
+    w.apps.page(PAGE, "Launch plan", "x")
+    skill = await w.watch(on_notion("comment"), paused=True)
+    with pytest.raises(SkillError, match="no open comments"):
+        await w.skills.run("u", skill.id)
+    w.apps.comment("First")
+    w.apps.comment("Before", ago=timedelta(days=1))
+    assert "The user: First" in (await w.skills.run("u", skill.id)).input
+    with pytest.raises(SkillError, match="is a database, not a page"):
+        await w.watch(on_notion("comment", f"https://www.notion.so/{DB.hex}"), name="Other")
 
 
 # ---------- both ----------
@@ -524,9 +612,15 @@ def test_the_builder_can_choose_them() -> None:
     link = on_notion()["url"]
     d = made(f"when a lead comes into {link}?pvs=4, greet them", notion={"watch": "new", "url": link})
     assert d.routines[0].trigger == on_notion() and d.rules["notion_read"] == "allow"
-    for said, watch in ((f"when someone adds a lead to {link}", "new"), (f"when {on_notion('change')['url']} changes", "change")):  # what models do
-        d = made(said, page={"url": said.split()[-1 if watch == "new" else 1], "watch": "new"})
+    for said, watch in ((f"when someone adds a lead to {link}", "new"), (f"when {on_notion('change')['url']} changes", "change"), (f"when someone comments on {on_notion('change')['url']} answer it", "comment")):  # what models do
+        d = made(said, page={"url": next(x for x in said.split() if "://" in x), "watch": "new"})
         assert d.routines[0].trigger == on_notion(watch) and "web" not in d.setup
+    for said, chosen, watch in (
+        ("when a row is added to {} post a comment on it", "comment", "new"), ("whenever my team replies in the comments of {} tell me", "change", "comment"),
+        ("tell me about new comments on {}", "comment", "comment"), ("when {} changes, comment on it", "change", "change"),
+    ):
+        d = made(said.format(link), notion={"watch": chosen, "url": link})
+        assert d.routines[0].trigger["watch"] == watch, said
     d = made("when a lead comes into my notion", notion={"watch": "new", "url": "https://www.notion.so/" + "a" * 32})
     assert d.routines[0].trigger["url"] == "" and "Give the link of the Notion page or database that starts “Triage”." in d.setup
     assert "in the user's Linear" in system_for(APPS) and '"notion": null, "linear": null}' in system_for(APPS)

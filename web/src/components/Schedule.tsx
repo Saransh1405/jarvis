@@ -36,7 +36,7 @@ function notionText({ watch, url }: NotionTrigger): string {
   const last = decodeURI(url.replace(/%(?![0-9a-f]{2})/gi, "%25")).split(/[?#]/)[0]!.split("/").pop() ?? "";
   const found = last.match(/^(.+)-(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i);
   const name = found ? `“${found[1]!.replace(/-+/g, " ").slice(0, 60)}”` : "";
-  return watch === "change" ? `When ${name || "a page"} changes in Notion` : `When something new is in ${name || "a database"} in Notion`;
+  return watch === "change" ? `When ${name || "a page"} changes in Notion` : watch === "comment" ? `When someone comments on ${name || "a page"} in Notion` : `When something new is in ${name || "a database"} in Notion`;
 }
 
 /** Such as: When an email arrives from acme.com, with “invoice” in the subject */
@@ -127,13 +127,14 @@ export function ScheduleFields({ value: { schedule: value, trigger }, onChange: 
             <select className="field" value={notion.watch} onChange={(e) => note({ watch: e.target.value as NotionTrigger["watch"] })}>
               <option value="new">Something new is in a database</option>
               <option value="change">A page changes</option>
+              <option value="comment">Someone comments on a page</option>
             </select>
           </label>
           <label>
             <span className="lbl">{notion.watch === "new" ? "Link of the database, or of one view of it" : "Link of the page"}</span>
             <input className="field" inputMode="url" autoCapitalize="none" maxLength={500} placeholder="https://www.notion.so/…" value={notion.url} onChange={(e) => note({ url: e.target.value })} />
           </label>
-          <p className="muted small">Needs Notion connected in Apps. Jarvis looks every 2 minutes, and waits until nobody has typed for a moment. {OWN}</p>
+          <p className="muted small">Needs Notion connected in Apps. {notion.watch === "comment" ? "Jarvis looks every 2 minutes. Replies count too, and so do your own comments." : `${notion.watch === "change" ? "Comments don’t count as a change. " : ""}Jarvis looks every 2 minutes, and waits until nobody has typed for a moment.`} {OWN}</p>
         </>
       )}
       {page && (

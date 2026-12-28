@@ -161,11 +161,11 @@ _STARTS = {
         'In the instructions say "the issue" and what to do with it, and never tell the bot to look for new ones.',
     ),
     "notion": (
-        "start a routine within a few minutes when something new is in one of the user's Notion databases, or when one Notion page changes. It needs the link of it. The bot is shown what is new",
+        "start a routine within a few minutes when something new is in one of the user's Notion databases, when one Notion page changes, or when someone comments on one page. It needs the link of it. The bot is shown what is new",
         'notion: only when the work starts because of a change in Notion, otherwise null. {"watch": "new", "url": ""}, with days empty and time an empty string. watch: "new" '
-        'when something is added to a database, table, board or list, "change" when the text of one page changes. url: the link exactly as the user wrote it, or an empty '
+        'when something is added to a database, table, board or list, "change" when the text of one page changes, "comment" when a comment by someone on a page is what starts it, not when the bot should write one. url: the link exactly as the user wrote it, or an empty '
         "string when they gave none, because the next screen asks for it. Never use page for something in Notion. Add notion_read to needs. In the instructions say \"the new "
-        'entry" or "the page" and what to do with it, and never tell the bot to look for changes.',
+        'entry", "the page" or "the comment" and what to do with it, and never tell the bot to look for changes.',
     ),
 }
 
@@ -302,6 +302,10 @@ def _notion(raw: object, said: str) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     watch = raw.get("watch") if raw.get("watch") in notion.WATCH else "new"
+    if watch == "change" and _COMMENTED.search(said):  # models mix these up
+        watch = "comment"
+    elif watch == "comment" and not _COMMENTED.search(said) and _INTO.search(said):
+        watch = "new"
     links = []
     for word in said.split():
         try:
@@ -313,8 +317,10 @@ def _notion(raw: object, said: str) -> dict[str, Any] | None:
 
 
 _INTO = re.compile(r"\b(?:add(?:s|ed)?|database|new (?:entry|row|item|record|lead|customer|task))\b", re.IGNORECASE)
-
-
+# A comment is what starts it, and not what the bot should write.
+_COMMENTED = re.compile(
+    r"\bnew (?:comments?|repl(?:y|ies))\b|\bcomments on\b|\bcommented\b|\bcomments? (?:is|are|appears?|comes?)\b|\brepl(?:y|ies) (?:to|in|on|under)\b[^.]*\bcomments?\b", re.IGNORECASE
+)
 _OPEN_LIST = re.compile(r'\}\s*,(\s*"limits"\s*:)')  # models forget to close the list of routines
 
 
@@ -322,7 +328,7 @@ def _trigger(raw: dict, said: str) -> dict[str, Any] | None:
     kinds = (("linear", _linear), ("notion", _notion), ("page", _page), ("email", _email))
     if not raw.get("notion") and isinstance(page := raw.get("page"), dict) and notion.is_link(url := str(page.get("url") or "")):
         # Models put a link to Notion here, but it needs the user's connection.
-        raw = raw | {"page": None, "notion": {"watch": "new" if "?v=" in url or _INTO.search(f"{raw.get('instructions')} {said}") else "change", "url": url}}
+        raw = raw | {"page": None, "notion": {"watch": "comment" if _COMMENTED.search(said) else "new" if "?v=" in url or _INTO.search(f"{raw.get('instructions')} {said}") else "change", "url": url}}
     found = [t for name, read in kinds if (t := read(raw.get(name), said)) is not None]
     # Models fill in several, with all but one of them empty.
     if ready := next((t for t in found if not unfinished(t)), None):

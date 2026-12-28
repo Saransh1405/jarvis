@@ -181,10 +181,10 @@ function NotionFields({ value: t, onChange, error }: { value: NotionTrigger; onC
     <>
       <Field label="Start when">{(p) => (
         <Pick {...p} className="w-full" value={t.watch} onChange={(v) => onChange({ ...t, watch: v as NotionTrigger["watch"] })}
-          options={[["new", "Something new is in a database"], ["change", "A page changes"]]} />
+          options={[["new", "Something new is in a database"], ["change", "A page changes"], ["comment", "Someone comments on a page"]]} />
       )}</Field>
-      <Field label={t.watch === "new" ? "Link of the database" : "Link of the page"} error={error} hint={t.watch === "new" ? "In Notion, open it and copy its link. The link of a view with a filter, such as Status is Done, starts it when something enters that view." : "In Notion, press Share, then Copy link."}>{(p) => <Input {...p} inputMode="url" autoCapitalize="none" autoCorrect="off" maxLength={500} value={t.url} placeholder="https://www.notion.so/…" onChange={(e) => onChange({ ...t, url: e.target.value })} />}</Field>
-      <p className="text-muted-foreground">Needs Notion connected in Apps. Jarvis looks every 2 minutes, and waits until nobody has typed for a moment. {OWN}</p>
+      <Field label={t.watch === "new" ? "Link of the database" : "Link of the page"} error={error} hint={t.watch === "new" ? "In Notion, open it and copy its link. The link of a view with a filter, such as Status is Done, starts it when something enters that view." : t.watch === "change" ? "In Notion, press Share, then Copy link. Comments don’t count as a change." : "In Notion, press Share, then Copy link."}>{(p) => <Input {...p} inputMode="url" autoCapitalize="none" autoCorrect="off" maxLength={500} value={t.url} placeholder="https://www.notion.so/…" onChange={(e) => onChange({ ...t, url: e.target.value })} />}</Field>
+      <p className="text-muted-foreground">Needs Notion connected in Apps. {t.watch === "comment" ? "Jarvis looks every 2 minutes. Replies count too, and so do your own comments." : "Jarvis looks every 2 minutes, and waits until nobody has typed for a moment."} {OWN}</p>
     </>
   );
 }

@@ -65,7 +65,7 @@ function notionText({ watch, url }: NotionTrigger): string {
   const last = decodeURI(url.replace(/%(?![0-9a-f]{2})/gi, "%25")).split(/[?#]/)[0]!.split("/").pop() ?? "";
   const found = last.match(/^(.+)-(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i);
   const name = found ? `“${found[1]!.replace(/-+/g, " ").slice(0, 60)}”` : "";
-  return watch === "change" ? `When ${name || "a page"} changes in Notion` : `When something new is in ${name || "a database"} in Notion`;
+  return watch === "change" ? `When ${name || "a page"} changes in Notion` : watch === "comment" ? `When someone comments on ${name || "a page"} in Notion` : `When something new is in ${name || "a database"} in Notion`;
 }
 
 /** Such as: When an email arrives from acme.com, with “invoice” in the subject */

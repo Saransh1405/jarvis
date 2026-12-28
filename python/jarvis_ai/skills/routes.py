@@ -68,10 +68,10 @@ class LinearTrigger(BaseModel):
 
 
 class NotionTrigger(BaseModel):
-    """Something new is in a Notion database, or in the one view of it that the link opens, or a page changes."""
+    """Something new is in a Notion database, or in the one view of it that the link opens, a page changes, or someone comments on one."""
 
     kind: Literal["notion"]
-    watch: Literal["new", "change"] = "new"
+    watch: Literal["new", "change", "comment"] = "new"
     url: str = Field(max_length=500)
 
 
