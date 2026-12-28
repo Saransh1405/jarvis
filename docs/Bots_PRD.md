@@ -38,8 +38,8 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 | 1.4 | Webhook trigger | Any other tool can start a routine | **Built and live.** `python/jarvis_ai/triggers/webhook.py`: each routine gets a private address with its key in it, at `/api/v1/hooks/`. We store only a hash of the key, and keep it out of our logs. It replies at once and runs in the background. A call with the same id twice counts once. While the routine is off, a call is only kept to try it on. Also covers Sentry and PagerDuty until they get their own | S | Low |
 | 1.5 | Web page trigger | "Tell me when this price drops" | **Built and live.** `python/jarvis_ai/triggers/page.py`: reads the page every 15 minutes and starts the routine when something new appears, or when the price changes or drops. No AI is used until then. At most 10 pages per user. Public pages only: one that needs a login, blocks robots or shows no clear price is refused when the routine is turned on | S | Low |
 | 1.6 | Linear and Notion triggers | Starts when an issue or page changes | **Built.** `python/jarvis_ai/triggers/linear.py` and `notion.py`: look every 2 minutes through the connection we already have, without AI. Linear: a new issue, one assigned to the user, or one that reaches a status, by team and title words. Notion: something new in a database or in one view of it, or a page that changes, once nobody has typed for 90 seconds, or a comment on a page. What Jarvis makes or changes there itself never starts a routine (`app_changes`), so none can go on forever | S | Low |
-| 1.7 | Check-ins | Jarvis notices something useful and offers to do it | A daily job gathers new mail, events, tasks and failures without AI. One cheap AI call then decides whether anything is worth raising. Off switch, quiet hours and "less of this" from day one | M | Low |
-| 1.8 | Suggested routines | "You ask for this every Monday. Make it a routine?" | Look for repeated requests in past tasks. Show a card with Add and Dismiss. Add uses the existing bot builder | S | Low |
+| 1.7 | Check-ins | Jarvis notices something useful and offers to do it | **Built.** `python/jarvis_ai/suggestions/check_ins.py`: once a day, at 10:00 or when quiet hours end, a job gathers new email, events and failed tasks without AI. Nothing new means no AI call. Otherwise one call to the small model offers help with at most two things. Only for people who used Jarvis in the last 14 days. A yes starts a normal task, which still asks before it sends. "Less of this" silences a topic for a month, and Settings has an off switch. It never offers to pay. The `suggestions` table keeps every answer, to measure the share accepted | M | Low |
+| 1.8 | Suggested routines | "You ask for this every Monday. Make it a routine?" | **Built.** `python/jarvis_ai/suggestions/routines.py`: finds tasks the user asked for on 3 same weekdays in 5 weeks, or on 4 days in the last 8, without AI. The card shows the words and the time. Add makes the routine through `Skills.create`, within the plan's limit. Each is offered once | S | Low |
 
 **Done when:** a real email and a real pull request each start a bot within 2 minutes, exactly once, and nothing is sent without approval.
 
@@ -161,8 +161,8 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 
 | Feature | How we build it | Goes with |
 |---|---|---|
-| Editable email and message drafts | Let the approval card's text be changed before sending | Phase 1 |
-| Change a task while it runs | Read new user notes between steps | Phase 1 |
+| Editable email and message drafts | **Built.** `python/jarvis_ai/actions/edit.py`: the text of emails, comments, issues and Notion pages can be changed on the card. Who gets it and where it goes can't | Phase 1 |
+| Change a task while it runs | **Built.** Notes are kept on the task and read before its next step. One that comes during the last step gets a step of its own | Phase 1 |
 | Reactions, replies to one message, search inside messages | Small additions to messages, and Postgres text search | Phase 2 |
 | Mark up an image | Draw numbered notes on it before sending | Phase 2 |
 | Maps and 3D models | New block types in live reports | Phase 2 |

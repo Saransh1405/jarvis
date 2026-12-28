@@ -101,6 +101,14 @@ async def test_offers_that_arent_in_order_are_left_out(monkeypatch, bad) -> None
 
 
 @pytest.mark.asyncio
+async def test_it_offers_a_reminder_and_never_to_pay(monkeypatch) -> None:
+    [made] = await Day(monkeypatch, {**OFFER, "title": "Pay the bill", "request": "Pay this bill today."}).checks.run("u")
+    assert "Set a reminder" in made.request and "Pay" not in made.title and made.text == OFFER["text"]
+    [kept] = await Day(monkeypatch, {**OFFER, "title": "Remind you to pay", "request": "Remind me to pay this bill tonight."}).checks.run("u")
+    assert kept.request == "Remind me to pay this bill tonight."
+
+
+@pytest.mark.asyncio
 async def test_an_unreadable_answer_offers_nothing(monkeypatch) -> None:
     assert await Day(monkeypatch, raw="I would reply to Meera.").checks.run("u") == []
 
