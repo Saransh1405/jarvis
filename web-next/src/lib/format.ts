@@ -89,13 +89,15 @@ export function triggerText(t: Trigger): string {
 export const startText = (r: { schedule: Schedule | null; trigger: Trigger | null }) => (r.schedule ? scheduleText(r.schedule) : r.trigger ? triggerText(r.trigger) : "");
 
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/;
+/** A file is shown by its name. */
+const nameOf = (x: unknown): string => (x && typeof x === "object" && "name" in x ? String(x.name) : "");
 /** Every detail of a request, ready to read. Left out: "ref", a button's internal number, and "plan", which the server words in the other rows. */
 export function argRows(args: Record<string, unknown>, shown: string[] = []): [string, string][] {
   return Object.entries(args)
     .filter(([k, v]) => k !== "ref" && k !== "plan" && !shown.includes(k) && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
     .map(([k, v]) => {
       const label = k.replace(/_/g, " ");
-      const item = (x: unknown) => (typeof x === "string" ? (ZONED_TIME.test(x) ? when(x) : x) : JSON.stringify(x));
+      const item = (x: unknown) => (typeof x === "string" ? (ZONED_TIME.test(x) ? when(x) : x) : nameOf(x) || JSON.stringify(x));
       return [label.charAt(0).toUpperCase() + label.slice(1), Array.isArray(v) ? v.map(item).join(", ") : item(v)];
     });
 }

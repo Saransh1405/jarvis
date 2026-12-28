@@ -37,6 +37,7 @@ _SCOPE_NAMES = {
 
 STATE_TTL = timedelta(minutes=10)
 RECONNECT = "Google access has ended. Reconnect Google in Apps."
+UPLOAD_SECONDS = 120  # an email with files
 
 
 class GoogleError(Exception):
@@ -180,7 +181,11 @@ class GoogleService:
         *,
         params: Any = None,
         json_body: dict[str, Any] | None = None,
+        upload: tuple[str, bytes] | None = None,
     ) -> dict[str, Any]:
+        """upload = a body that is not JSON, as (content type, bytes)."""
+        body = {"json": json_body} if upload is None else {"content": upload[1], "timeout": UPLOAD_SECONDS}
+        kind = {} if upload is None else {"Content-Type": upload[0]}
         conn = await self._store.get(user_id)
         if conn is None:
             raise GoogleError(f"{_SCOPE_NAMES[scope]} isn’t connected. Connect Google in Apps.")
@@ -196,8 +201,8 @@ class GoogleService:
                     method,
                     url,
                     params=params,
-                    json=json_body,
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers={"Authorization": f"Bearer {token}", **kind},
+                    **body,
                 )
             except httpx.HTTPError as exc:
                 logger.warning("google request failed: %s", type(exc).__name__)

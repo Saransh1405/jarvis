@@ -99,11 +99,12 @@ class ReplyWatcher(Poller):
     async def _arrived(self, task: Task, step: TaskStep, mail: dict[str, Any]) -> None:
         text = mail["text"] or "(no text)"
         if task.goal is not None or any(s.status == "pending" for s in task.steps):
-            said = f"From: {mail['from']}\nSubject: {mail['subject']}\nMessage id: {mail['id']}\n\n{text}"
+            files = f"\nAttachments: {', '.join(mail['attachments'])}" if mail["attachments"] else ""
+            said = f"From: {mail['from']}\nSubject: {mail['subject']}\nMessage id: {mail['id']}{files}\n\n{text}"
             await self._store.update_step(step.id, status="done", output=outside_text(said), finished_at=_now())
             await self._carry_on(task)
         else:
-            shown = {"from": mail["from"], "subject": mail["subject"], "message": text}
+            shown = {"from": mail["from"], "subject": mail["subject"], "attachments": mail["attachments"], "message": text}
             action_id = await self._pending.create(
                 user_id=task.user_id,
                 tool_call_id=f"task_{step.id}",

@@ -3,13 +3,14 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Field } from "@/components/app/field";
+import { FileChips } from "@/components/app/file-chips";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { answerTask } from "@/data/store";
 import type { PendingAction, Task } from "@/data/types";
-import { askTitle, canAlwaysAllow, HAND_OVER, REPLY, type AskWords, type Edits } from "@/lib/api";
+import { askTitle, canAlwaysAllow, HAND_OVER, REPLY, type AskWords, type Edits, type FileRef } from "@/lib/api";
 import { argRows, clock, dayName, text } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -31,14 +32,22 @@ const Details = ({ rows, className }: { rows: [string, string][]; className?: st
   </dl>
 );
 
+/** The files that go out with it, each open to check before saying yes. */
+function AskFiles({ args }: { args: Record<string, unknown> }) {
+  const files = Array.isArray(args.files) ? (args.files as FileRef[]) : [];
+  if (!files.length) return null;
+  return <div className="mt-4 border-t pt-4"><p className="mb-2 font-medium">{files.length === 1 ? "1 file goes with it" : `${files.length} files go with it`}</p><FileChips files={files} label="Files in this email" /></div>;
+}
+
 /** What will happen, shown as the thing itself: the email, the slot in the day, the website. Every detail is shown, known or not. */
 export function AskPreview({ action: { tool_name: tool, arguments: a } }: { action: PendingAction }) {
   if (tool === "send_email" || tool === REPLY) {
     const body = tool === REPLY ? "message" : "body";
     return (
       <div>
-        <Details className="border-b pb-4" rows={argRows(a, [body])} />
+        <Details className="border-b pb-4" rows={argRows(a, [body, "files"])} />
         <p className="max-w-[62ch] pt-4 text-base whitespace-pre-wrap [overflow-wrap:anywhere]">{text(a[body])}</p>
+        <AskFiles args={a} />
       </div>
     );
   }
@@ -89,7 +98,7 @@ const label = (key: string) => key.charAt(0).toUpperCase() + key.slice(1).replac
 function AskEditor({ action, edits, onEdit }: { action: PendingAction; edits: Edits; onEdit: (e: Edits) => void }) {
   return (
     <div className="grid gap-4">
-      <Details rows={argRows(action.arguments, Object.keys(edits))} />
+      <Details rows={argRows(action.arguments, [...Object.keys(edits), "files"])} />
       {Object.entries(edits).map(([k, v]) => (
         <Field key={k} label={label(k)} error={v.trim() ? "" : "This can’t be empty."}>
           {(p) => k === "subject" || k === "title"
@@ -97,6 +106,7 @@ function AskEditor({ action, edits, onEdit }: { action: PendingAction; edits: Ed
             : <Textarea {...p} maxLength={20000} className="min-h-44 text-base md:text-base" value={v} onChange={(e) => onEdit({ ...edits, [k]: e.target.value })} />}
         </Field>
       ))}
+      <AskFiles args={action.arguments} />
     </div>
   );
 }
@@ -115,7 +125,7 @@ export function AskCard({ action, onYes, onNo, busy, botName = "Jarvis", classNa
         <Button disabled={stuck} onClick={() => onYes(false, edits ?? {})}>{busy && <Loader className="animate-spin" />}{words.yes}</Button>
         {texts.length > 0 && <Button variant="outline" disabled={busy} onClick={() => setEdits(edits ? null : Object.fromEntries(texts.map((k) => [k, text(action.arguments[k])])))}>{edits ? <><Undo2 />Undo changes</> : <><Pencil />Edit</>}</Button>}
         {words.no && <Button variant="ghost" disabled={busy} onClick={onNo}>{words.no}</Button>}
-        {canAlwaysAllow(action.tool_name) && (
+        {canAlwaysAllow(action) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="ml-auto" disabled={stuck} aria-label="More choices"><Ellipsis /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="max-w-72">

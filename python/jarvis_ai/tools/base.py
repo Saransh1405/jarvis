@@ -28,6 +28,7 @@ class Tool:
     async_run: AsyncToolHandler | None = None
     interactive: bool = False  # needs a model watching: never a planned step on its own, and slow after approval
     prepare: Prepare | None = None  # turns the model's arguments into what the user is asked to approve
+    always_ask: Callable[[dict[str, Any]], bool] | None = None  # with these arguments it needs a yes, even when the user allowed the tool
     final: bool = False  # once approved, its result is the answer to the user, word for word
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> str:

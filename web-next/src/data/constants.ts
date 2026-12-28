@@ -20,7 +20,7 @@ export const PLANS: Plan[] = [
 /** What a new bot starts with. Same list as python/jarvis_ai/policy/rules.py, where connected apps add their own; saved bots bring theirs. */
 export const RULES: BotRule[] = (
   [
-    ["send_email", "Send emails", "ask", false, "An email or web page it reads could trick it into sending something."],
+    ["send_email", "Send emails", "ask", false, "An email or web page it reads could trick it into sending something. It still asks before it sends a file."],
     ["read_email", "Read your email", "allow"],
     ["add_events", "Add calendar events", "ask", false, "Guests you name get an invitation straight away."],
     ["read_calendar", "See your calendar", "allow"],
@@ -40,6 +40,6 @@ export const RULES: BotRule[] = (
 /** The apps built in here. Every other one is described by the server. */
 export const OWN_APPS: Record<"calendar" | "gmail" | "telegram", AppInfo> = {
   calendar: { name: "Google Calendar", about: "Find free times and add events", can: ["See your events and when you’re free", "Add events, after you say yes"], wont: ["Invite anyone without asking you"], lose: "Jarvis can’t see your events or find free times until you connect it again. Events it added stay." },
-  gmail: { name: "Gmail", about: "Find bills, sum up threads and write replies", can: ["Read and search your email when a task needs it", "Send an email, after you say yes"], wont: ["Send anything without asking you"], lose: "Tasks and routines that read your email will stop until you connect it again." },
+  gmail: { name: "Gmail", about: "Find bills, sum up threads and write replies", can: ["Read and search your email, and open its files, when a task needs it", "Send an email with files, after you say yes"], wont: ["Send anything without asking you"], lose: "Tasks and routines that read your email will stop until you connect it again." },
   telegram: { name: "Telegram", about: "Get reminders and results on your phone", can: ["Send your reminders, morning brief and routine results", "Take new requests from you"], wont: ["See your other Telegram chats"], lose: "Reminders and results will only show up here." },
 };

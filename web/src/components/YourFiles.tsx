@@ -4,9 +4,9 @@ import { when } from "../lib/format";
 import { useLoad } from "../lib/hooks";
 import { ErrorNote } from "./ui";
 
-const madeBy = (f: StoredFile) => (f.made ? `Made by Jarvis${f.version > 1 ? `, version ${f.version}` : ""}, ` : "");
+const madeBy = (f: StoredFile) => (f.made ? `Made by Jarvis${f.version > 1 ? `, version ${f.version}` : ""}, ` : f.from_email ? "From an email, " : "");
 
-/** What you attached in chats and what Jarvis made, and the room it takes. Hidden when this server doesn't keep files. */
+/** What you attached in chats, what Jarvis made or opened in an email, and the room it takes. Hidden when this server doesn't keep files. */
 export default function YourFiles() {
   const { data, error, reload } = useLoad(fetchFiles);
   const [asking, setAsking] = useState("");
@@ -23,7 +23,7 @@ export default function YourFiles() {
         <span className="muted">{fileSize(data.used)} {data.space ? `of ${fileSize(data.space)}` : "used"}</span>
       </div>
       {problem && <p role="alert" className="error">{problem}</p>}
-      {data.files.length === 0 && <p className="muted">Files you attach, and the ones Jarvis makes for you, are kept here.</p>}
+      {data.files.length === 0 && <p className="muted">Files you attach, and the ones Jarvis makes or opens in your email, are kept here.</p>}
       {data.files.map((f) => (
         <div key={f.id} className="list-row" style={{ flexWrap: "wrap" }}>
           <div style={{ flex: "1 1 220px", minWidth: 0 }}>

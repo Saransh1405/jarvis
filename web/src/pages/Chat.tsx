@@ -248,7 +248,7 @@ export default function Chat({ botId }: { botId: string }) {
                       {!!m.pending.editable?.length && (
                         <button className="btn quiet" onClick={() => setEdits(m, m.edits ? null : startEdits(m.pending!))}>{m.edits ? "Undo my changes" : "Change the text"}</button>
                       )}
-                      {canAlwaysAllow(m.pending.tool_name) && (
+                      {canAlwaysAllow(m.pending) && (
                         <button className="btn quiet" onClick={() => void decide(m, true, true)} disabled={!m.pending.action_id || blank(m)}>
                           Yes, and don’t ask again
                         </button>

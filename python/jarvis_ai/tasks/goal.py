@@ -22,7 +22,7 @@ from jarvis_ai.browser import BROWSER_PROMPT
 from jarvis_ai.browser.providers import BrowserError
 from jarvis_ai.findings import about
 from jarvis_ai.apps.catalog import app_tool, title as app_title
-from jarvis_ai.google import GOOGLE_PROMPT
+from jarvis_ai.google import google_prompt
 from jarvis_ai.llm.agent_types import CUT_OFF, ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT
 from jarvis_ai.llm.patience import patiently
@@ -320,6 +320,8 @@ def describe(name: str, args: dict[str, Any]) -> str:
         return f"{_MAKES[name]} “{short(args.get('name'))}”"
     if name == "past_findings":
         return "Look up what I found before"
+    if name == "open_email_file":
+        return f"Open “{short(args.get('name'))}” from an email"
     if name == "send_email":
         to = args.get("to")
         return f"Email {short(', '.join(to) if isinstance(to, list) else to)}"
@@ -539,7 +541,7 @@ class GoalRun:
         label = describe(name, args)
         if call.cut_off:
             return await self._refuse(task, label, CUT_OFF, tally)
-        decision = r._policy.evaluate(tool, name, task.user_id, ctx.rules)
+        decision = r._policy.evaluate(tool, name, task.user_id, ctx.rules, args)
         if tool is None or name in ctx.hidden or decision == PolicyDecision.DENY:
             return await self._refuse(task, label, f"Error: you can’t use {name} here. Find another way.", tally)
         if not tool.interactive and _done_already(task, name, args) >= 2:
@@ -1296,7 +1298,7 @@ class GoalRun:
         r = self._r
         return "\n\n".join(filter(None, [
             DEFAULT_SYSTEM_PROMPT, bot_prompt(bot, on_task=True), SYSTEM,
-            GOOGLE_PROMPT if r._google is not None else "",
+            google_prompt(ctx.files is not None) if r._google is not None else "",
             ctx.apps_prompt,
             WEB_PROMPT if r._web is not None else "",
             BROWSER_PROMPT if ctx.browser is not None else "",

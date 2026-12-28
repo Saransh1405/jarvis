@@ -120,7 +120,7 @@ def is_research(plan: Plan) -> bool:
     return (lookups > 1 or lookups == 1 and len(tools) > 2) and set(tools) <= {"web_search", "read_page", None}
 
 
-_RAW = frozenset({"web_search", "read_page", "search_email", "read_email", "list_calendar_events", "past_findings",
+_RAW = frozenset({"web_search", "read_page", "search_email", "read_email", "open_email_file", "list_calendar_events", "past_findings",
                   *(t.name for app in APPS for t in app.tools if t.reads)})
 
 

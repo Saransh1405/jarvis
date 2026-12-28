@@ -19,8 +19,8 @@ class Action:
 
 ACTIONS = (
     Action("send_email", "Send emails", ("send_email",), ASK,
-           warning="An email or web page it reads could trick it into sending something."),
-    Action("read_email", "Read your email", ("search_email", "read_email", "wait_for_reply"), ALLOW),
+           warning="An email or web page it reads could trick it into sending something. It still asks before it sends a file."),
+    Action("read_email", "Read your email", ("search_email", "read_email", "open_email_file", "wait_for_reply"), ALLOW),
     Action("add_events", "Add calendar events", ("create_calendar_event",), ASK,
            warning="Guests you name get an invitation straight away."),
     Action("read_calendar", "See your calendar", ("list_calendar_events",), ALLOW),

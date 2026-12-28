@@ -3,16 +3,21 @@
 import asyncio
 import base64
 import html
+import json
 import re
+import secrets
 from datetime import datetime
 from email.message import EmailMessage
 from email.utils import getaddresses
+from pathlib import PurePath
 from typing import Any
 
 from jarvis_ai.google.service import GMAIL_READ, GMAIL_SEND, GoogleError, GoogleService
 
 MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+UPLOAD_URL = "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send"
 BODY_LIMIT = 6000
+MOST_ATTACHED = 18_000_000  # Gmail's 25 MB, less what an email adds to carry files as text
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _QUOTE = re.compile(r"(?:^|\n)On [^\n]{5,200}(?:\n[^\n]{0,120})?wrote:[ \t]*(?=\n|$)")
 _ADDRESS = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
@@ -63,8 +68,27 @@ async def read(google: GoogleService, user_id: str, message_id: str) -> dict[str
         "date": _header(message, "Date"),
         "body": body[:BODY_LIMIT],
         "cut": len(body) > BODY_LIMIT,
-        "attachments": [p["filename"] for p in _parts(payload) if p.get("filename")],
+        "attachments": list(_attached(payload)),
     }
+
+
+async def attachment(google: GoogleService, user_id: str, message_id: str, name: str, largest: int) -> tuple[str, bytes]:
+    """One file of an email, by its name."""
+    url = _message_url(message_id)
+    message = await google.request(user_id, GMAIL_READ, "GET", url, params={"format": "full"})
+    files = _attached(message.get("payload") or {})
+    if not files:
+        raise GoogleError("That email has no files.")
+    wanted = name.strip().casefold()
+    found = [n for n in files if n.casefold() == wanted] or [n for n in files if wanted and wanted in n.casefold()]
+    if len(found) != 1:
+        raise GoogleError(f"Say which file. That email has: {', '.join(files)}.")
+    body = files[found[0]].get("body") or {}
+    if int(body.get("size") or 0) > largest:
+        raise GoogleError(f"“{found[0]}” is too large to open. Files can be up to {largest / 1_000_000:g} MB on this plan.")
+    if body.get("attachmentId"):
+        body = await google.request(user_id, GMAIL_READ, "GET", f"{url}/attachments/{body['attachmentId']}")
+    return found[0], _decoded(body.get("data") or "")
 
 
 async def find_reply(
@@ -97,6 +121,7 @@ async def find_reply(
             "from": mail["from"],
             "subject": mail["subject"] or "(no subject)",
             "text": _without_quote(mail["body"]),
+            "attachments": mail["attachments"],
         }
     return None
 
@@ -115,7 +140,9 @@ async def send(
     subject: str,
     body: str,
     reply_to_message_id: str = "",
+    files: list[tuple[str, str, bytes]] | None = None,
 ) -> None:
+    """files = (name, type, contents)"""
     mail = EmailMessage()
     mail["To"] = ", ".join(to)
     mail["Subject"] = " ".join(subject.split())
@@ -128,6 +155,18 @@ async def send(
             mail["References"] = " ".join(f"{_header(original, 'References')} {parent}".split())
         payload["threadId"] = original["threadId"]
     mail.set_content(body)
+    for name, mime, data in files or ():
+        main, _, sub = mime.partition("/")
+        mail.add_attachment(data, maintype=main, subtype=sub, filename=name)
+    if files:  # too big for Gmail's plain JSON request
+        mark = secrets.token_hex(16)
+        start = f"--{mark}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{json.dumps(payload)}\r\n--{mark}\r\nContent-Type: message/rfc822\r\n\r\n"
+        content = b"".join((start.encode(), mail.as_bytes(), f"\r\n--{mark}--\r\n".encode()))
+        await google.request(
+            user_id, GMAIL_SEND, "POST", UPLOAD_URL, params={"uploadType": "multipart"},
+            upload=(f"multipart/related; boundary={mark}", content),
+        )
+        return
     payload["raw"] = base64.urlsafe_b64encode(mail.as_bytes()).decode()
     await google.request(user_id, GMAIL_SEND, "POST", f"{MESSAGES_URL}/send", json_body=payload)
 
@@ -176,14 +215,30 @@ def _parts(payload: dict[str, Any]):
         yield from _parts(part)
 
 
+def _attached(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The files of an email by name. A second one with the same name gets a number."""
+    files: dict[str, dict[str, Any]] = {}
+    for part in _parts(payload):
+        if whole := " ".join(str(part.get("filename") or "").split()):
+            name, again = whole, 2
+            while name in files:
+                path = PurePath(whole)
+                name, again = f"{path.stem} ({again}){path.suffix}", again + 1
+            files[name] = part
+    return files
+
+
+def _decoded(data: str) -> bytes:
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+
+
 def _body_text(payload: dict[str, Any]) -> str:
     by_type: dict[str, str] = {}
     for part in _parts(payload):
         data = (part.get("body") or {}).get("data")
         kind = part.get("mimeType", "")
         if data and not part.get("filename") and kind not in by_type:
-            raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
-            by_type[kind] = raw.decode("utf-8", errors="replace")  # Gmail gives text as UTF-8
+            by_type[kind] = _decoded(data).decode("utf-8", errors="replace")  # Gmail gives text as UTF-8
     if by_type.get("text/plain", "").strip():
         return by_type["text/plain"].strip()
     return _html_to_text(by_type.get("text/html", ""))

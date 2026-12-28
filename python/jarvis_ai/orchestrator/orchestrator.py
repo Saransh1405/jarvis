@@ -17,7 +17,7 @@ from jarvis_ai.conversations.history import (
     stored_messages_to_llm,
     tool_calls_metadata_for_pending,
 )
-from jarvis_ai.google import GOOGLE_PROMPT, NO_WAITING
+from jarvis_ai.google import NO_WAITING, google_prompt
 from jarvis_ai.memory.extraction import extract_chat_facts
 from jarvis_ai.memory.helpers import store_extracted_facts
 from jarvis_ai.memory.rank import render_memory_block
@@ -302,7 +302,7 @@ class Orchestrator:
             f"- channel: {active_channel}"
         )
         if self._google is not None:
-            sections.append(f"{GOOGLE_PROMPT} {NO_WAITING}")
+            sections.append(f"{google_prompt(self._files is not None and bool(user_id))} {NO_WAITING}")
         if apps_prompt:
             sections.append(apps_prompt)
         if self._web is not None:

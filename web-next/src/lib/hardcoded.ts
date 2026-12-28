@@ -50,7 +50,7 @@ const notifications: NotificationItem[] = [
 
 // Same rules as python/jarvis_ai/policy/rules.py.
 const RULES: BotRule[] = [
-  ["send_email", "Send emails", "ask", false, "An email or web page it reads could trick it into sending something."],
+  ["send_email", "Send emails", "ask", false, "An email or web page it reads could trick it into sending something. It still asks before it sends a file."],
   ["read_email", "Read your email", "allow"],
   ["add_events", "Add calendar events", "ask", false, "Guests you name get an invitation straight away."],
   ["read_calendar", "See your calendar", "allow"],
@@ -144,7 +144,7 @@ let tasks: TaskItem[] = [
       sources: ["3 emails from Arjun", "Memory: Arjun is your landlord"],
       pending_action: {
         action_id: "act-arjun", tool_name: "send_email", editable: ["subject", "body"],
-        arguments: { to: ["arjun@example.com"], subject: "Re: Rent for January", body: "Hi Arjun,\n\nRent will go out on the 1st as usual. Could someone look at the kitchen tap this week? It’s still dripping.\n\nThanks" },
+        arguments: { to: ["arjun@example.com"], subject: "Re: Rent for January", body: "Hi Arjun,\n\nRent will go out on the 1st as usual. Could someone look at the kitchen tap this week? It’s still dripping.\n\nThe December receipt is attached.\n\nThanks", files: [{ id: "file-receipt", name: "Rent receipt December.pdf", mime: "application/pdf", size: 86_000 }] },
       },
     }),
   task("nisha", "Sum up this week’s emails from Nisha", "waiting", ago(9 * 60 * MIN),
@@ -369,6 +369,7 @@ const events = (run: (send: (event: unknown) => void) => Promise<void>, signal?:
 };
 
 let files: StoredFile[] = [
+  { id: "file-receipt", name: "Rent receipt December.pdf", mime: "application/pdf", size: 86_000, pages: 1, created_at: ago(30 * MIN), conversation_id: null, made: false, from_email: true, version: 1 },
   { id: "file-rent", name: "Rent agreement.pdf", mime: "application/pdf", size: 1_240_000, pages: 6, created_at: ago(3 * DAY), conversation_id: "launch-email", made: false, version: 1 },
 ];
 

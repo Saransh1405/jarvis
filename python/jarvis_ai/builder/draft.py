@@ -84,7 +84,7 @@ SYSTEM = """You set up bots for Jarvis, a personal assistant app. The user descr
 A bot is an AI assistant that can:
 - talk with the user about anything: explain, teach, practise, plan, write, give ideas and feedback
 - web: search the web and read public pages, such as news, prices, blogs, product pages and public posts that a search finds
-- read_email, send_email: the user's own Gmail
+- read_email, send_email: the user's own Gmail, with the files in emails
 - read_calendar, add_events: the user's own Google Calendar
 - browser: open a website and use it, with logins the user does themselves
 - browser_submit: press send, post, buy or book on a website, after asking the user each time
