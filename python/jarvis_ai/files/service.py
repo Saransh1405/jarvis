@@ -377,6 +377,12 @@ class Files:
             "files": await self._store.list(user_id),
         }
 
+    async def pin(self, user_id: str, file_id: str, pinned: bool) -> File:
+        row = await self._store.pin(user_id, file_id, pinned)
+        if row is None:
+            raise LookupError("That file isn’t there any more.")
+        return row
+
     async def link(self, user_id: str, file_id: str) -> str:
         row = await self.get(user_id, file_id)
         return self.storage.link(row.id)

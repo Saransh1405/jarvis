@@ -70,6 +70,7 @@ class Task:
     check_at: datetime | None = None  # when to look for the email again
     notes: list[dict[str, str]] = field(default_factory=list)  # what the user added while it was going: {"text", "at"}
     notes_read: int = 0  # how many of those the task has taken in
+    pinned: bool = False  # on the Files screen
     steps: list[TaskStep] = field(default_factory=list)
 
     @property

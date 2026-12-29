@@ -66,6 +66,10 @@ class NoteIn(BaseModel):
     text: str = Field(..., min_length=1, max_length=1000, pattern=r"\S")
 
 
+class Pin(BaseModel):
+    pinned: bool
+
+
 class NoteOut(BaseModel):
     text: str
     at: str
@@ -102,6 +106,7 @@ class TaskOut(BaseModel):
     goal: GoalOut | None = None  # open-ended tasks only
     watching: Watching | None = None  # whose email it is waiting for
     notes: list[NoteOut] = []  # what the user added while it was going
+    pinned: bool = False  # what it wrote, on the Files screen
     files: list[dict[str, Any]] = []  # what it made: {id, name, mime, pages}
     created_at: str
     updated_at: str
@@ -161,6 +166,7 @@ def task_out(task: Task) -> TaskOut:
         watching=watching,
         notes=[NoteOut(**n, read=i < task.notes_read) for i, n in enumerate(task.notes)],
         goal=GoalOut(**{k: task.goal[k] for k in GoalOut.model_fields}) if task.goal else None,
+        pinned=task.pinned,
         created_at=_iso(task.created_at) or "",
         updated_at=_iso(task.updated_at) or "",
         started_at=_iso(task.started_at),
@@ -224,7 +230,7 @@ async def list_tasks(
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[TaskOut]:
     user_id = _user(request, x_user_id)
-    rows = await _service(request).list(user_id, status=status, limit=limit)
+    rows = await _service(request).list(user_id, status=status, limit=limit, pinned_too=True)
     return await _shown(request, user_id, rows)
 
 
@@ -251,6 +257,21 @@ async def cancel_task(
         raise HTTPException(status_code=404, detail="task not found") from None
     except TaskConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.put("/api/v1/tasks/{task_id}/pin", response_model=TaskOut)
+async def pin_task(
+    task_id: str,
+    body: Pin,
+    request: Request,
+    x_user_id: str | None = Header(default=None, alias="X-User-ID"),
+) -> TaskOut:
+    """Keep what it wrote at the top of Files."""
+    user_id = _user(request, x_user_id)
+    try:
+        return (await _shown(request, user_id, [await _service(request).pin(user_id, task_id, body.pinned)]))[0]
+    except LookupError:
+        raise HTTPException(status_code=404, detail="task not found") from None
 
 
 @router.post("/api/v1/tasks/{task_id}/notes", response_model=TaskOut)

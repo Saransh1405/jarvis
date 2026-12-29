@@ -307,6 +307,9 @@ def test_api_create_list_get_and_stream(client: TestClient) -> None:
     assert task_id in [t["id"] for t in client.get("/api/v1/tasks").json()]
     assert task_id in [t["id"] for t in client.get("/api/v1/tasks?status=done").json()]
     assert client.get("/api/v1/tasks?status=bogus").status_code == 422
+    assert body["pinned"] is False
+    assert client.put(f"/api/v1/tasks/{task_id}/pin", json={"pinned": True}).json()["pinned"] is True
+    assert client.put("/api/v1/tasks/does-not-exist/pin", json={"pinned": True}).status_code == 404
 
     with client.stream("GET", f"/api/v1/tasks/{task_id}/stream") as stream:
         events = [json.loads(line[6:]) for line in stream.iter_lines() if line.startswith("data: ")]

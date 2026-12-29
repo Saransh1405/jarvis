@@ -370,7 +370,9 @@ const events = (run: (send: (event: unknown) => void) => Promise<void>, signal?:
 
 let files: StoredFile[] = [
   { id: "file-receipt", name: "Rent receipt December.pdf", mime: "application/pdf", size: 86_000, pages: 1, created_at: ago(30 * MIN), conversation_id: null, made: false, from_email: true, version: 1 },
-  { id: "file-rent", name: "Rent agreement.pdf", mime: "application/pdf", size: 1_240_000, pages: 6, created_at: ago(3 * DAY), conversation_id: "launch-email", made: false, version: 1 },
+  { id: "file-costs", name: "Launch costs.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size: 18_400, pages: 1, created_at: ago(5 * 60 * MIN), conversation_id: "launch-email", made: true, version: 2, bot_id: "launch" },
+  { id: "file-venue", name: "Venue at night.jpg", mime: "image/jpeg", size: 2_310_000, pages: 1, created_at: ago(2 * DAY), conversation_id: "launch-email", made: false, version: 1, bot_id: "launch" },
+  { id: "file-rent", name: "Rent agreement.pdf", mime: "application/pdf", size: 1_240_000, pages: 6, created_at: ago(3 * DAY), conversation_id: "launch-email", made: false, version: 1, pinned: true },
 ];
 
 function streamReply(message: string, conversationId: string | null, botId: string | null, fileIds: string[]): Response {
@@ -474,6 +476,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
     case "files": {
       const mine = PLANS.find((p) => p.id === plan)!;
       if (method === "DELETE") { files = files.filter((f) => f.id !== id); return nothing(); }
+      if (action === "pin") { files = files.map((f) => (f.id === id ? { ...f, pinned: Boolean(body.pinned) } : f)); return json(files.find((f) => f.id === id)); }
       if (action === "link") return json({ url: "about:blank" });
       if (action === "done") return json(files.find((f) => f.id === id));
       if (method === "GET") return json({ on: true, largest: mine.file_mb * 1e6, space: mine.space_mb * 1e6, used: files.reduce((n, f) => n + f.size, 0), files });
@@ -720,6 +723,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
           }
         }, init.signal);
       }
+      if (action === "pin") tasks = tasks.map((t) => (t.id === id ? { ...t, pinned: Boolean(body.pinned) } : t));
       if (action === "notes") change(id, (t) => ({ ...t, notes: [...(t.notes ?? []), { text: String(body.text), at: ago(0), read: false }] }));
       if (action === "cancel") change(id, (t) => ({ ...t, status: "cancelled", pending_action: null, watching: null, steps: t.steps.map((s) => (s.status === "done" ? s : { ...s, status: "skipped" })) }));
       if (action === "retry") {

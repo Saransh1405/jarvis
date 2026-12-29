@@ -51,6 +51,7 @@ class File:
     conversation_id: str | None = None
     task_id: str | None = None
     version: int = 1
+    pinned: bool = False
 
     @property
     def ref(self) -> dict:
@@ -122,6 +123,13 @@ class InMemoryFiles:
             self.rows[file_id] = replace(self.rows[file_id], conversation_id=conversation_id, task_id=task_id)
         return self.rows.get(file_id)
 
+    async def pin(self, user_id: str, file_id: str, pinned: bool) -> File | None:
+        row = await self.get(user_id, file_id)
+        if row is None or row.status != "ready":
+            return None
+        self.rows[file_id] = replace(row, pinned=pinned)
+        return self.rows[file_id]
+
     async def hide(self, user_id: str, file_id: str) -> bool:
         if await self.get(user_id, file_id) is None:
             return False
@@ -134,11 +142,11 @@ class InMemoryFiles:
                 self.rows[row.id] = replace(row, status="deleted")
 
     async def leftovers(self) -> list[str]:
-        """Hide what was never finished or never sent, then say whose contents can go."""
+        """Hide what was never finished, or never sent or pinned, then say whose contents can go."""
         now = _now()
         for row in list(self.rows.values()):
             age = now - row.created_at
-            unused = row.status == "ready" and row.source == "upload" and row.conversation_id is None and age > UNUSED_TIME
+            unused = row.status == "ready" and row.source == "upload" and row.conversation_id is None and not row.pinned and age > UNUSED_TIME
             if unused or (row.status == "waiting" and age > UPLOAD_TIME):
                 self.rows[row.id] = replace(row, status="deleted")
         return [r.id for r in self.rows.values() if r.status == "deleted" and now - r.created_at > UPLOAD_TIME][:100]
@@ -176,7 +184,7 @@ class InMemoryFiles:
         return [n for _, n in sorted(mine, reverse=True)][:limit]
 
 
-_COLUMNS = "id::text, user_id, name, mime, size, pages, source, status, created_at, bot_id, conversation_id, task_id, version"
+_COLUMNS = "id::text, user_id, name, mime, size, pages, source, status, created_at, bot_id, conversation_id, task_id, version, pinned"
 
 
 def _row(row: asyncpg.Record | None) -> File | None:
@@ -259,6 +267,11 @@ class FilesRepository:
             f"UPDATE files SET conversation_id = $2, task_id = $3 WHERE id = $1::uuid RETURNING {_COLUMNS}", file_id, conversation_id, task_id
         ))
 
+    async def pin(self, user_id: str, file_id: str, pinned: bool) -> File | None:
+        return _row(await self._pool.fetchrow(
+            f"UPDATE files SET pinned = $3 WHERE id::text = $1 AND user_id = $2 AND status = 'ready' RETURNING {_COLUMNS}", file_id, user_id, pinned
+        ))
+
     async def hide(self, user_id: str, file_id: str) -> bool:
         done = await self._pool.execute(
             "UPDATE files SET status = 'deleted' WHERE id::text = $1 AND user_id = $2 AND status <> 'deleted'", file_id, user_id
@@ -269,12 +282,12 @@ class FilesRepository:
         await self._pool.execute("UPDATE files SET status = 'deleted' WHERE user_id = $1 AND bot_id = $2", user_id, bot_id)
 
     async def leftovers(self) -> list[str]:
-        """Hide what was never finished or never sent, then say whose contents can go."""
+        """Hide what was never finished, or never sent or pinned, then say whose contents can go."""
         await self._pool.execute(
             """
             UPDATE files SET status = 'deleted'
             WHERE (status = 'waiting' AND created_at < NOW() - $1::interval)
-               OR (status = 'ready' AND source = 'upload' AND conversation_id IS NULL AND created_at < NOW() - $2::interval)
+               OR (status = 'ready' AND source = 'upload' AND conversation_id IS NULL AND NOT pinned AND created_at < NOW() - $2::interval)
             """,
             UPLOAD_TIME, UNUSED_TIME,
         )
