@@ -2,7 +2,7 @@
 
 Two parts, each with its own switch. Both stay off until set, and both need files first: `docs/Files_Setup.md`.
 
-- **Recordings:** people attach audio and video, and ask about it. Works for MP3, M4A, WAV, OGG, FLAC, AAC, MP4, MOV and WebM.
+- **Recordings:** people attach audio and video, and ask about it. Works for MP3, M4A, WAV, OGG, FLAC, AAC, MP4, MOV and WebM. This also turns on the microphone button in the message box.
 - **Videos:** Jarvis makes clips of 3 to 10 seconds from words or images, or changes a clip of up to 15 seconds.
 
 ## 1. Turn on billing at Google
@@ -45,9 +45,10 @@ Then restart:
 
 1. Attach a short voice recording and ask "What was said, and when?". The answer gives times.
 2. Attach a short video and ask what it shows. The answer uses its sound and still pictures from it.
-3. In Telegram, send a voice message. Jarvis answers it like a typed one.
-4. On the Max plan, write "Make a 5 second video of a kettle boiling on a stove". A box shows that it is being made, and the video takes its place in a few minutes. A notification says it is ready.
-5. Write "Make it night time". That is version 2, and both are in **Files**, **Videos**.
+3. In the message box, tap the microphone, speak, and tap the tick. Your words appear in the box, to check before you send them.
+4. In Telegram, send a voice message. Jarvis answers it like a typed one.
+5. On the Max plan, write "Make a 5 second video of a kettle boiling on a stove". A box shows that it is being made, and the video takes its place in a few minutes. A notification says it is ready.
+6. Write "Make it night time". That is version 2, and both are in **Files**, **Videos**.
 
 To try Max without paying, use Razorpay's test mode on your own computer (`docs/Payments_Setup.md`), or set `PLAN_LIMITS_ENABLED=false` there. Each video still costs real money at Google.
 
@@ -65,7 +66,8 @@ In `python/jarvis_ai/billing/plans.py`, for each calendar month:
 | Longest recording | 10 min | 30 min | 60 min | 120 min |
 | Videos | 0 | 0 | 0 | 8 |
 
-- Minutes are rounded up. A video without sound uses none. A recording that couldn't be heard doesn't count, and neither does a video that wasn't made.
+- Speaking a message uses the same minutes, and one can be up to 3 minutes long.
+- Minutes are rounded up, so a message of ten seconds uses one. A video without sound uses none. A recording that couldn't be heard doesn't count, and neither does a video that wasn't made.
 - The size of a file is limited too, from 10 MB on Free to 200 MB on Max. Telegram allows 20 MB.
 - These always use the server's key, so an Own key user whose key is off gets the Free numbers.
 
@@ -93,5 +95,5 @@ Someone on Max who uses up every video, recording and image costs about ₹840 o
 
 - Google gets the sound of a recording, and is asked not to store it. The chat's AI gets the words and the still pictures.
 - Google has to store a made video for a moment so that it can be downloaded. Jarvis deletes it there right after.
-- A voice message in Telegram isn't kept once it has been turned into words. Other recordings are in **Files** until deleted.
+- What is said into the message box is never stored, and neither is a voice message in Telegram. Other recordings are in **Files** until deleted.
 - Google puts an invisible mark (SynthID) in every video, which says it was made by AI.

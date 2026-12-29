@@ -19,8 +19,7 @@ export function useAttachments(wanted = true) {
   held.current = items;
 
   useEffect(() => {
-    if (!wanted) return;
-    fetchFiles().then((f) => { largest.current = f.largest; setRecordings(Boolean(f.recordings)); setOn(f.on); }).catch(() => {}); // chat works without files
+    fetchFiles().then((f) => { largest.current = f.largest; setRecordings(Boolean(f.recordings)); setOn(wanted && f.on); }).catch(() => {}); // chat works without files
   }, [wanted]);
   useEffect(() => () => uploads.current.forEach((u) => u.abort()), []);
 
@@ -75,7 +74,9 @@ export function useAttachments(wanted = true) {
     /** Whether this server keeps files. */
     on,
     /** For the file picker. */
-    accept: fileAccept(recordings), recordings,
+    accept: fileAccept(recordings),
+    /** Whether this server can listen, also where files can't be attached. */
+    recordings,
     items, over, add, remove, ready,
     uploading: items.some((a) => !a.ref && !a.error),
     clear: () => setItems([]),

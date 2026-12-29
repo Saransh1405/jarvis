@@ -1,12 +1,15 @@
-import { ArrowUp, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Check, LoaderCircle, Mic, Paperclip, Square, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { FileRef } from "@/lib/api";
 import { aboutFiles, useAttachments } from "@/lib/attachments";
+import { canDictate, LONGEST, useDictation } from "@/lib/dictation";
 import { cn } from "@/lib/utils";
 
 type Props = { onSend: (text: string, files?: FileRef[]) => void; /** Whether files can come with it. */ attach?: boolean; examples: string[]; label: string; autoFocus?: boolean; busy?: boolean; onStop?: () => void; disabled?: boolean; className?: string };
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
 /**
  * The box for talking to Jarvis. It cycles through things you can ask, so nobody faces a blank field.
  * The cycling idea comes from Aceternity UI's "placeholders and vanish input", without the vanish effect.
@@ -17,6 +20,11 @@ export function Composer({ onSend, examples, label, autoFocus, busy, onStop, dis
   const still = useReducedMotion();
   const files = useAttachments(attach);
   const picker = useRef<HTMLInputElement>(null);
+  const voice = useDictation((words) => {
+    setText((t) => (t.trim() ? `${t.trimEnd()} ${words}` : words));
+    requestAnimationFrame(() => { const b = box.current; b?.focus(); b?.setSelectionRange(b.value.length, b.value.length); });
+  });
+  const speaking = voice.state !== "off";
   const empty = !text.trim() && !files.ready.length;
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -25,7 +33,7 @@ export function Composer({ onSend, examples, label, autoFocus, busy, onStop, dis
     return () => clearInterval(t);
   }, [still, text, examples.length]);
   const send = () => {
-    if (empty || files.uploading || busy || disabled) return;
+    if (empty || speaking || files.uploading || busy || disabled) return;
     onSend(text.trim() || aboutFiles(files.ready), files.ready);
     files.clear();
     setText("");
@@ -42,6 +50,19 @@ export function Composer({ onSend, examples, label, autoFocus, busy, onStop, dis
             </li>
           ))}
         </ul>
+      )}
+      {(speaking || voice.problem) && (
+        <div className="flex items-center gap-2.5 pt-2.5 pr-2 pl-4 text-sm">
+          {voice.state === "listening" && <span aria-hidden="true" className="size-2 shrink-0 animate-pulse rounded-full bg-destructive motion-reduce:animate-none" />}
+          <p role="status" className={cn("min-w-0", voice.problem && "text-destructive")}>
+            {voice.problem || (voice.state === "asking" ? "Waiting for the microphone…" : voice.state === "writing" ? "Writing it down…" : "Listening. Tap the tick when you’re done.")}
+          </p>
+          {voice.state === "listening" && <span aria-hidden="true" className="text-muted-foreground tabular-nums">{clock(voice.seconds)}{voice.seconds >= LONGEST - 30 && ` of ${clock(LONGEST)}`}</span>}
+          <span className="ml-auto flex shrink-0 gap-1">
+            {voice.again && <Button type="button" size="sm" variant="ghost" onClick={voice.again}>Try again</Button>}
+            {speaking ? <Button type="button" size="sm" variant="ghost" onClick={voice.cancel}>Cancel</Button> : <Button type="button" size="icon-sm" variant="ghost" aria-label="Dismiss" onClick={voice.cancel}><X /></Button>}
+          </span>
+        </div>
       )}
       <div className="flex items-end">
       {files.on && (
@@ -65,8 +86,12 @@ export function Composer({ onSend, examples, label, autoFocus, busy, onStop, dis
           className="block field-sizing-content max-h-48 min-h-14 w-full resize-none bg-transparent px-4 py-4 text-base outline-none"
         />
       </div>
-      <div className="p-2">
-        {busy ? <Button type="button" size="icon" aria-label="Stop answering" onClick={onStop}><Square className="fill-current" /></Button> : <Button type="submit" size="icon" aria-label="Send" disabled={empty || files.uploading || disabled}><ArrowUp /></Button>}
+      <div className="flex gap-1 p-2">
+        {files.recordings && canDictate() && (
+          voice.state === "listening" ? <Button type="button" size="icon" variant="secondary" aria-label="Done speaking" title="Done speaking" onClick={voice.finish}><Check /></Button>
+            : <Button type="button" size="icon" variant="ghost" disabled={disabled || speaking} aria-label="Speak your message" title="Speak your message. You can check the words before you send it." onClick={voice.start}>{speaking ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Mic />}</Button>
+        )}
+        {busy ? <Button type="button" size="icon" aria-label="Stop answering" onClick={onStop}><Square className="fill-current" /></Button> : <Button type="submit" size="icon" aria-label="Send" disabled={empty || speaking || files.uploading || disabled}><ArrowUp /></Button>}
       </div>
       </div>
     </form>
