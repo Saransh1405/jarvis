@@ -125,7 +125,7 @@ export default function Chat() {
 
   // Follow the answer as it's written, unless you've scrolled up to read.
   const last = chat?.messages?.[chat.messages.length - 1];
-  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [id, chat?.messages?.length, status]);
+  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [id, chat?.messages?.length, status, Boolean(last?.pending)]);
   useEffect(() => {
     const el = document.documentElement;
     if (answering && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;

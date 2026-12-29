@@ -72,8 +72,8 @@ async def read(google: GoogleService, user_id: str, message_id: str) -> dict[str
     }
 
 
-async def attachment(google: GoogleService, user_id: str, message_id: str, name: str, largest: int) -> tuple[str, bytes]:
-    """One file of an email, by its name."""
+async def attachment(google: GoogleService, user_id: str, message_id: str, name: str, largest: int) -> tuple[str, bytes, list[str]]:
+    """One file of an email, by its name, and the names of its other files."""
     url = _message_url(message_id)
     message = await google.request(user_id, GMAIL_READ, "GET", url, params={"format": "full"})
     files = _attached(message.get("payload") or {})
@@ -88,7 +88,7 @@ async def attachment(google: GoogleService, user_id: str, message_id: str, name:
         raise GoogleError(f"“{found[0]}” is too large to open. Files can be up to {largest / 1_000_000:g} MB on this plan.")
     if body.get("attachmentId"):
         body = await google.request(user_id, GMAIL_READ, "GET", f"{url}/attachments/{body['attachmentId']}")
-    return found[0], _decoded(body.get("data") or "")
+    return found[0], _decoded(body.get("data") or ""), [n for n in files if n != found[0]]
 
 
 async def find_reply(

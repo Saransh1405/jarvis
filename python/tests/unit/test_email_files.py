@@ -11,6 +11,7 @@ import pytest
 
 from jarvis_ai.actions.describe import describe_action
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
+from jarvis_ai.conversations import InMemoryConversationsStore
 from jarvis_ai.files import Files, FilesRepository
 from jarvis_ai.google import gmail, google_prompt
 from jarvis_ai.google.service import GoogleError
@@ -98,6 +99,10 @@ async def test_open_a_pdf(google, fake, files) -> None:  # noqa: F811
     fake.attached = [("Invoice.pdf", pdf(words=INVOICE.replace("4500", "9900")))]  # the same name and size, other contents
     assert "9900" in await open_it(ctx)
     assert len((await files.overview(USER))["files"]) == 2
+    assert "other files" not in out
+    fake.attached.append(("Privacy.pdf", pdf(words="Private")))
+    out = await open_it(ctx)
+    assert "never describe one you haven’t opened" in out and "Other files in the email: Privacy.pdf" in out
 
 
 @pytest.mark.asyncio
@@ -248,6 +253,19 @@ async def test_one_yes_sends_the_file_that_was_shown(google, fake, files) -> Non
     assert (part.get_filename(), part.get_content_type(), part.get_content()) == ("बिल 1.pdf", PDF, data)
     assert mail["To"] == "nisha@example.com" and "Here it is." in mail.get_body().get_content()
     assert about == {} and fake.sent == []
+
+
+@pytest.mark.asyncio
+async def test_a_reopened_chat_shows_the_same_files(google, fake, files) -> None:  # noqa: F811
+    await connect(google, fake)
+    await files.from_email(USER, "a.pdf", pdf())
+    orch = orchestrator(google, files, [send_call("a.pdf"), AgentTurn(text="Sent.")], conversations=InMemoryConversationsStore())
+    first = await orch.chat("send a.pdf to nisha", None, user_id=USER)
+    rows = await orch.list_messages_for_user(USER, first["conversation_id"])
+    [call] = rows[-1]["metadata"]["tool_calls"]
+    assert json.loads(call["function"]["arguments"]) == first["pending_action"]["arguments"]
+    await orch.approve_action(first["pending_action"]["action_id"], USER)
+    assert len(fake.uploads) == 1 and (await orch.list_messages_for_user(USER, first["conversation_id"]))[-1]["content"] == "Sent."
 
 
 @pytest.mark.asyncio

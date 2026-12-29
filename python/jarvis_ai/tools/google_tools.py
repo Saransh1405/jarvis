@@ -139,7 +139,7 @@ async def _open_email_file(args: dict[str, Any], ctx: ToolContext) -> str:
     question = _text(args, "question")[:500]
     try:
         largest = (await ctx.files.overview(ctx.user_id))["largest"]
-        name, data = await gmail.attachment(ctx.google, ctx.user_id, _text(args, "message_id"), _text(args, "name"), largest)
+        name, data, others = await gmail.attachment(ctx.google, ctx.user_id, _text(args, "message_id"), _text(args, "name"), largest)
         row = await ctx.files.from_email(
             ctx.user_id, name, data, bot_id=ctx.bot_scope, conversation_id=ctx.conversation_id, task_id=ctx.task_id
         )
@@ -155,7 +155,11 @@ async def _open_email_file(args: dict[str, Any], ctx: ToolContext) -> str:
     note = f" {file.note}" if file.note else ""
     if " | " in said:  # small models pass on the rate and lose the quantity, and then every amount is wrong
         note += " When you pass on rows of a table, give every column under its heading, quantities too."
-    return f"“{row.name}” is open, and kept in the user’s Files under that name.{note}\n{outside_text(said or '(nothing could be read)')}"
+    text = said or "(nothing could be read)"
+    if others:  # models describe the rest by their names; the names are the sender's words, so they stay inside
+        note += " The email has other files, listed at the end. This doesn’t open them: open each one you need, and never describe one you haven’t opened."
+        text += f"\n\nOther files in the email: {', '.join(others)}"
+    return f"“{row.name}” is open, and kept in the user’s Files under that name.{note}\n{outside_text(text)}"
 
 
 async def _look(llm: Any, file: OpenFile, question: str) -> str:
