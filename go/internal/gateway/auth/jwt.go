@@ -14,11 +14,16 @@ var (
 	ErrExpiredToken = errors.New("token expired")
 )
 
+// MaxSignIn is how long a sign-in can be renewed before the password is needed again.
+const MaxSignIn = 30 * 24 * time.Hour
+
 type Claims struct {
 	UserID      string   `json:"user_id"`
 	Email       string   `json:"email,omitempty"`
 	Roles       []string `json:"roles,omitempty"`
 	Permissions []string `json:"permissions,omitempty"`
+	// SignedInAt is when the password was last given. Renewing keeps it.
+	SignedInAt *jwt.NumericDate `json:"signed_in_at,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -75,11 +80,36 @@ func (v *Validator) Validate(tokenStr string) (*Claims, error) {
 }
 
 func (v *Validator) IssueToken(userID string, roles, permissions []string, ttl time.Duration) (string, error) {
+	return v.issue(userID, roles, permissions, time.Now(), ttl)
+}
+
+// Renew gives a fresh token for a sign-in that is still valid, and how long it lasts.
+// No token lasts past MaxSignIn after the password was given.
+func (v *Validator) Renew(old *Claims, ttl time.Duration) (string, time.Duration, error) {
+	since := old.SignedInAt
+	if since == nil {
+		since = old.IssuedAt // from before sign-ins were renewed
+	}
+	if since == nil {
+		return "", 0, ErrInvalidToken
+	}
+	if left := time.Until(since.Add(MaxSignIn)); left < ttl {
+		ttl = left
+	}
+	if ttl <= 0 {
+		return "", 0, ErrExpiredToken
+	}
+	token, err := v.issue(old.UserID, old.Roles, old.Permissions, since.Time, ttl)
+	return token, ttl, err
+}
+
+func (v *Validator) issue(userID string, roles, permissions []string, signedInAt time.Time, ttl time.Duration) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		UserID:      userID,
 		Roles:       roles,
 		Permissions: permissions,
+		SignedInAt:  jwt.NewNumericDate(signedInAt),
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    v.issuer,
 			Audience:  jwt.ClaimStrings{v.audience},

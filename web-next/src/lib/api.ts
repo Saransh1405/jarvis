@@ -186,6 +186,25 @@ function headers(json = false): Record<string, string> {
   return h;
 }
 
+const RENEW_AFTER = 60 * 60 * 1000;
+let triedAt = 0;
+/** Swaps a sign-in over an hour old for a fresh one, so using Jarvis keeps you signed in. If it fails, the old one carries on. */
+async function renewSignIn(): Promise<void> {
+  const old = getToken();
+  if (!old || SHOW_HARDCODED_UI || Date.now() - triedAt < RENEW_AFTER) return;
+  try {
+    const { iat } = JSON.parse(atob(old.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { iat: number };
+    if (Date.now() - iat * 1000 < RENEW_AFTER) return;
+    triedAt = Date.now();
+    const res = await callApi("/api/v1/auth/renew", { method: "POST", headers: headers() });
+    const data = (await parse(res)) as { access_token?: string } | null;
+    // Signing out or in while this ran wins.
+    if (res.ok && data?.access_token && getToken() === old) setToken(data.access_token);
+  } catch {
+    // The next hour tries again.
+  }
+}
+
 /** The user's plan has none left today. */
 export class PlanLimitError extends Error {}
 
@@ -200,6 +219,7 @@ async function request<T>(method: string, path: string, fallback: string, body?:
   if (res.status === 401) throw new UnauthorizedError();
   if (res.status === 402) throw new PlanLimitError(errorMessage(data, fallback));
   if (!res.ok) throw new ApiError(errorMessage(data, fallback), res.status);
+  void renewSignIn();
   return data as T;
 }
 

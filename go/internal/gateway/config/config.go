@@ -58,6 +58,9 @@ type Config struct {
 	InternalAPIToken      string
 }
 
+// A sign-in ends when Jarvis goes unused for this long. The web app renews it while in use.
+const defaultSignIn = 7 * 24 * time.Hour
+
 // Webhooks carry no JWT; each one is checked by its own secret or signature.
 var webhookPaths = []string{"/api/v1/channels/telegram/webhook", "/api/v1/billing/webhook", "/api/v1/apps/github/webhook"}
 
@@ -123,7 +126,7 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("GATEWAY_MAX_BODY_BYTES: %w", err)
 	}
 
-	jwtTTL, err := envDuration("JWT_TTL", 24*time.Hour)
+	jwtTTL, err := envDuration("JWT_TTL", defaultSignIn)
 	if err != nil {
 		return nil, fmt.Errorf("JWT_TTL: %w", err)
 	}

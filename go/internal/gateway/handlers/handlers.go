@@ -38,6 +38,7 @@ func RegisterRoutes(
 	{
 		api.POST("/auth/signup", authHandler.Signup)
 		api.POST("/auth/login", authHandler.Login)
+		api.POST("/auth/renew", authHandler.Renew)
 		api.GET("/me/settings", settingsHandler.Get)
 		api.PATCH("/me/settings", settingsHandler.Patch)
 

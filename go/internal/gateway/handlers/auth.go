@@ -134,10 +134,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 }
 
 func (h *AuthHandler) respondWithToken(c *gin.Context, userID string) {
-	ttl := h.cfg.JWTTTL
-	if ttl <= 0 {
-		ttl = 24 * time.Hour
-	}
+	ttl := h.ttl()
 
 	roles := h.cfg.DevAuthRoles
 	if len(roles) == 0 {
@@ -154,6 +151,32 @@ func (h *AuthHandler) respondWithToken(c *gin.Context, userID string) {
 		return
 	}
 
+	respond(c, token, ttl, userID)
+}
+
+// Renew swaps a sign-in that is still valid for a fresh one, so using Jarvis keeps you signed in.
+func (h *AuthHandler) Renew(c *gin.Context) {
+	claims, ok := auth.ClaimsFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "sign in first")
+		return
+	}
+	token, ttl, err := h.validator.Renew(claims, h.ttl())
+	if err != nil {
+		response.Unauthorized(c, "sign in again")
+		return
+	}
+	respond(c, token, ttl, claims.UserID)
+}
+
+func (h *AuthHandler) ttl() time.Duration {
+	if h.cfg.JWTTTL <= 0 {
+		return 24 * time.Hour
+	}
+	return h.cfg.JWTTTL
+}
+
+func respond(c *gin.Context, token string, ttl time.Duration, userID string) {
 	response.JSON(c, http.StatusOK, LoginResponse{
 		AccessToken: token,
 		TokenType:   "Bearer",
