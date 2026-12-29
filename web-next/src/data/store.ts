@@ -84,7 +84,7 @@ function openQuestion(m: api.ChatMessage): PendingAction | null {
   if (!call?.function?.name) return null;
   try {
     const args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
-    return api.withActionId({ action_id: null, tool_call_id: call.id ?? "", tool_name: call.function.name, arguments: args, words: m.metadata?.words, editable: m.metadata?.editable }, m.content) as PendingAction | null;
+    return api.withActionId({ action_id: null, tool_call_id: call.id ?? "", tool_name: call.function.name, arguments: args, words: m.metadata?.words, editable: m.metadata?.editable, reason: m.metadata?.reason }, m.content) as PendingAction | null;
   } catch {
     return null;
   }

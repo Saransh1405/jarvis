@@ -409,9 +409,10 @@ class Skills:
         elif task.status == "waiting":
             waiting = task.waiting_step()
             ask = (waiting.ask or {}).get("tool_name", "something") if waiting else "something"
+            why = (waiting.ask or {}).get("reason") if waiting else ""
             await self.tell(
                 skill,
-                f"I need your OK to {ask.replace('_', ' ')}. Open Tasks to see it.",
+                f"I need your OK to {ask.replace('_', ' ')}. {f'{why} ' if why else ''}Open Tasks to see it.",
                 f"{task.id}:{waiting.action_id if waiting else ''}",
                 task=task,
             )

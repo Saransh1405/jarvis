@@ -1,5 +1,6 @@
 """In-memory pending actions for tests."""
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -20,6 +21,7 @@ class InMemoryPendingActionsStore:
         messages: list[dict[str, Any]],
         conversation_id: str | None = None,
         task_id: str | None = None,
+        reason: str = "",
     ) -> str:
         action_id = str(uuid4())
         self._items[action_id] = PendingActionRecord(
@@ -33,6 +35,7 @@ class InMemoryPendingActionsStore:
             status="pending",
             created_at=datetime.now(timezone.utc),
             task_id=task_id,
+            reason=reason,
         )
         return action_id
 
@@ -55,18 +58,7 @@ class InMemoryPendingActionsStore:
             return False
         if only_if is not None and record.status != only_if:
             return False
-        self._items[action_id] = PendingActionRecord(
-            id=record.id,
-            user_id=record.user_id,
-            conversation_id=record.conversation_id,
-            tool_call_id=record.tool_call_id,
-            tool_name=record.tool_name,
-            arguments=record.arguments,
-            messages=record.messages,
-            status=status,
-            created_at=record.created_at,
-            task_id=record.task_id,
-        )
+        self._items[action_id] = replace(record, status=status)
         return True
 
     async def list_pending(self, user_id: str, limit: int = 10) -> list[PendingActionRecord]:

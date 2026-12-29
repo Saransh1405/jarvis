@@ -14,6 +14,9 @@ for name in ("IMAGE_PROVIDER", "RECORDING_PROVIDER", "VIDEO_PROVIDER", "R2_ENDPO
     os.environ[name] = ""  # never the real storage in .env
 
 
+FITS = '{"fits": true}'  # what the second look says about an action the user asked for
+
+
 class ScriptedLLM(StubLLMProvider):
     """Test double that returns predetermined agent turns."""
 

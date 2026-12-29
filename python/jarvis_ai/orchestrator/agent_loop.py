@@ -18,6 +18,7 @@ from jarvis_ai.observability.tool_log import (
     log_tool_confirm_required,
     log_tool_policy_denied,
 )
+from jarvis_ai.orchestrator.second_look import needs_look, second_look
 from jarvis_ai.orchestrator.routing import (
     try_extract_calculator_expression,
     try_extract_save_note_content,
@@ -43,6 +44,7 @@ class PendingAction:
     tool_call_id: str
     tool_name: str
     arguments: dict[str, Any]
+    reason: str = ""  # why this is asked although the bot may do it by itself
 
 
 @dataclass
@@ -242,8 +244,8 @@ async def _agent_loop(
                     results.append(_policy_denied_message(call.name, call.name in turned_off))
                     continue
 
-                arguments = call.arguments
-                if decision == PolicyDecision.NEEDS_CONFIRM and tool is not None and tool.prepare is not None:
+                arguments, reason = call.arguments, ""
+                if tool is not None and tool.prepare is not None:
                     try:
                         arguments = await tool.prepare(call.arguments, ctx)
                     except BrowserError as exc:
@@ -252,6 +254,12 @@ async def _agent_loop(
                     except NotPossible as exc:
                         results.append(str(exc))
                         continue
+
+                if decision == PolicyDecision.ALLOW and needs_look(tool):
+                    checker = await ctx.llm() if ctx.llm is not None else llm
+                    reason = await second_look(checker, tool, arguments, ctx, messages)
+                    if reason:
+                        decision = PolicyDecision.NEEDS_CONFIRM
 
                 if decision == PolicyDecision.NEEDS_CONFIRM:
                     # Keep results of calls that already ran and drop calls after this one, so
@@ -267,6 +275,7 @@ async def _agent_loop(
                             arguments=arguments,
                             messages=messages,
                             conversation_id=conversation_id,
+                            reason=reason,
                         )
                     log_tool_confirm_required(ctx.user_id, call.name, action_id)
                     confirm_msg = _needs_confirm_message(call.name, action_id)
@@ -278,6 +287,7 @@ async def _agent_loop(
                             tool_call_id=call.id,
                             tool_name=call.name,
                             arguments=arguments,
+                            reason=reason,
                         ),
                     )
 

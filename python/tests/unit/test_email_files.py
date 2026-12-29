@@ -22,7 +22,7 @@ from jarvis_ai.tasks import InlineDispatcher, InMemoryTasksStore, TaskRunner, Ta
 from jarvis_ai.tools import build_default_registry
 from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.context import ToolContext
-from tests.conftest import ScriptedLLM
+from tests.conftest import FITS, ScriptedLLM
 from tests.unit.test_files import PDF, files, pdf, picture  # noqa: F401
 from tests.unit.test_google import SEND, USER, FakeGoogle, connect, google  # noqa: F401
 
@@ -297,9 +297,13 @@ async def test_files_ask_even_when_the_bot_may_send(google, fake, files) -> None
     rules = {"send_email": "allow"}
     from jarvis_ai.orchestrator.agent_loop import run_agent
 
+    class Fits(ScriptedLLM):
+        async def complete(self, message, system=None):
+            return FITS
+
     plain = AgentTurn(tool_calls=[ToolCall(id="c0", name="send_email", arguments=SEND)])
     tools = build_default_registry(google=True, files=True)
-    result = await run_agent(ScriptedLLM([plain, send_call("a.pdf")]), tools, "send it", user_id=USER, tool_ctx=context(google, files, rules=rules))
+    result = await run_agent(Fits([plain, send_call("a.pdf")]), tools, "send it", user_id=USER, tool_ctx=context(google, files, rules=rules))
     assert len(fake.sent) == 1 and not fake.uploads
     assert result.pending_action.arguments["files"][0]["name"] == "a.pdf"
 

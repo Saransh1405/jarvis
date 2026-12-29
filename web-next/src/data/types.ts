@@ -8,7 +8,7 @@ export type PlanId = api.Plan["id"];
 /** The main bot is always MAIN here. On the server its chats, tasks and memories have no bot id. */
 export type Bot = api.Bot;
 
-export type PendingAction = { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: api.AskWords | null; editable?: string[] };
+export type PendingAction = { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: api.AskWords | null; editable?: string[]; reason?: string };
 export type StepStatus = api.TaskStepItem["status"];
 export type TaskStep = { id: string; name: string; status: StepStatus; cost_inr: number };
 export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "files" | "reports" | "pinned" | "goal" | "watching" | "notes" | "created_at" | "updated_at"> & {

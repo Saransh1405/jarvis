@@ -66,6 +66,7 @@ class PendingActionsStore(Protocol):
         arguments: dict[str, Any],
         messages: list[dict[str, Any]],
         conversation_id: str | None = None,
+        reason: str = "",
     ) -> str: ...
 
     async def get_for_user(self, action_id: str, user_id: str) -> Any | None: ...
@@ -111,6 +112,7 @@ class ToolContext:
     findings: Any | None = None  # what its bots found in earlier tasks
     bot_scope: str | None = None  # whose skills; None = the main bot
     rules: dict[str, str] = field(default_factory=dict)  # what this bot may do without asking
+    job: str = ""  # the bot's job, in the user's words
     hidden: frozenset[str] = frozenset()  # tools the user's plan doesn't have
     bot_chat: Any | None = None  # BotChat, to make and change bots; chats only
     llm: Callable[[], Awaitable[Any]] | None = None  # the user's model, for tools that need one
@@ -120,5 +122,7 @@ class ToolContext:
     follow_links: bool = False  # read_page also lists the page's links, and they may be opened
     task_id: str | None = None
     task_text: str = ""
+    task_asked: str = ""  # the same for a model, which has to know that what the user added later counts more
+    started_by: str = ""  # what started the task, such as an email. Other people's words, already marked as such
     wait: dict[str, Any] | None = None  # set by wait_for_reply: the task sleeps after this step
     check: Callable[[], Awaitable[None]] | None = None  # raises when the task should stop now

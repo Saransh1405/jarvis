@@ -28,6 +28,7 @@ from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT
 from jarvis_ai.llm.patience import patiently
 from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
 from jarvis_ai.model_keys import llm_for
+from jarvis_ai.orchestrator.second_look import needs_look, second_look
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.rules import never
 from jarvis_ai.tasks.models import StepSpec, Task, TaskStep
@@ -561,22 +562,29 @@ class GoalRun:
                 task, label, f"Error: the searches left are for {' and '.join(kept)}, which you looked up least. Search for that by name.", tally
             )
 
-        if decision == PolicyDecision.NEEDS_CONFIRM:
-            if tool.prepare is not None:
-                try:
-                    args = await tool.prepare(args, ctx)
-                except BrowserError as exc:
-                    return await self._refuse(task, label, f"Error: {exc}", tally)
-                except NotPossible as exc:
-                    return await self._refuse(task, label, str(exc), tally)
-            step = await self._add(task, label, tally, tool=name, arguments=args)
-            action_id = await r.ask_user(task, step, name, args)
+        shown, reason, look = args, "", UsageTally()
+        if tool.prepare is not None:
+            try:
+                shown = await tool.prepare(args, ctx)
+            except BrowserError as exc:
+                return await self._refuse(task, label, f"Error: {exc}", tally)
+            except NotPossible as exc:
+                return await self._refuse(task, label, str(exc), tally)
+        if decision == PolicyDecision.ALLOW and needs_look(tool):
+            with self._scope(task, None), usage_tally() as look:
+                reason = await second_look(await ctx.llm(), tool, shown, ctx, [], r.skills_used(task))
+        if decision == PolicyDecision.NEEDS_CONFIRM or reason:
+            step = await self._add(task, label, tally, tool=name, arguments=shown)
+            await r.add_cost(step, look)
+            action_id = await r.ask_user(task, step, name, shown, reason)
             await r._store.update_step(
-                step.id, status="waiting", action_id=action_id, ask={"action_id": action_id, "tool_name": name, "arguments": args}
+                step.id, status="waiting", action_id=action_id,
+                ask={"action_id": action_id, "tool_name": name, "arguments": shown, "reason": reason},
             )
             return "waiting"
 
         step = await self._add(task, label, tally, tool=name, arguments=args)
+        await r.add_cost(step, look)
         with self._scope(task, None), usage_tally() as used:
             try:
                 output = await r._registry.run(name, args, ctx)

@@ -49,7 +49,7 @@ export default function BotPage() {
         <TabsList><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="rules">What it may do</TabsTrigger><TabsTrigger value="settings">Settings</TabsTrigger></TabsList>
         <TabsContent value="overview"><Overview bot={bot} now={now.text} /></TabsContent>
         <TabsContent value="rules" className="max-w-3xl">
-          <p className="mb-5 max-w-[62ch] text-base text-muted-foreground">Choose what {bot.name} does by itself, what it checks with you first, and what it must never do. Changes save straight away.</p>
+          <p className="mb-5 max-w-[62ch] text-base text-muted-foreground">Choose what {bot.name} does by itself, what it checks with you first, and what it must never do. When it sends or changes something by itself, a second check compares that with what you asked, and asks you if they don’t match. Changes save straight away.</p>
           <RuleList name={bot.id} rules={bot.rules} onChange={(rid, c) => void updateBot(bot.id, { rules: { [rid]: c } }).then((ok) => ok && toast.success("Rule saved", { description: `${bot.rules.find((r) => r.id === rid)!.label}: ${c === "allow" ? "by itself" : c === "ask" ? "ask me" : "never"}`, id: "rule" }))} />
         </TabsContent>
         <TabsContent value="settings" className="max-w-2xl"><BotSettings key={bot.id} bot={bot} /></TabsContent>

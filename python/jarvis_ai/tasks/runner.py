@@ -32,6 +32,7 @@ from jarvis_ai.orchestrator.agent_loop import (
     resume_agent_after_approval,
     run_agent_with_messages,
 )
+from jarvis_ai.orchestrator.second_look import needs_look, second_look
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.rules import never
@@ -169,7 +170,7 @@ class TaskActions:
         self._inner = inner
         self._task_id = task_id
 
-    async def create(self, user_id, tool_call_id, tool_name, arguments, messages, conversation_id=None):
+    async def create(self, user_id, tool_call_id, tool_name, arguments, messages, conversation_id=None, reason=""):
         return await self._inner.create(
             user_id=user_id,
             tool_call_id=tool_call_id,
@@ -178,6 +179,7 @@ class TaskActions:
             messages=messages,
             conversation_id=conversation_id,
             task_id=self._task_id,
+            reason=reason,
         )
 
     async def get_for_user(self, action_id, user_id):
@@ -554,22 +556,26 @@ class TaskRunner:
         decision = self._policy.evaluate(self._registry.get(name), name, task.user_id, ctx.rules, args)
         if decision == PolicyDecision.DENY:
             return StepOutcome("failed", f"I'm not allowed to {name.replace('_', ' ')}. You can change that in Bots.")
-        if decision == PolicyDecision.NEEDS_CONFIRM:
+        tool, shown, reason = self._registry.get(name), args, ""
+        if (name in ("send_email", "cancel_reminder", "forget_memory") or app_tool(name) is not None) and tool is not None and tool.prepare is not None:
+            try:
+                shown = await tool.prepare(args, ctx)
+            except NotPossible:
+                return None
+        if decision == PolicyDecision.ALLOW and needs_look(tool):
+            reason = await second_look(await ctx.llm(), tool, shown, ctx, [], self.skills_used(task))
+        if decision == PolicyDecision.NEEDS_CONFIRM or reason:
             if self._pending is None:
                 return StepOutcome("failed", "This step needs your approval, but approvals are not set up.")
-            if (name == "send_email" or app_tool(name) is not None) and (tool := self._registry.get(name)) is not None and tool.prepare is not None:
-                try:
-                    args = await tool.prepare(args, ctx)
-                except NotPossible:
-                    return None
             action_id = await TaskActions(self._pending, task.id).create(
                 user_id=task.user_id,
                 tool_call_id=f"task_{step.id}",
                 tool_name=name,
-                arguments=args,
+                arguments=shown,
                 messages=[],
+                reason=reason,
             )
-            return StepOutcome("waiting", ask={"action_id": action_id, "tool_name": name, "arguments": args})
+            return StepOutcome("waiting", ask={"action_id": action_id, "tool_name": name, "arguments": shown, "reason": reason})
         output = await self._registry.run(name, args, ctx)
         await self._log_tool(ctx, name, args, output)
         return None if tool_error(output) else StepOutcome("done", output, tools_used=[name])
@@ -611,18 +617,23 @@ class TaskRunner:
             return StepOutcome("failed", "This step needs your approval, but approvals are not set up.")
         return StepOutcome(
             "waiting",
-            ask={"action_id": pending.action_id, "tool_name": pending.tool_name, "arguments": pending.arguments},
+            ask={"action_id": pending.action_id, "tool_name": pending.tool_name, "arguments": pending.arguments, "reason": pending.reason},
             tools_used=list(result.tools_used),
         )
 
     # ---------- used by open-ended tasks ----------
 
-    async def ask_user(self, task: Task, step: TaskStep, name: str, args: dict[str, Any]) -> str:
+    async def ask_user(self, task: Task, step: TaskStep, name: str, args: dict[str, Any], reason: str = "") -> str:
         if self._pending is None:
             raise RuntimeError("This needs your approval, but approvals are not set up.")
         return await TaskActions(self._pending, task.id).create(
-            user_id=task.user_id, tool_call_id=f"task_{step.id}", tool_name=name, arguments=args, messages=[]
+            user_id=task.user_id, tool_call_id=f"task_{step.id}", tool_name=name, arguments=args, messages=[], reason=reason
         )
+
+    @staticmethod
+    def skills_used(task: Task) -> list[str]:
+        """What the skills say that it followed on the way: the user's own instructions, for the second look."""
+        return [s.output or "" for s in task.steps if s.tool == "use_skill" and s.status == "done"]
 
     async def fall_asleep(self, task_id: str) -> bool:
         return await self._store.transition(task_id, ("running",), "watching", check_at=_now() + FIRST_CHECK)
@@ -812,10 +823,13 @@ class TaskRunner:
             findings=self._findings,
             bot_scope=bot.scope,
             rules=bot.rules,
+            job=bot.job,
             hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task) | (mine.hidden if mine else frozenset()),
             browser=browser,
             task_id=task.id,
             task_text=task.words,
+            task_asked=task.asked,
+            started_by=task.input or "",
             check=lambda: self._check(user_id, task.id, bot),
         )
 
