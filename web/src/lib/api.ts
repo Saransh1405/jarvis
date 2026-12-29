@@ -229,7 +229,7 @@ export const updateSettings = (patch: UserSettingsPatch) =>
 
 /** What a message keeps about a file it came with. */
 export type FileRef = { id: string; name: string; mime: string };
-export type StoredFile = FileRef & { size: number; pages: number; created_at: string; conversation_id: string | null; /** By Jarvis, not attached. */ made: boolean; /** Jarvis opened it in an email. */ from_email?: boolean; version: number };
+export type StoredFile = FileRef & { size: number; pages: number; created_at: string; conversation_id: string | null; /** By Jarvis, not attached. */ made: boolean; /** Jarvis opened it in an email. */ from_email?: boolean; version: number; bot_id?: string | null; /** Kept at the top of Files. */ pinned?: boolean };
 /** on = this server keeps files. Sizes are in bytes; space null = no limit. */
 export type FilesInfo = { on: boolean; largest: number; space: number | null; used: number; files: StoredFile[] };
 
@@ -248,6 +248,7 @@ export const CAN_READ = "I can read PDFs, Word, Excel, PowerPoint and CSV files,
 export const fileSize = (bytes: number) => (bytes >= 1e9 ? `${+(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${+(bytes / 1e6).toFixed(1)} MB` : `${Math.ceil(bytes / 1e3)} KB`);
 
 export const fetchFiles = () => request<FilesInfo>("GET", "/api/v1/files", "Couldn’t load your files.");
+export const pinFile = (id: string, pinned: boolean) => request<StoredFile>("PUT", `/api/v1/files/${encodeURIComponent(id)}/pin`, "Couldn’t pin that file.", { pinned });
 export const deleteFile = (id: string) => request<null>("DELETE", `/api/v1/files/${encodeURIComponent(id)}`, "Couldn’t delete that file.");
 
 /** The file goes straight to storage, not through our server. */
@@ -683,6 +684,8 @@ export type TaskItem = {
   sources: string[];
   /** What it made. */
   files?: FileRef[];
+  /** What it wrote is kept at the top of Files. */
+  pinned?: boolean;
   tokens: number;
   cost_usd: number | null;
   steps: TaskStepItem[];
@@ -724,6 +727,8 @@ export const retryTask = (id: string) =>
 /** Change or add something while the task is going. It reads this before its next step. */
 export const addTaskNote = (id: string, text: string) =>
   request<TaskItem>("POST", `/api/v1/tasks/${encodeURIComponent(id)}/notes`, "Couldn’t change the task.", { text });
+export const pinTask = (id: string, pinned: boolean) =>
+  request<TaskItem>("PUT", `/api/v1/tasks/${encodeURIComponent(id)}/pin`, "Couldn’t pin that.", { pinned });
 
 // ---------- what Jarvis offers to do ----------
 

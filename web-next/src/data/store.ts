@@ -19,7 +19,7 @@ const DEFAULT_BUDGET_INR = 50;
 
 const blank = (): State => ({
   loads: {}, flags: {}, bots: [], tasks: [], routines: [], chats: [], memories: [], findings: {}, reminders: [], suggestions: [], notices: [], notices_seen: localStorage.getItem(SEEN) ?? "",
-  connections: [], models: { configured: false, default: { provider: "", model: "" }, keys: [] }, billing: null, usage: null, browser: null,
+  connections: [], models: { configured: false, default: { provider: "", model: "" }, keys: [] }, billing: null, usage: null, browser: null, library: null,
   settings: {
     name: "", email: savedEmail(), timezone: api.browserTimezone(), preferred_channel: "web", brief_enabled: false, brief_time: "08:00",
     brief_sections: { reminders: true, calendar: true, email: true, weather: false }, check_ins: true, quiet_enabled: false, quiet_start: "23:00", quiet_end: "07:00",
@@ -145,6 +145,7 @@ const LOADERS: Record<Resource, () => Promise<Partial<State> | (() => Partial<St
   models: async () => ({ models: await api.fetchModelKeys() }),
   billing: async () => ({ billing: await api.fetchBilling() }),
   usage: async () => ({ usage: await api.fetchUsage(30) }),
+  files: async () => { const f = await api.fetchFiles(); return { library: { ...f, files: f.files.map((x) => ({ ...x, bot_id: viewBot(x.bot_id ?? null) })) } }; },
   browser: async () => ({ browser: await api.fetchBrowser() }),
 };
 /** The list has the newest 200. Keep an older task someone opened from a link. */
@@ -342,6 +343,14 @@ async function moveTask(what: string, call: () => Promise<api.TaskItem>) {
 }
 export const stopTask = (id: string) => moveTask("The task didn’t stop", () => api.cancelTask(id));
 export const retryTask = (id: string) => moveTask("The task didn’t start again", () => api.retryTask(id));
+
+/** Keep a file, or what a task wrote, at the top of Files. */
+export const pinFile = (id: string, pinned: boolean) => change("That wasn’t pinned", () => api.pinFile(id, pinned), () => ({ library: state.library && { ...state.library, files: state.library.files.map((f) => (f.id === id ? { ...f, pinned } : f)) } }));
+export const pinTask = (id: string, pinned: boolean) => change("That wasn’t pinned", () => api.pinTask(id, pinned), () => ({ tasks: state.tasks.map((t) => (t.id === id ? { ...t, pinned } : t)) }));
+export async function deleteFile(id: string): Promise<void> {
+  const r = await change("That file wasn’t deleted", () => api.deleteFile(id));
+  if (r.ok) await refresh("files"); // the room it took is free again
+}
 
 /** Change or add something while it runs. */
 export const addNote = (id: string, text: string) => moveTask("The task wasn’t changed", () => api.addTaskNote(id, text));

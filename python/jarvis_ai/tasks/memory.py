@@ -82,15 +82,16 @@ class InMemoryTasksStore:
                 del self._tasks[task.id]
 
     async def list_for_user(
-        self, user_id: str, status: str | None = None, limit: int = 50
+        self, user_id: str, status: str | None = None, limit: int = 50, pinned_too: bool = False
     ) -> list[Task]:
+        """The newest. pinned_too = and every pinned one, however old."""
         rows = [
             t
             for t in self._tasks.values()
             if t.user_id == user_id and (status is None or t.status == status)
         ]
         rows.sort(key=lambda t: t.created_at, reverse=True)
-        return [copy.deepcopy(t) for t in rows[:limit]]
+        return [copy.deepcopy(t) for i, t in enumerate(rows) if i < limit or (pinned_too and t.pinned)]
 
     async def list_since(self, user_id: str, since: datetime, limit: int = 500) -> list[Task]:
         """What the user started themselves, newest first."""
@@ -101,6 +102,13 @@ class InMemoryTasksStore:
         done = await self.list_for_user(user_id, "done", len(self._tasks))
         rows = [t for t in done if t.bot_id == bot_id and t.goal is not None]
         return sorted(rows, key=lambda t: t.finished_at, reverse=True)[:limit]
+
+    async def pin(self, user_id: str, task_id: str, pinned: bool) -> bool:
+        task = self._tasks.get(task_id)
+        if task is None or task.user_id != user_id or not task.result:
+            return False
+        task.pinned = pinned
+        return True
 
     async def add_note(self, user_id: str, task_id: str, note: dict[str, str], from_statuses: Iterable[str], most: int) -> bool:
         """False when the task is over, or has as many notes as it may."""

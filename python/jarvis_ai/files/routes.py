@@ -19,6 +19,10 @@ class StartUpload(BaseModel):
     size: int = Field(ge=0)
 
 
+class Pin(BaseModel):
+    pinned: bool
+
+
 class FileOut(BaseModel):
     id: str
     name: str
@@ -30,6 +34,8 @@ class FileOut(BaseModel):
     made: bool = False  # by Jarvis
     from_email: bool = False
     version: int = 1
+    bot_id: str | None = None
+    pinned: bool = False
 
 
 class FilesOut(BaseModel):
@@ -76,6 +82,7 @@ def _out(row) -> FileOut:
     return FileOut(
         id=row.id, name=row.name, mime=row.mime, size=row.size, pages=row.pages, created_at=row.created_at,
         conversation_id=row.conversation_id, made=row.source == "made", from_email=row.source == "email", version=row.version,
+        bot_id=row.bot_id, pinned=row.pinned,
     )
 
 
@@ -87,6 +94,11 @@ async def start_upload(body: StartUpload, request: Request, x_user_id: str | Non
 @router.post("/{file_id}/done", response_model=FileOut)
 async def finish_upload(file_id: str, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
     return _out(await _run(_files(request).finish(_user(x_user_id), file_id)))
+
+
+@router.put("/{file_id}/pin", response_model=FileOut)
+async def pin_file(file_id: str, body: Pin, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
+    return _out(await _run(_files(request).pin(_user(x_user_id), file_id, body.pinned)))
 
 
 @router.get("/{file_id}/link")

@@ -143,6 +143,22 @@ async def test_leftovers(store, monkeypatch) -> None:
     assert {f.id for f in await store.list(user)} == {sent.id, telegram.id}
 
 
+@pytest.mark.asyncio
+async def test_pins(store, monkeypatch) -> None:
+    user = str(uuid4())
+    row = await store.add(user, "a.pdf", PDF, 5, "upload", None)
+    assert await store.pin(user, row.id, True) is None  # not until it has arrived
+    assert not (await store.ready(row.id, PDF, 1)).pinned
+    assert await store.pin(str(uuid4()), row.id, True) is None and await store.pin(user, "nonsense", True) is None
+    assert (await store.pin(user, row.id, True)).pinned and (await store.list(user))[0].pinned
+    monkeypatch.setattr(store_module, "UNUSED_TIME", timedelta(0))
+    await store.leftovers()
+    assert await store.list(user)  # never sent, but the user wants it
+    assert not (await store.pin(user, row.id, False)).pinned
+    await store.leftovers()
+    assert await store.list(user) == [] and await store.pin(user, row.id, True) is None
+
+
 # ---------- storage ----------
 
 
@@ -459,6 +475,11 @@ def test_upload_read_delete(client) -> None:
     assert (listed["on"], listed["used"], listed["space"], [f["id"] for f in listed["files"]]) == (True, len(data), 200_000_000, [begun["id"]])
     assert client.get("/api/v1/files", headers={"X-User-ID": "v"}).json()["files"] == []
     assert client.get(f"/api/v1/files/{begun['id']}/link", headers={"X-User-ID": "v"}).status_code == 404
+    pin = f"/api/v1/files/{begun['id']}/pin"
+    assert client.put(pin, json={"pinned": True}, headers={"X-User-ID": "v"}).status_code == 404
+    assert client.put(pin, json={}, headers=me).status_code == 422
+    assert client.put(pin, json={"pinned": True}, headers=me).json()["pinned"] is True
+    assert client.get("/api/v1/files", headers=me).json()["files"][0]["pinned"] is True
     link = client.get(f"/api/v1/files/{begun['id']}/link", headers=me).json()["url"]
     got = client.get(link)
     assert got.content == data and got.headers["content-type"] == PDF and "Bill.pdf" in got.headers["content-disposition"]

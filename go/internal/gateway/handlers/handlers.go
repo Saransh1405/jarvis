@@ -96,6 +96,9 @@ func RegisterRoutes(
 		api.POST("/files/:id/done", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/files/"+url.PathEscape(c.Param("id"))+"/done")
 		})
+		api.PUT("/files/:id/pin", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/files/"+url.PathEscape(c.Param("id"))+"/pin")
+		})
 		api.GET("/files/:id/link", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/files/"+url.PathEscape(c.Param("id"))+"/link")
 		})
@@ -121,6 +124,9 @@ func RegisterRoutes(
 		})
 		api.GET("/tasks/:id/stream", func(c *gin.Context) {
 			chatProxy.ForwardStream(c, "/api/v1/tasks/"+c.Param("id")+"/stream")
+		})
+		api.PUT("/tasks/:id/pin", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/tasks/"+url.PathEscape(c.Param("id"))+"/pin")
 		})
 		api.POST("/tasks/:id/cancel", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/tasks/"+c.Param("id")+"/cancel")

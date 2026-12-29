@@ -55,6 +55,26 @@ async def test_notes(stores) -> None:
 
 
 @pytest.mark.asyncio
+async def test_pinned_results(stores) -> None:
+    tasks, _ = stores
+    user = str(uuid4())
+    old, *newer = [await tasks.create(user, f"T{n}", "Request") for n in range(3)]
+    assert not old.pinned and not await tasks.pin(user, old.id, True)  # it has written nothing yet
+    await tasks.update(old.id, status="done", result="x")
+    before = await tasks.get(user, old.id)
+    assert not await tasks.pin("other", old.id, True) and not await tasks.pin(user, "nonsense", True)
+    assert await tasks.pin(user, old.id, True)
+    after = await tasks.get(user, old.id)
+    assert after.pinned and after.updated_at == before.updated_at
+    newest = [t.id for t in reversed(newer)]
+    assert [t.id for t in await tasks.list_for_user(user, limit=2)] == newest
+    assert [t.id for t in await tasks.list_for_user(user, limit=2, pinned_too=True)] == [*newest, old.id]
+    assert [t.id for t in await tasks.list_for_user(user, "queued", 1, pinned_too=True)] == newest[:1]
+    assert await tasks.pin(user, old.id, False)
+    assert [t.id for t in await tasks.list_for_user(user, limit=2, pinned_too=True)] == newest
+
+
+@pytest.mark.asyncio
 async def test_a_step_loses_its_planned_call(stores) -> None:
     tasks, _ = stores
     user = str(uuid4())

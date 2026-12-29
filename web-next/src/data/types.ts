@@ -11,7 +11,7 @@ export type Bot = api.Bot;
 export type PendingAction = { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: api.AskWords | null; editable?: string[] };
 export type StepStatus = api.TaskStepItem["status"];
 export type TaskStep = { id: string; name: string; status: StepStatus; cost_inr: number };
-export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "files" | "goal" | "watching" | "notes" | "created_at" | "updated_at"> & {
+export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "files" | "pinned" | "goal" | "watching" | "notes" | "created_at" | "updated_at"> & {
   bot_id: string; routine_id: string | null; scheduled: boolean; input?: string | null; steps: TaskStep[]; pending_action: PendingAction | null; cost_inr: number;
 };
 
@@ -51,6 +51,10 @@ export type Connection = AppInfo & {
   read_only?: boolean;
 };
 
+/** null until loaded. on = this server keeps files. */
+export type Library = Omit<api.FilesInfo, "files"> & { files: StoredFile[] };
+export type StoredFile = Omit<api.StoredFile, "bot_id"> & { bot_id: string };
+
 export type Suggestion = Omit<api.Suggestion, "bot_id"> & { bot_id: string };
 
 export type Settings = {
@@ -60,12 +64,12 @@ export type Settings = {
 };
 
 /** Each of these is one answer from the gateway, loaded when a screen needs it. */
-export type Resource = "settings" | "bots" | "tasks" | "routines" | "chats" | "memories" | "reminders" | "notices" | "connections" | "models" | "billing" | "usage" | "browser" | "suggestions";
+export type Resource = "settings" | "bots" | "tasks" | "routines" | "chats" | "memories" | "reminders" | "notices" | "connections" | "models" | "billing" | "usage" | "browser" | "suggestions" | "files";
 export type Load = { ready: boolean; error: string };
 
 export type State = {
   loads: Partial<Record<Resource, Load>>;
   settings: Settings; flags: Record<string, unknown>; bots: Bot[]; tasks: Task[]; routines: Routine[]; chats: Chat[]; memories: Memory[];
   findings: Record<string, api.Finding[]>; reminders: Reminder[]; notices: Notice[]; notices_seen: string; connections: Connection[];
-  suggestions: Suggestion[]; models: api.ModelKeys; billing: api.Billing | null; usage: api.UsageSummary | null; browser: api.BrowserStatus | null;
+  suggestions: Suggestion[]; models: api.ModelKeys; billing: api.Billing | null; usage: api.UsageSummary | null; browser: api.BrowserStatus | null; library: Library | null;
 };

@@ -14,7 +14,7 @@ _JSON_FIELDS = frozenset({"sources", "ask", "arguments", "goal"})
 
 _TASK_COLUMNS = """
     id::text, user_id, bot_id, title, request, source, status, result, error, sources,
-    created_at, updated_at, started_at, finished_at, skill_id, goal, input, notes, notes_read
+    created_at, updated_at, started_at, finished_at, skill_id, goal, input, notes, notes_read, pinned
 """
 _STEP_COLUMNS = """
     id::text, task_id::text, idx, name, model_tier, tool, arguments, status, output, calls,
@@ -63,6 +63,7 @@ def _task(row: asyncpg.Record, steps: list[TaskStep]) -> Task:
         goal=_json(row["goal"]),
         notes=list(_json(row["notes"]) or []),
         notes_read=row["notes_read"],
+        pinned=row["pinned"],
         steps=steps,
     )
 
@@ -150,18 +151,22 @@ class TasksRepository:
             await conn.execute("DELETE FROM tasks WHERE user_id = $1 AND bot_id = $2", user_id, bot_id)
 
     async def list_for_user(
-        self, user_id: str, status: str | None = None, limit: int = 50
+        self, user_id: str, status: str | None = None, limit: int = 50, pinned_too: bool = False
     ) -> list[Task]:
+        """The newest. pinned_too = and every pinned one, however old."""
         rows = await self._pool.fetch(
             f"""
             SELECT {_TASK_COLUMNS} FROM tasks
-            WHERE user_id = $1 AND ($2::text IS NULL OR status = $2)
+            WHERE user_id = $1 AND ($2::text IS NULL OR status = $2) AND (($4 AND pinned) OR id IN (
+                SELECT id FROM tasks WHERE user_id = $1 AND ($2::text IS NULL OR status = $2)
+                ORDER BY created_at DESC LIMIT $3
+            ))
             ORDER BY created_at DESC
-            LIMIT $3
             """,
             user_id,
             status,
             limit,
+            pinned_too,
         )
         steps = await self._steps_for([r["id"] for r in rows])
         return [_task(r, steps.get(r["id"], [])) for r in rows]
@@ -205,6 +210,13 @@ class TasksRepository:
         for row in rows:
             out.setdefault(row["task_id"], []).append(_step(row))
         return out
+
+    async def pin(self, user_id: str, task_id: str, pinned: bool) -> bool:
+        """Keep what it wrote at the top of Files. It leaves updated_at alone, because the task itself hasn't moved."""
+        result = await self._pool.execute(
+            "UPDATE tasks SET pinned = $3 WHERE id::text = $1 AND user_id = $2 AND result <> ''", task_id, user_id, pinned
+        )
+        return result.endswith(" 1")
 
     async def add_note(self, user_id: str, task_id: str, note: dict[str, str], from_statuses: Iterable[str], most: int) -> bool:
         """False when the task is over, or has as many notes as it may."""

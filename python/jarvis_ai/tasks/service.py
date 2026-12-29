@@ -107,8 +107,14 @@ class TaskService:
     async def get(self, user_id: str, task_id: str) -> Task | None:
         return await self.store.get(user_id, task_id)
 
-    async def list(self, user_id: str, status: str | None = None, limit: int = 50) -> list[Task]:
-        return await self.store.list_for_user(user_id, status=status, limit=limit)
+    async def list(self, user_id: str, status: str | None = None, limit: int = 50, pinned_too: bool = False) -> list[Task]:
+        return await self.store.list_for_user(user_id, status=status, limit=limit, pinned_too=pinned_too)
+
+    async def pin(self, user_id: str, task_id: str, pinned: bool) -> Task:
+        """Only a task that wrote something. Raises LookupError otherwise."""
+        if not await self.store.pin(user_id, task_id, pinned):
+            raise LookupError(task_id)
+        return await self._require(user_id, task_id)
 
     async def cancel(self, user_id: str, task_id: str) -> Task:
         task = await self._require(user_id, task_id)
