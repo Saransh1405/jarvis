@@ -57,7 +57,7 @@ from jarvis_ai.tasks.planner import (
 from jarvis_ai.tasks.watch import FIRST_CHECK, REPLY_ASK, WAIT_TOOL, wait_ask
 from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.context import ToolContext
-from jarvis_ai.tools.file_tools import FILES_PROMPT
+from jarvis_ai.tools.file_tools import files_prompt
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.dates import period_start
 from jarvis_ai.tools.registry import ToolRegistry
@@ -97,7 +97,7 @@ NOT_OPENED = (
     "website, do it now, starting with browser_open. If it doesn't, give your answer again without claiming otherwise."
 )
 BROWSER_TOOLS = ("browser_open", "browser_look", "browser_click", "browser_fill", "browser_submit", "browser_hand_over")
-FILE_TOOLS = ("create_document", "create_spreadsheet", "create_presentation", "open_made_file", "search_file", "add_up_sheet")
+FILE_TOOLS = ("create_document", "create_spreadsheet", "create_presentation", "create_image", "open_made_file", "search_file", "add_up_sheet")
 FILES_LABEL = "Your files"
 _SOURCE_LABELS = {
     "get_note": "Your notes",
@@ -675,7 +675,7 @@ class TaskRunner:
         if self._web is not None:
             sections.append(WEB_PROMPT)
         if ctx.files is not None:
-            sections.append(FILES_PROMPT)
+            sections.append(files_prompt(ctx.files))
         if ctx.browser is not None:
             sections.append(BROWSER_PROMPT)
         elif self._browsers is not None:

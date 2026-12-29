@@ -144,6 +144,7 @@ export default function Plans() {
                   <li>{p.routines} routines turned on at once</li>
                   {p.file_mb > 0 && <li>{fileSize(p.space_mb * 1e6)} for your files, up to {p.file_mb} MB each</li>}
                   {p.pages > 0 && <li>Read up to {p.pages} pages of files in one message</li>}
+                  {p.images > 0 && <li>{p.images} images made a month</li>}
                   {p.browser_hours > 0 && <li>{p.browser_hours} hours a month of bots using websites for you</li>}
                 </ul>
                 {p.id === "own_key" && <p className="small muted">These limits apply while your key is turned on. On Jarvis’s own model you get the Free limits.</p>}
@@ -225,6 +226,14 @@ function Today({ data, plan }: { data: Billing; plan: Plan }) {
               <Bar value={u.used} max={u.limit} color={u.used >= u.limit ? "var(--coral)" : undefined} />
             </div>
           ))}
+          {data.images && (
+            <div>
+              <p style={{ marginBottom: 6 }}>
+                Images this month <span className="muted">{num(data.images.used)} of {num(data.images.limit)}</span>
+              </p>
+              <Bar value={data.images.used} max={data.images.limit} color={data.images.used >= data.images.limit ? "var(--coral)" : undefined} />
+            </div>
+          )}
           {data.browser && data.browser.limit > 0 && (
             <div>
               <p style={{ marginBottom: 6 }}>

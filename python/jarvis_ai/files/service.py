@@ -65,6 +65,7 @@ class Files:
         self.storage = storage
         self._billing = billing
         self._embedder = embedder
+        self.images = None  # set by build_images when making pictures is set up
         self._embed_after = -float(EMBED_AGAIN_SECONDS)
         self._looking = asyncio.Semaphore(2)  # whole files are in memory while they are looked at
         self._swept = -float(SWEEP_SECONDS)
@@ -83,8 +84,19 @@ class Files:
             raise PlanLimitError(f"Files can be up to {size_words(limits.largest)} on the {limits.plan.name} plan.{more}")
         row = await self._store.add(user_id, name, mime, size, source, limits.space, made)
         if row is None:
-            raise PlanLimitError(f"That doesn’t fit in your {size_words(limits.space)} of space. Delete some in Files.{more}")
+            raise self._full(limits)
         return row
+
+    async def check_room(self, user_id: str, size: int) -> None:
+        """Raises PlanLimitError when that many bytes won't fit, before something is made that can't be kept."""
+        limits = await self._billing.file_limits(user_id)
+        if limits.space is not None and await self._store.used(user_id) + size > limits.space:
+            raise self._full(limits)
+
+    @staticmethod
+    def _full(limits) -> PlanLimitError:
+        more = "" if limits.plan.id == "pro" else " You can change plan in Settings, Plans."
+        return PlanLimitError(f"That doesn’t fit in your {size_words(limits.space)} of space. Delete some in Files.{more}")
 
     async def start(self, user_id: str, name: str, mime: str, size: int) -> dict:
         """Hold a place for a file, and say where the browser can send it."""
@@ -436,4 +448,6 @@ class Files:
             await self._store.forget(file_id)
 
     async def aclose(self) -> None:
+        if self.images is not None:
+            await self.images.aclose()
         await self.storage.aclose()

@@ -287,11 +287,15 @@ export async function uploadFile(file: File, signal?: AbortSignal): Promise<Stor
   return request<StoredFile>("POST", `/api/v1/files/${encodeURIComponent(id)}/done`, "I couldn’t open that file.", {});
 }
 
+/** Opens the file for the next 10 minutes. */
+export const fileLink = async (id: string) =>
+  (await request<{ url: string }>("GET", `/api/v1/files/${encodeURIComponent(id)}/link`, "Couldn’t open that file.")).url;
+
 /** Opens in a new tab. The tab comes first, because browsers block one that opens after waiting. */
 export async function openFile(id: string): Promise<void> {
   const tab = window.open("", "_blank");
   try {
-    const { url } = await request<{ url: string }>("GET", `/api/v1/files/${encodeURIComponent(id)}/link`, "Couldn’t open that file.");
+    const url = await fileLink(id);
     if (!tab) throw new Error("Your browser blocked the new tab. Allow pop-ups for this site and try again.");
     tab.opener = null;
     tab.location.href = url;
@@ -529,7 +533,7 @@ export const deleteModelKey = (provider: ModelProvider) =>
   request<ModelKeys>("DELETE", `/api/v1/model-keys/${provider}`, "Couldn’t remove that key.");
 
 export type PaidPlan = "own_key" | "pro";
-export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number; file_mb: number; space_mb: number; pages: number };
+export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number; file_mb: number; space_mb: number; pages: number; images: number };
 export type Used = { used: number; limit: number };
 export type Billing = {
   payments: boolean;
@@ -542,6 +546,8 @@ export type Billing = {
   today: { messages: Used; searches: Used; tasks: Used };
   /** Minutes this month. Null when the browser isn’t set up on the server. */
   browser: Used | null;
+  /** Made this month. Null when making images isn’t set up on the server. */
+  images: Used | null;
   plans: Plan[];
 };
 export type Checkout = { key_id: string; subscription_id: string; name: string };

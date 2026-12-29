@@ -234,9 +234,9 @@ const MODEL_LIST: Record<string, string[]> = {
 
 // Same prices and limits as python/jarvis_ai/billing/plans.py.
 const PLANS: Plan[] = [
-  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0, file_mb: 10, space_mb: 200, pages: 20 },
-  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0, file_mb: 25, space_mb: 2000, pages: 100 },
-  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5, file_mb: 50, space_mb: 10000, pages: 50 },
+  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0, file_mb: 10, space_mb: 200, pages: 20, images: 2 },
+  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0, file_mb: 25, space_mb: 2000, pages: 100, images: 10 },
+  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5, file_mb: 50, space_mb: 10000, pages: 50, images: 30 },
 ];
 let plan: Plan["id"] = "free";
 let buying: Plan["id"] = "free";
@@ -255,6 +255,7 @@ function billing(): Billing {
       tasks: { used: used.tasks, limit: limits.tasks },
     },
     browser: { used: limits.browser_hours ? 48 : 0, limit: limits.browser_hours * 60 },
+    images: { used: 1, limit: limits.images },
     plans: PLANS,
   };
 }
@@ -384,11 +385,12 @@ function streamReply(message: string, conversationId: string | null, botId: stri
     const limit = limitReached("messages");
     if (limit) return send({ type: "error", error: limit, status_code: 402 });
     used.messages += 1;
-    const wants = /\b(?:make|create)\b.*\b(spreadsheet|excel|slides|presentation|word|pdf)\b/i.exec(message)?.[1].toLowerCase();
-    const kind = wants && (/spread|excel/.test(wants) ? "xlsx" : /slides|pres/.test(wants) ? "pptx" : wants === "pdf" ? "pdf" : "docx");
-    const made: StoredFile[] = kind ? [{ id: newId("file"), name: `Monthly budget.${kind}`, mime: "", size: 18_400, pages: 1, created_at: ago(0), conversation_id: conversationId, made: true, version: 1 + files.filter((f) => f.name === `Monthly budget.${kind}`).length }] : [];
+    const wants = /\b(?:make|create)\b.*\b(spreadsheet|excel|slides|presentation|word|pdf|poster|image|logo)\b/i.exec(message)?.[1].toLowerCase();
+    const kind = wants && (/spread|excel/.test(wants) ? "xlsx" : /slides|pres/.test(wants) ? "pptx" : wants === "pdf" ? "pdf" : /poster|image|logo/.test(wants) ? "png" : "docx");
+    const name = kind === "png" ? "Book fair poster.png" : `Monthly budget.${kind}`;
+    const made: StoredFile[] = kind ? [{ id: newId("file"), name, mime: kind === "png" ? "image/png" : "", size: 18_400, pages: 1, created_at: ago(0), conversation_id: conversationId, made: true, version: 1 + files.filter((f) => f.name === name).length }] : [];
     files = [...made, ...files];
-    const { text, pending } = kind ? { text: "I made your monthly budget, with rent, food and travel, and a total for each month.", pending: null } : replyTo(message);
+    const { text, pending } = kind ? { text: kind === "png" ? "Here is your poster. Check the words on it before you print it." : "I made your monthly budget, with rent, food and travel, and a total for each month.", pending: null } : replyTo(message);
     for (const word of text.match(/\S+\s*/g) ?? []) {
       send({ type: "token", content: word });
       await pause(35);
@@ -477,7 +479,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       const mine = PLANS.find((p) => p.id === plan)!;
       if (method === "DELETE") { files = files.filter((f) => f.id !== id); return nothing(); }
       if (action === "pin") { files = files.map((f) => (f.id === id ? { ...f, pinned: Boolean(body.pinned) } : f)); return json(files.find((f) => f.id === id)); }
-      if (action === "link") return json({ url: "about:blank" });
+      if (action === "link") return json({ url: files.find((f) => f.id === id)?.mime.startsWith("image/") ? "/icon-512.png" : "about:blank" });
       if (action === "done") return json(files.find((f) => f.id === id));
       if (method === "GET") return json({ on: true, largest: mine.file_mb * 1e6, space: mine.space_mb * 1e6, used: files.reduce((n, f) => n + f.size, 0), files });
       const file: StoredFile = { id: newId("file"), name: String(body.name), mime: String(body.mime), size: Number(body.size), pages: 1, created_at: ago(0), conversation_id: null, made: false, version: 1 };

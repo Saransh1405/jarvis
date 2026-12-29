@@ -10,6 +10,7 @@ const ROWS: [string, (p: Plan) => string][] = [
   ["Messages a day", (p) => String(p.messages)], ["Web searches a day", (p) => String(p.searches)], ["Tasks a day", (p) => String(p.tasks)],
   ["Routines", (p) => String(p.routines)], ["Space for files", (p) => (p.space_mb ? fileSize(p.space_mb * 1e6) : "Not included")],
   ["Largest file", (p) => (p.file_mb ? `${p.file_mb} MB` : "Not included")], ["Pages in one message", (p) => (p.pages ? String(p.pages) : "Not included")],
+  ["Images made", (p) => (p.images ? `${p.images} a month` : "Not included")],
   ["Browser", (p) => (p.browser_hours ? `${p.browser_hours} hours a month` : "Not included")],
 ];
 /** The plans side by side. Each limit lines up, so they're easy to compare. */

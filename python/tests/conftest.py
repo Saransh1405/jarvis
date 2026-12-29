@@ -10,7 +10,7 @@ os.environ.setdefault("LLM_MODEL", "stub-model")
 # Unit tests use in-memory notes. Integration tests use JARVIS_TEST_DATABASE_URL.
 os.environ["DATABASE_URL"] = ""
 os.environ["POSTGRES_DSN"] = ""
-for name in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"):
+for name in ("IMAGE_PROVIDER", "R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"):
     os.environ[name] = ""  # never the real storage in .env
 
 

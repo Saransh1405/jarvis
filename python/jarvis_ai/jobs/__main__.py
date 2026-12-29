@@ -12,6 +12,7 @@ from jarvis_ai.config.settings import Settings
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
 from jarvis_ai.files import build_files
+from jarvis_ai.images import build_images
 from jarvis_ai.findings import findings_store
 from jarvis_ai.apps import build_apps
 from jarvis_ai.google import build_google
@@ -63,6 +64,7 @@ async def _loop() -> None:
     browsers = build_browsers(settings, pool, billing)
     embedder = build_embedder(settings, meter)
     files = build_files(settings, pool, billing, embedder)
+    build_images(settings, billing, meter, files)
     stack = build_delivery_stack(
         pool, settings, user_settings, reminders, pending, meter, google, model_keys, files
     )

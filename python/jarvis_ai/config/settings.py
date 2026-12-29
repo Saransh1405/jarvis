@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     files_local_dir: str = "/tmp/jarvis-files"
     files_local_url: str = "http://localhost:8000"  # where the browser reaches this Python API
 
+    # Making pictures. Off until a provider is chosen: gemini (docs/Images_Setup.md). Needs file_storage and GEMINI_API_KEY.
+    image_provider: Literal["", "gemini"] = ""
+    image_model: str = "gemini-nano-banana-3"
+
     # Daily limits per plan (billing/plans.py). Turn off for a private server.
     plan_limits_enabled: bool = True
     # Daily counts restart at midnight here.

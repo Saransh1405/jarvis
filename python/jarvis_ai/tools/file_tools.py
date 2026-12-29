@@ -9,6 +9,9 @@ from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.files.office import money
 from jarvis_ai.files.look import FileError
 from jarvis_ai.files.storage import StorageError
+from jarvis_ai.files.store import File
+from jarvis_ai.images import SHAPES, ImageError
+from jarvis_ai.images.service import MOST_PICTURES
 from jarvis_ai.office import KINDS, MakeError, make
 from jarvis_ai.policy.policy import Tier
 from jarvis_ai.tools.base import Tool
@@ -26,7 +29,18 @@ FILES_PROMPT = (
     "and add_up_sheet for any sum, count or average of a sheet, such as sales by city or by month: one call for each sum asked for. "
     "The user sees each file beside your answer, so say in a sentence or two what is in it, without a link and without repeating it all."
 )
+IMAGES_PROMPT = (
+    "You can also make and change images with create_image, such as a poster, a logo, an illustration or an edited photo. Use it when the user asks "
+    "for one, and make one at a time unless they ask for more, because each counts toward a monthly limit. "
+    "To change an image, name it in start_from and say only what should change. For one you made, keep its name, which adds a version. "
+    "You don’t see what you made, so don’t claim to have checked it: ask the user to check any words in it. "
+    "Never make a sexual or degrading image of anyone, or one that shows a real person doing something they didn’t do."
+)
 _at_once = asyncio.Semaphore(2)  # a long one takes a processor for some seconds
+
+
+def files_prompt(files) -> str:
+    return FILES_PROMPT if files.images is None else f"{FILES_PROMPT}\n{IMAGES_PROMPT}"
 
 
 def _name(args: dict[str, Any], kind: str) -> str:
@@ -51,12 +65,34 @@ async def _create(kind: str, args: dict[str, Any], ctx: ToolContext) -> str:
         )
     except (MakeError, PlanLimitError, FileError) as exc:
         return f"Error: {exc}"
-    ctx.made[:] = [f for f in ctx.made if f["name"] != file.name] + [file.ref]  # a second try takes the place of the first
+    _show(ctx, file)
     again = f", version {file.version}. The earlier version is still in Files" if file.version > 1 else ""
     worked = "\nWhat the formulas gave, to check and to use from here on:\n" + "\n\n".join(shown) if shown else ""
     if kind == "pptx":
         again += f". It has {len(content['slides'])} slides in all"
     return f"Made “{file.name}”{again}. The user can open it beside your answer.{worked}"
+
+
+def _show(ctx: ToolContext, file: File) -> None:
+    ctx.made[:] = [f for f in ctx.made if f["name"] != file.name] + [file.ref]  # a second try takes the place of the first
+
+
+async def _image(args: dict[str, Any], ctx: ToolContext) -> str:
+    if ctx.files is None or ctx.files.images is None or not ctx.user_id:
+        return "Error: making images isn’t set up here."
+    start_from = args.get("start_from") or []
+    if not isinstance(start_from, list):
+        start_from = [start_from]
+    try:
+        file = await ctx.files.images.make(
+            ctx.user_id, str(args.get("name") or ""), str(args.get("description") or ""), args.get("shape"), [str(n) for n in start_from],
+            bot_id=ctx.bot_scope, conversation_id=ctx.conversation_id, task_id=ctx.task_id,
+        )
+    except (ImageError, LookupError, PlanLimitError, FileError) as exc:
+        return f"Error: {exc}"
+    _show(ctx, file)
+    again = f", version {file.version}. The earlier version is still in Files" if file.version > 1 else ""
+    return f"Made “{file.name}”{again}. The user sees it beside your answer."
 
 
 async def _document(args: dict[str, Any], ctx: ToolContext) -> str:
@@ -147,9 +183,28 @@ def _tool(name: str, description: str, properties: dict[str, Any], required: lis
                 parameters={"type": "object", "properties": properties, "required": required})
 
 
-def file_tools() -> list[Tool]:
+def _image_tool() -> Tool:
+    return _tool(
+        "create_image", "Make an image from a description, or change images the user attached or you made, and give it to the user.",
+        {
+            "name": _NAME,
+            "description": {"type": "string", "description": (
+                "What the image shows, in full sentences: subject, setting, style, colours and light. Put words that must appear in it in quotes, exactly as "
+                "they should read, and take facts such as a date or a price only from the user. When changing an image: what to change and what to keep."
+            )},
+            "shape": {"type": "string", "enum": list(SHAPES), "description": (
+                "A poster is portrait, a slide or banner wide, a phone story tall. Leave out for square, or to keep the shape of the image you change."
+            )},
+            "start_from": {"type": "array", "items": {"type": "string"}, "description": f"Full file names of up to {MOST_PICTURES} images to change or combine. Leave out for a new one."},
+        },
+        ["name", "description"], _image,
+    )
+
+
+def file_tools(*, images: bool = False) -> list[Tool]:
     text = {"type": "string"}
     return [
+        *([_image_tool()] if images else []),
         _tool(
             "create_document", "Make a Word or PDF file and give it to the user.",
             {
