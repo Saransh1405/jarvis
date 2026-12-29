@@ -93,7 +93,7 @@ def set_reminder_tool() -> Tool:
         description=(
             "Schedule a reminder at a specific date/time, once or repeating ('every day at 6 remind me to call mum'). "
             "Use when the user asks to be reminded, notified, or pinged later. "
-            "Requires user approval before it is saved. "
+            "The app asks the user first when that is needed. "
             "recurrence is optional and only one of: daily, weekdays, weekly, monthly."
         ),
         tier=Tier.CONFIRM_REQUIRED,
@@ -103,7 +103,7 @@ def set_reminder_tool() -> Tool:
                 "message": {"type": "string", "description": "What to remind the user about."},
                 "due_at": {
                     "type": "string",
-                    "description": "When the reminder is due, with a UTC offset, e.g. 2026-09-22T10:00:00Z or 2026-09-22T15:30:00+05:30",
+                    "description": "When the reminder is due, on the user's own clock with no offset, e.g. 2026-09-22T15:30:00",
                 },
                 "recurrence": {
                     "type": "string",

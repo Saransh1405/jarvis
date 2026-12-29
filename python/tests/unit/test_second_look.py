@@ -276,3 +276,15 @@ async def test_the_reason_is_kept_in_postgres() -> None:
         assert {r.reason for r in await store.list_pending(user)} == {"", WHY}
     finally:
         await pool.close()
+
+
+def test_the_coming_days_are_written_out() -> None:
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from jarvis_ai.user_settings.formatting import coming_days
+
+    today = datetime.now(ZoneInfo("Asia/Kolkata"))
+    said = coming_days("Asia/Kolkata")
+    assert said.startswith(f"tomorrow is {today + timedelta(days=1):%A %Y-%m-%d}, then ")
+    assert f"{today + timedelta(days=7):%A %Y-%m-%d}" in said

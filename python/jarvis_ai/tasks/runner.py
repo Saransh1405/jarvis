@@ -67,7 +67,7 @@ from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.dates import period_start
 from jarvis_ai.tools.registry import ToolRegistry
 from jarvis_ai.tools.outside import ours, outside_text
-from jarvis_ai.user_settings.formatting import now_local_iso
+from jarvis_ai.user_settings.formatting import coming_days, now_local_iso
 from jarvis_ai.web import WEB_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -701,7 +701,7 @@ class TaskRunner:
             DEFAULT_SYSTEM_PROMPT,
             *filter(None, [bot_prompt(bot, on_task=True)]),
             STEP_SYSTEM,
-            f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}",
+            f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}\n- coming days: {coming_days(ctx.timezone)}",
             f"The task:\n{task.given}",
             *([] if _whole(work) else [f"The plan:\n{plan}"]),
         ]
