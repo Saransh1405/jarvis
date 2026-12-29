@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { answerInChat, botOf, loadMessages, MAIN, movedTo, retryMessage, sendMessage, stopAnswer, useAnswering, useStore } from "@/data/store";
 import type { Bot, Chat as ChatT, Message, Resource } from "@/data/types";
 import { FileChips } from "@/components/app/file-chips";
+import { ReportChips } from "@/components/app/report-chips";
 import { HAND_OVER, type Edits, type FileRef } from "@/lib/api";
 import { ago, daysFromToday, text } from "@/lib/format";
 import { useScreen, useTitle } from "@/lib/screen";
@@ -83,6 +84,7 @@ function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot
           </div>
         ) : <RichText text={m.content} className="text-base" />}
         <FileChips files={m.files} show label="Files made for you" className="mt-3" />
+        <ReportChips reports={m.reports} className="mt-3" />
         {m.made_bot && <Button asChild size="sm" variant="outline" className="mt-3"><Link to={`/bots/${encodeURIComponent(m.made_bot)}`}>Open the bot’s page</Link></Button>}
         {m.pending && !live && (m.answer ? (
           <p className="mt-3 flex items-center gap-2 text-muted-foreground">{m.answer === "approved" ? <Check className="size-4 text-success" aria-hidden="true" /> : <X className="size-4" aria-hidden="true" />}{m.answer === "approved" ? "You said yes" : "You said no"}{about && `: ${about}`}</p>

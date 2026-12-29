@@ -11,7 +11,8 @@ const site = (url: string) => {
   }
 };
 
-function inline(text: string): ReactNode[] {
+/** Bold and links in one line. */
+export function inline(text: string): ReactNode[] {
   return text.split(/(\*\*.+?\*\*|\[[^\]]+\]\([^)\s]+\))/g).map((part, i) => {
     if (part.startsWith("**")) return <strong key={i} className="font-semibold">{part.slice(2, -2)}</strong>;
     const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(part);

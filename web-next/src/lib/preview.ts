@@ -2,7 +2,7 @@
 import { hardcodedFetch } from "./hardcoded";
 import { previewMode } from "./preview-mode";
 
-const LISTS = ["conversations", "memories", "skills", "notifications", "reminders", "suggestions", "tasks"];
+const LISTS = ["conversations", "memories", "skills", "notifications", "reports", "reminders", "suggestions", "tasks"];
 
 export async function previewFetch(path: string, init: RequestInit = {}): Promise<Response> {
   if ((init.method ?? "GET") !== "GET") return hardcodedFetch(path, init);
