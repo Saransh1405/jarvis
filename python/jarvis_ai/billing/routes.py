@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/v1/billing")
 
 
 class CheckoutRequest(BaseModel):
-    plan: Literal["own_key", "pro"]
+    plan: Literal["own_key", "pro", "max"]
 
 
 class ConfirmRequest(BaseModel):

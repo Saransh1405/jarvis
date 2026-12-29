@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 def build_billing(settings: Settings, pool=None, model_keys=None) -> Billing:
-    """Limits always work. Payments need every Razorpay setting."""
+    """Limits always work. Payments need every Razorpay setting but the Max plan's, which only sells that plan."""
     needed = {
         "RAZORPAY_KEY_ID": settings.razorpay_key_id,
         "RAZORPAY_KEY_SECRET": settings.razorpay_key_secret,
@@ -29,7 +29,7 @@ def build_billing(settings: Settings, pool=None, model_keys=None) -> Billing:
     return Billing(
         BillingRepository(pool) if pool is not None else InMemoryBillingStore(),
         razorpay=razorpay,
-        plan_ids={"own_key": settings.razorpay_plan_own_key, "pro": settings.razorpay_plan_pro},
+        plan_ids={k: v for k, v in (("own_key", settings.razorpay_plan_own_key), ("pro", settings.razorpay_plan_pro), ("max", settings.razorpay_plan_max)) if v},
         model_keys=model_keys,
         limits_on=settings.plan_limits_enabled,
         zone=settings.plan_limits_timezone,

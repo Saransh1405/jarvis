@@ -4,11 +4,14 @@ import hashlib
 import re
 
 def attached(message: dict) -> tuple[str, str] | None:
-    """(Telegram's id, name) of the photo or document in a message."""
+    """(Telegram's id, name) of the photo, document or recording in a message."""
     if photos := message.get("photo"):  # the same photo in several sizes, smallest first
         return str(photos[-1]["file_id"]), "Photo.jpg"
     if document := message.get("document"):
         return str(document["file_id"]), str(document.get("file_name") or "File")
+    for kind, name in (("voice", "Voice message.ogg"), ("audio", "Audio.mp3"), ("video", "Video.mp4"), ("video_note", "Video message.mp4")):
+        if found := message.get(kind):
+            return str(found["file_id"]), str(found.get("file_name") or name)
     return None
 
 

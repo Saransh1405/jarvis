@@ -22,16 +22,16 @@ class InMemoryBillingStore:
         self.usage: dict[tuple[str, date, str], int] = {}
         self.subs: dict[str, Subscription] = {}
 
-    async def take(self, user_id: str, day: date, kind: str, limit: int) -> bool:
+    async def take(self, user_id: str, day: date, kind: str, limit: int, amount: int = 1) -> bool:
         used = self.usage.get((user_id, day, kind), 0)
-        if used >= limit:
+        if used + amount > limit:
             return False
-        self.usage[(user_id, day, kind)] = used + 1
+        self.usage[(user_id, day, kind)] = used + amount
         return True
 
-    async def give_back(self, user_id: str, day: date, kind: str) -> None:
+    async def give_back(self, user_id: str, day: date, kind: str, amount: int = 1) -> None:
         key = (user_id, day, kind)
-        self.usage[key] = max(self.usage.get(key, 0) - 1, 0)
+        self.usage[key] = max(self.usage.get(key, 0) - amount, 0)
 
     async def used(self, user_id: str, day: date) -> dict[str, int]:
         return {k: n for (u, d, k), n in self.usage.items() if (u, d) == (user_id, day)}
@@ -51,30 +51,32 @@ class BillingRepository:
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
 
-    async def take(self, user_id: str, day: date, kind: str, limit: int) -> bool:
-        """Count one use. False, counting nothing, once the limit is reached."""
-        if limit < 1:
+    async def take(self, user_id: str, day: date, kind: str, limit: int, amount: int = 1) -> bool:
+        """Count a use. False, counting nothing, when it would go over the limit."""
+        if amount > limit:
             return False
         row = await self._pool.fetchrow(
             """
-            INSERT INTO plan_usage (user_id, day, kind, used) VALUES ($1, $2, $3, 1)
-            ON CONFLICT (user_id, day, kind) DO UPDATE SET used = plan_usage.used + 1
-            WHERE plan_usage.used < $4
+            INSERT INTO plan_usage (user_id, day, kind, used) VALUES ($1, $2, $3, $5)
+            ON CONFLICT (user_id, day, kind) DO UPDATE SET used = plan_usage.used + $5
+            WHERE plan_usage.used + $5 <= $4
             RETURNING used
             """,
             user_id,
             day,
             kind,
             limit,
+            amount,
         )
         return row is not None
 
-    async def give_back(self, user_id: str, day: date, kind: str) -> None:
+    async def give_back(self, user_id: str, day: date, kind: str, amount: int = 1) -> None:
         await self._pool.execute(
-            "UPDATE plan_usage SET used = GREATEST(used - 1, 0) WHERE user_id = $1 AND day = $2 AND kind = $3",
+            "UPDATE plan_usage SET used = GREATEST(used - $4, 0) WHERE user_id = $1 AND day = $2 AND kind = $3",
             user_id,
             day,
             kind,
+            amount,
         )
 
     async def used(self, user_id: str, day: date) -> dict[str, int]:

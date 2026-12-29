@@ -37,6 +37,7 @@ _PRIVATE_RESULTS = {
     "create_spreadsheet",
     "create_presentation",
     "create_image",
+    "create_video",
     "open_made_file",
     "search_file",
     "add_up_sheet",

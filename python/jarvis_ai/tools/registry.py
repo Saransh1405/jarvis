@@ -62,8 +62,8 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.list_tools() if tool.name not in hidden]
 
 
-def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, reports: bool = False, apps: tuple[App, ...] = ()) -> ToolRegistry:
-    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. files = may make files. images = may make pictures too. reports = may make live reports. apps = the ones set up on this server."""
+def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, videos: bool = False, reports: bool = False, apps: tuple[App, ...] = ()) -> ToolRegistry:
+    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. files = may make files. images, videos = may make those too. reports = may make live reports. apps = the ones set up on this server."""
     registry = ToolRegistry()
     registry.register(calculator_tool())
     registry.register(save_note_tool())
@@ -91,7 +91,7 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
         for tool in bot_tools():
             registry.register(tool)
     if files:
-        for tool in file_tools(images=images):
+        for tool in file_tools(images=images, videos=videos):
             registry.register(tool)
     if reports:
         for tool in report_tools():

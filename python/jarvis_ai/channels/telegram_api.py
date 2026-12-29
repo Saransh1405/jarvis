@@ -136,9 +136,12 @@ class TelegramAdapter:
     async def send_files(self, user_channel: UserChannel, files: list[dict[str, Any]]) -> None:
         """Files Jarvis made. One that can't be sent is still in the app, so say so."""
         for ref in files if self._files is not None else ():
+            if ref.get("waiting"):  # a video that is still being made: the worker sends it
+                continue
             try:
                 file, data = await self._files.read(user_channel.user_id, ref["id"])
-                sent = await self._post("sendDocument", {"chat_id": user_channel.external_id}, {"document": (file.name, data, file.mime)})
+                kind = "video" if file.mime == "video/mp4" else "document"  # a video plays in the chat
+                sent = await self._post(f"send{kind.title()}", {"chat_id": user_channel.external_id}, {kind: (file.name, data, file.mime)})
             except (FileError, LookupError, httpx.HTTPError) as exc:  # an address in the message would hold our token
                 logger.warning("could not send a file to telegram: %s", type(exc).__name__)
                 sent = SendResult(ok=False)

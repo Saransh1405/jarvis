@@ -23,7 +23,7 @@ class ModelPrice:
     cached_input: Decimal | None = None
     cache_write: Decimal | None = None
     long_prompt: "ModelPrice | None" = None
-    image_output: Decimal | None = None  # of output tokens that are a picture
+    image_output: Decimal | None = None  # of output tokens that are a picture or a video
 
 
 # Source: developers.openai.com model and pricing pages, checked 2026-12-17.
@@ -50,6 +50,10 @@ PRICES: dict[str, ModelPrice] = {
     "gemini-2.5-flash-lite": ModelPrice(Decimal("0.10"), Decimal("0.40"), Decimal("0.01")),
     # Pictures. One at 1K is 1,120 tokens, so about $0.034. Checked 2026-12-29.
     "gemini-nano-banana-3": ModelPrice(Decimal("1.50"), Decimal("7.50"), image_output=Decimal("30.00")),
+    # Recordings, about $0.0032 a minute. Checked 2026-12-30.
+    "gemini-transcribe-1": ModelPrice(Decimal("1.25"), Decimal("7.50")),
+    # Videos, about $0.07 a second at 720p. Checked 2026-12-30.
+    "gemini-omni-1.2-flash": ModelPrice(Decimal("1.50"), Decimal("9.00"), image_output=Decimal("12.00")),
 }
 
 # Announced price changes: model -> (from when, new price).

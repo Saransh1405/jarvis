@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import logging
 import secrets
+import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -96,6 +97,18 @@ class R2Storage:
             raise StorageError("the file is not in storage")
         return res.content
 
+    async def copy_to(self, key: str, path: Path) -> None:
+        """Without holding all of it in memory."""
+        try:
+            async with self._client.stream("GET", self._sign("GET", key)) as res:
+                if res.status_code != 200:
+                    raise StorageError(f"storage GET answered {res.status_code}")
+                with path.open("wb") as out:
+                    async for some in res.aiter_bytes(1 << 20):
+                        await asyncio.to_thread(out.write, some)
+        except httpx.HTTPError as exc:
+            raise StorageError(f"storage GET failed: {type(exc).__name__}") from None
+
     async def write(self, key: str, name: str, mime: str, data: bytes) -> None:
         res = await self._call("PUT", key, {"Content-Type": mime, "Content-Disposition": disposition(name)}, data)
         if res.status_code == 404:
@@ -141,6 +154,12 @@ class LocalStorage:
     async def read(self, key: str) -> bytes:
         try:
             return await asyncio.to_thread((self._folder / key).read_bytes)
+        except OSError:
+            raise StorageError("the file is not in storage") from None
+
+    async def copy_to(self, key: str, path: Path) -> None:
+        try:
+            await asyncio.to_thread(shutil.copyfile, self._folder / key, path)
         except OSError:
             raise StorageError("the file is not in storage") from None
 

@@ -22,8 +22,9 @@ from jarvis_ai.billing.routes import router as billing_router
 from jarvis_ai.bots import build_bots
 from jarvis_ai.builder import BotChat
 from jarvis_ai.builder.routes import router as builder_router
-from jarvis_ai.files import build_files
+from jarvis_ai.files import build_files, build_recordings
 from jarvis_ai.images import build_images
+from jarvis_ai.videos import build_videos
 from jarvis_ai.files.service import MAX_ATTACHED
 from jarvis_ai.files.routes import router as files_router
 from jarvis_ai.reports import build_reports
@@ -110,6 +111,8 @@ async def lifespan(app: FastAPI):
     embedder = build_embedder(settings, meter)
     files = build_files(settings, pool, billing, embedder)
     build_images(settings, billing, meter, files)
+    build_recordings(settings, billing, meter, files)
+    build_videos(settings, billing, meter, files)
     reports = build_reports(settings, pool)
 
     if pool is not None:
