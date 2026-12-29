@@ -58,6 +58,7 @@ from jarvis_ai.tasks.watch import FIRST_CHECK, REPLY_ASK, WAIT_TOOL, wait_ask
 from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.file_tools import files_prompt
+from jarvis_ai.tools.report_tools import REPORTS_PROMPT
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.dates import period_start
 from jarvis_ai.tools.registry import ToolRegistry
@@ -99,6 +100,7 @@ NOT_OPENED = (
 BROWSER_TOOLS = ("browser_open", "browser_look", "browser_click", "browser_fill", "browser_submit", "browser_hand_over")
 FILE_TOOLS = ("create_document", "create_spreadsheet", "create_presentation", "create_image", "open_made_file", "search_file", "add_up_sheet")
 FILES_LABEL = "Your files"
+REPORTS_LABEL = "Your reports"
 _SOURCE_LABELS = {
     "get_note": "Your notes",
     "save_note": "Your notes",
@@ -119,6 +121,7 @@ _SOURCE_LABELS = {
     "web_search": "The web",
     "read_page": "The web",
     **dict.fromkeys(FILE_TOOLS, FILES_LABEL),
+    **dict.fromkeys(("save_report", "add_to_report", "open_report"), REPORTS_LABEL),
     **dict.fromkeys(BROWSER_TOOLS, "Its browser"),
 }
 _CUT_OFF = "Error: this was interrupted, so it may or may not have happened. Check before doing it again."
@@ -223,6 +226,7 @@ class TaskRunner:
         findings=None,
         browsers=None,
         files=None,
+        reports=None,
         max_turns: int = DEFAULT_MAX_TURNS,
         usd_inr: float = 88,
     ) -> None:
@@ -248,6 +252,7 @@ class TaskRunner:
         self._findings = findings
         self._browsers = browsers
         self._files = files
+        self._reports = reports
         self._max_turns = max_turns
         self._goals = GoalRun(self, Decimal(str(usd_inr)))
 
@@ -676,6 +681,8 @@ class TaskRunner:
             sections.append(WEB_PROMPT)
         if ctx.files is not None:
             sections.append(files_prompt(ctx.files))
+        if ctx.reports is not None:
+            sections.append(REPORTS_PROMPT)
         if ctx.browser is not None:
             sections.append(BROWSER_PROMPT)
         elif self._browsers is not None:
@@ -775,6 +782,8 @@ class TaskRunner:
             google=self._google,
             web=self._web,
             files=self._files,
+            reports=self._reports,
+            skill_id=task.skill_id,
             llm=partial(llm_for, self._model_keys, user_id, self._step_llm),
             billing=self._billing,
             skills=self._skills,

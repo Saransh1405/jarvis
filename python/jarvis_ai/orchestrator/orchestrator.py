@@ -54,6 +54,7 @@ from jarvis_ai.tools.context import (
     ToolContext,
 )
 from jarvis_ai.tools.file_tools import files_prompt
+from jarvis_ai.tools.report_tools import REPORTS_PROMPT
 from jarvis_ai.tools.registry import ToolRegistry, build_default_registry
 from jarvis_ai.user_settings.formatting import format_datetime_local, now_local_iso
 from jarvis_ai.user_settings.models import UserSettings
@@ -161,12 +162,13 @@ class Orchestrator:
         bot_chat=None,
         apps=None,
         files=None,
+        reports=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry(
             google=google is not None, web=web is not None, bots=bot_chat is not None, files=files is not None,
-            images=files is not None and files.images is not None,
+            images=files is not None and files.images is not None, reports=reports is not None,
             apps=apps.apps if apps is not None else (),
         )
         self._policy = policy or PolicyEngine()
@@ -189,6 +191,7 @@ class Orchestrator:
         self._bot_chat = bot_chat
         self._apps = apps
         self._files = files
+        self._reports = reports
 
     @property
     def llm(self) -> LLMProvider:
@@ -261,6 +264,7 @@ class Orchestrator:
             google=self._google,
             web=self._web,
             files=self._files if user_id else None,
+            reports=self._reports if user_id else None,
             billing=self._billing,
             skills=self._skills,
             findings=self._findings,
@@ -313,6 +317,8 @@ class Orchestrator:
             sections.append(WEB_PROMPT)
         if self._files is not None and user_id:
             sections.append(files_prompt(self._files))
+        if self._reports is not None and user_id:
+            sections.append(REPORTS_PROMPT)
         if self._browsers is not None and user_id and await self._browsers.enabled(user_id):
             sections.append(BROWSER_IN_CHAT)
         if self._skills is not None and user_id:
@@ -388,8 +394,9 @@ class Orchestrator:
         messages: list[dict[str, Any]],
         start_index: int,
         files: list[dict[str, Any]] | None = None,
+        reports: list[dict[str, Any]] | None = None,
     ) -> None:
-        """files = what was made on the way. The last answer keeps them."""
+        """files and reports = what was made on the way. The last answer keeps them."""
         if self._conversations is None:
             return
         new = messages[start_index:]
@@ -398,6 +405,8 @@ class Orchestrator:
             role, content, metadata = llm_message_to_stored(msg)
             if files and msg is last:
                 metadata["files"] = files
+            if reports and msg is last:
+                metadata["reports"] = reports
             if role not in ("user", "assistant", "tool"):
                 continue
             await self._conversations.append_message(
@@ -532,7 +541,7 @@ class Orchestrator:
                     tool_logger=self._tool_logger,
                     files=said.get("files"),
                 )
-            result.files = tool_ctx.made
+            result.files, result.reports = tool_ctx.made, tool_ctx.wrote
             log_agent_tools_summary(user_id, conv_id, result.tools_used)
             return conv_id, result
 
@@ -632,8 +641,8 @@ class Orchestrator:
             )
         if result.pending_action is not None:
             apply_pending_confirm_to_messages(llm_messages, result.message)
-        result.files = tool_ctx.made
-        await self._persist_llm_slice(user_id, conv_id, llm_messages, agent_start, result.files)
+        result.files, result.reports = tool_ctx.made, tool_ctx.wrote
+        await self._persist_llm_slice(user_id, conv_id, llm_messages, agent_start, result.files, result.reports)
         log_agent_tools_summary(user_id, conv_id, result.tools_used)
         return conv_id, result
 
@@ -714,6 +723,7 @@ class Orchestrator:
             "tools_used": result.tools_used or None,
             "pending_action": self._pending_action_payload(result.pending_action),
             "files": result.files,
+            "reports": result.reports,
         }
 
     async def stream_chat(
@@ -770,6 +780,7 @@ class Orchestrator:
                 "tools_used": result.tools_used or None,
                 "pending_action": self._pending_action_payload(result.pending_action),
                 "files": result.files,
+                "reports": result.reports,
             }
         )
 
@@ -851,7 +862,7 @@ class Orchestrator:
             apply_pending_confirm_to_messages(messages, result.message)
         conv_id = record.conversation_id or "conv-stub"
         if self._conversations is not None and record.conversation_id:
-            await self._persist_llm_slice(user_id, record.conversation_id, messages, resume_start, tool_ctx.made)
+            await self._persist_llm_slice(user_id, record.conversation_id, messages, resume_start, tool_ctx.made, tool_ctx.wrote)
 
         return {
             "message": result.message,
@@ -864,6 +875,7 @@ class Orchestrator:
             "action_id": action_id,
             "bot_id": tool_ctx.bot_id,
             "files": tool_ctx.made,
+            "reports": tool_ctx.wrote,
             "status": "executed",
         }
 

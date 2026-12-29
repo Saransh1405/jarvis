@@ -6,7 +6,7 @@ from jarvis_ai.bots.store import BotsRepository, InMemoryBotsStore
 from jarvis_ai.config.settings import Settings
 
 
-def build_bots(settings: Settings, pool=None, *, memory=None, conversations=None, tasks=None, skills=None, findings=None, files=None) -> Bots:
+def build_bots(settings: Settings, pool=None, *, memory=None, conversations=None, tasks=None, skills=None, findings=None, files=None, reports=None) -> Bots:
     return Bots(
         BotsRepository(pool) if pool is not None else InMemoryBotsStore(),
         memory=memory,
@@ -15,6 +15,7 @@ def build_bots(settings: Settings, pool=None, *, memory=None, conversations=None
         skills=skills,
         findings=findings,
         files=files,
+        reports=reports,
         usd_inr=settings.usd_inr,
         zone=settings.plan_limits_timezone,
     )

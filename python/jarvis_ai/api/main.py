@@ -26,6 +26,8 @@ from jarvis_ai.files import build_files
 from jarvis_ai.images import build_images
 from jarvis_ai.files.service import MAX_ATTACHED
 from jarvis_ai.files.routes import router as files_router
+from jarvis_ai.reports import build_reports
+from jarvis_ai.reports.routes import router as reports_router
 from jarvis_ai.findings import findings_store
 from jarvis_ai.findings.routes import router as findings_router
 from jarvis_ai.skills import Skills, skills_store
@@ -108,6 +110,7 @@ async def lifespan(app: FastAPI):
     embedder = build_embedder(settings, meter)
     files = build_files(settings, pool, billing, embedder)
     build_images(settings, billing, meter, files)
+    reports = build_reports(settings, pool)
 
     if pool is not None:
         notes = NotesRepository(pool)
@@ -137,11 +140,13 @@ async def lifespan(app: FastAPI):
     findings = findings_store(pool)
     bots = build_bots(
         settings, pool, memory=memory, conversations=conversations, tasks=tasks_store, skills=saved_skills,
-        findings=findings, files=files,
+        findings=findings, files=files, reports=reports,
     )
     skills = Skills(saved_skills, bots=bots, billing=billing, user_settings=user_settings, google=google, web=web, apps=apps)
     app.state.bots = bots
     app.state.files = files
+    app.state.reports = reports
+    reports.skills = skills
     app.state.skills = skills
     app.state.findings = findings
     app.state.web = web
@@ -182,6 +187,7 @@ async def lifespan(app: FastAPI):
         ),
         apps=apps,
         files=files,
+        reports=reports,
     )
     task_runner = build_task_runner(
         settings,
@@ -205,6 +211,7 @@ async def lifespan(app: FastAPI):
         browsers=browsers,
         apps=apps,
         files=files,
+        reports=reports,
     )
     # With a database the job worker runs tasks; without one they run in this process.
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
@@ -267,6 +274,7 @@ app.include_router(findings_router)
 app.include_router(suggestions_router)
 app.include_router(browser_router)
 app.include_router(files_router)
+app.include_router(reports_router)
 
 
 def get_orchestrator() -> Orchestrator:
@@ -301,6 +309,7 @@ class ChatResponse(BaseModel):
     task_id: str | None = None
     bot_id: str | None = None  # the bot that was just made or changed, to link to
     files: list[dict] = []  # what it made: {id, name, mime, pages}
+    reports: list[dict] = []  # the live reports it made or changed: {id, name, url}
 
 
 class NotificationItem(BaseModel):
@@ -525,6 +534,7 @@ async def approve_action(
         pending_action=result.get("pending_action"),
         bot_id=result.get("bot_id"),
         files=result.get("files") or [],
+        reports=result.get("reports") or [],
     )
 
 

@@ -61,6 +61,9 @@ type Config struct {
 // A sign-in ends when Jarvis goes unused for this long. The web app renews it while in use.
 const defaultSignIn = 7 * 24 * time.Hour
 
+// SharedReportPath opens a live report that its owner shared as a link.
+const SharedReportPath = "/api/v1/shared-report"
+
 // Webhooks carry no JWT; each one is checked by its own secret or signature.
 var webhookPaths = []string{"/api/v1/channels/telegram/webhook", "/api/v1/billing/webhook", "/api/v1/apps/github/webhook"}
 
@@ -173,7 +176,7 @@ func Load() (*Config, error) {
 		InternalAPIToken:      envString("INTERNAL_API_TOKEN", ""),
 	}
 	cfg.PublicPathPrefixes = append(cfg.PublicPathPrefixes, HooksPrefix)
-	for _, path := range webhookPaths {
+	for _, path := range append([]string{SharedReportPath}, webhookPaths...) {
 		if !containsPath(cfg.PublicPaths, path) {
 			cfg.PublicPaths = append(cfg.PublicPaths, path)
 		}

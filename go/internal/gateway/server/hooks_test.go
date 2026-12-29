@@ -81,6 +81,14 @@ func TestPrivateAddress(t *testing.T) {
 	if got.Header.Get("X-GitHub-Event") != "issues" || got.Header.Get("X-Hub-Signature-256") != "sha256=ab" || got.Header.Get("X-User-ID") != "" {
 		t.Fatalf("github headers %v", got.Header)
 	}
+	// A shared report opens without signing in, and only that.
+	code = call("POST", "/api/v1/shared-report", map[string]string{"Content-Type": "application/json", "X-User-ID": "victim"})
+	if code != http.StatusAccepted || got.URL.String() != "/api/v1/shared-report" || got.Header.Get("X-User-ID") != "" {
+		t.Fatalf("shared report: %d %s %v", code, got.URL, got.Header)
+	}
+	if code := call("GET", "/api/v1/reports/x", nil); code != http.StatusUnauthorized {
+		t.Fatalf("report without sign-in: %d", code)
+	}
 	// Everything else still needs a sign-in.
 	if code := call("POST", "/api/v1/skills/x/address", map[string]string{"Content-Type": "application/json"}); code != http.StatusUnauthorized {
 		t.Fatalf("address without sign-in: %d", code)

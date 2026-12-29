@@ -18,6 +18,7 @@ from jarvis_ai.tools.google_tools import google_tools, wait_tool
 from jarvis_ai.tools.list_reminders import list_reminders_tool
 from jarvis_ai.tools.past_findings import past_findings_tool
 from jarvis_ai.tools.remember_fact import remember_fact_tool
+from jarvis_ai.tools.report_tools import report_tools
 from jarvis_ai.tools.save_note import save_note_tool
 from jarvis_ai.tools.search_memory import search_memory_tool
 from jarvis_ai.tools.set_reminder import set_reminder_tool
@@ -61,8 +62,8 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.list_tools() if tool.name not in hidden]
 
 
-def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, apps: tuple[App, ...] = ()) -> ToolRegistry:
-    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. files = may make files. images = may make pictures too. apps = the ones set up on this server."""
+def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, reports: bool = False, apps: tuple[App, ...] = ()) -> ToolRegistry:
+    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. files = may make files. images = may make pictures too. reports = may make live reports. apps = the ones set up on this server."""
     registry = ToolRegistry()
     registry.register(calculator_tool())
     registry.register(save_note_tool())
@@ -91,6 +92,9 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
             registry.register(tool)
     if files:
         for tool in file_tools(images=images):
+            registry.register(tool)
+    if reports:
+        for tool in report_tools():
             registry.register(tool)
     if apps and not tasks:
         registry.register(open_app_tool(apps))

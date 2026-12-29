@@ -58,6 +58,7 @@ from jarvis_ai.tasks.report import (
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.file_tools import files_prompt
+from jarvis_ai.tools.report_tools import REPORTS_PROMPT
 from jarvis_ai.tools.outside import OUTSIDE_END, outside_text
 from jarvis_ai.tools.web_tools import PAGE_LINKS
 from jarvis_ai.user_settings.formatting import now_local_iso
@@ -302,7 +303,8 @@ def upgrade(goal: dict[str, Any]) -> None:
     goal["instead"] = {k: v for k, v in goal["instead"].items() if isinstance(v, list)}
 
 
-_MAKES = {"create_document": "Write", "create_spreadsheet": "Make the spreadsheet", "create_presentation": "Make the slides", "create_image": "Make the image", "open_made_file": "Open", "search_file": "Look in", "add_up_sheet": "Add up"}
+_MAKES = {"create_document": "Write", "create_spreadsheet": "Make the spreadsheet", "create_presentation": "Make the slides", "create_image": "Make the image", "open_made_file": "Open", "search_file": "Look in", "add_up_sheet": "Add up",
+          "save_report": "Save the report", "add_to_report": "Add to the report", "open_report": "Open the report"}
 
 
 def describe(name: str, args: dict[str, Any]) -> str:
@@ -1303,6 +1305,7 @@ class GoalRun:
             WEB_PROMPT if r._web is not None else "",
             BROWSER_PROMPT if ctx.browser is not None else "",
             files_prompt(ctx.files) if ctx.files is not None else "",
+            REPORTS_PROMPT if ctx.reports is not None else "",
             f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}",
         ]))
 
