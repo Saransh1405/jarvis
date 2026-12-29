@@ -91,10 +91,10 @@ export const startText = (r: { schedule: Schedule | null; trigger: Trigger | nul
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/;
 /** A file is shown by its name. */
 const nameOf = (x: unknown): string => (x && typeof x === "object" && "name" in x ? String(x.name) : "");
-/** Every detail of a request, ready to read. Left out: "ref", a button's internal number, and "plan", which the server words in the other rows. */
+/** Every detail of a request, ready to read. Left out: "ref", a button's internal number, "reminder_id", since the reminder is named beside it, and "plan", which the server words in the other rows. */
 export function argRows(args: Record<string, unknown>, shown: string[] = []): [string, string][] {
   return Object.entries(args)
-    .filter(([k, v]) => k !== "ref" && k !== "plan" && !shown.includes(k) && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
+    .filter(([k, v]) => k !== "ref" && k !== "plan" && k !== "reminder_id" && !shown.includes(k) && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
     .map(([k, v]) => {
       const label = k.replace(/_/g, " ");
       const item = (x: unknown) => (typeof x === "string" ? (ZONED_TIME.test(x) ? when(x) : x) : nameOf(x) || (x === true ? "Yes" : x === false ? "No" : JSON.stringify(x)));

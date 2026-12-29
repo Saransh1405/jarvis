@@ -29,6 +29,14 @@ def _parse_due_at(value: str, tz_name: str) -> datetime:
     return due
 
 
+async def _prepare(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """The time goes on the card with its offset, so the app can show it in words."""
+    try:
+        return {**args, "due_at": _parse_due_at(str(args.get("due_at", "")), ctx.timezone or "UTC").isoformat()}
+    except ValueError:
+        return args  # the run says what is wrong
+
+
 async def _run_set_reminder(args: dict[str, Any], ctx: ToolContext) -> str:
     if not ctx.user_id:
         return "Error: user identity is required to set reminders."
@@ -116,4 +124,5 @@ def set_reminder_tool() -> Tool:
             "required": ["message", "due_at"],
         },
         async_run=_run_set_reminder,
+        prepare=_prepare,
     )
