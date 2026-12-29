@@ -57,7 +57,7 @@ def forget_memory_tool() -> Tool:
         name="forget_memory",
         description=(
             "Delete memories that match a query or a specific memory id. "
-            "Requires approval. The arguments must name what will be deleted."
+            "The app asks the user first when that is needed. The arguments must name what will be deleted."
         ),
         tier=Tier.CONFIRM_REQUIRED,
         parameters={

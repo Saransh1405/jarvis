@@ -57,7 +57,7 @@ from jarvis_ai.tools.context import (
 from jarvis_ai.tools.file_tools import files_prompt
 from jarvis_ai.tools.report_tools import REPORTS_PROMPT
 from jarvis_ai.tools.registry import ToolRegistry, build_default_registry
-from jarvis_ai.user_settings.formatting import format_datetime_local, now_local_iso
+from jarvis_ai.user_settings.formatting import coming_days, format_datetime_local, now_local_iso
 from jarvis_ai.user_settings.models import UserSettings
 from jarvis_ai.user_settings.repository import UserSettingsStore
 from jarvis_ai.browser import BROWSER_IN_CHAT
@@ -308,7 +308,7 @@ class Orchestrator:
         sections.append(
             "User context:\n"
             f"- timezone: {cfg.timezone}\n"
-            f"- now_local: {now_local_iso(cfg.timezone)}\n"
+            f"- now_local: {now_local_iso(cfg.timezone)}\n- coming days: {coming_days(cfg.timezone)}\n"
             f"- channel: {active_channel}"
         )
         if self._google is not None:

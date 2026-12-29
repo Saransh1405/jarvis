@@ -29,6 +29,14 @@ def _parse_due_at(value: str, tz_name: str) -> datetime:
     return due
 
 
+async def _prepare(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """The time goes on the card with its offset, so the app can show it in words."""
+    try:
+        return {**args, "due_at": _parse_due_at(str(args.get("due_at", "")), ctx.timezone or "UTC").isoformat()}
+    except ValueError:
+        return args  # the run says what is wrong
+
+
 async def _run_set_reminder(args: dict[str, Any], ctx: ToolContext) -> str:
     if not ctx.user_id:
         return "Error: user identity is required to set reminders."
@@ -93,7 +101,7 @@ def set_reminder_tool() -> Tool:
         description=(
             "Schedule a reminder at a specific date/time, once or repeating ('every day at 6 remind me to call mum'). "
             "Use when the user asks to be reminded, notified, or pinged later. "
-            "Requires user approval before it is saved. "
+            "The app asks the user first when that is needed. "
             "recurrence is optional and only one of: daily, weekdays, weekly, monthly."
         ),
         tier=Tier.CONFIRM_REQUIRED,
@@ -103,7 +111,7 @@ def set_reminder_tool() -> Tool:
                 "message": {"type": "string", "description": "What to remind the user about."},
                 "due_at": {
                     "type": "string",
-                    "description": "When the reminder is due, with a UTC offset, e.g. 2026-09-22T10:00:00Z or 2026-09-22T15:30:00+05:30",
+                    "description": "When the reminder is due, on the user's own clock with no offset, e.g. 2026-09-22T15:30:00",
                 },
                 "recurrence": {
                     "type": "string",
@@ -116,4 +124,5 @@ def set_reminder_tool() -> Tool:
             "required": ["message", "due_at"],
         },
         async_run=_run_set_reminder,
+        prepare=_prepare,
     )

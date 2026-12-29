@@ -315,7 +315,7 @@ def google_tools(*, files: bool = False) -> list[Tool]:
             name="create_calendar_event",
             description=(
                 "Add an event to the user's Google Calendar. Attendees get an email invite. "
-                "Always asks the user for approval first."
+                "The app asks the user first when that is needed."
             ),
             tier=Tier.ALWAYS_CONFIRM,
             parameters=_object(
@@ -357,7 +357,7 @@ def google_tools(*, files: bool = False) -> list[Tool]:
         Tool(
             name="send_email",
             description=(
-                "Send an email from the user's Gmail. Always asks the user for approval first. "
+                "Send an email from the user's Gmail. The app asks the user first when that is needed. "
                 "To reply, set reply_to_message_id and keep the subject as 'Re: <original subject>'."
             ),
             tier=Tier.ALWAYS_CONFIRM,

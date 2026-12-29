@@ -276,3 +276,31 @@ async def test_the_reason_is_kept_in_postgres() -> None:
         assert {r.reason for r in await store.list_pending(user)} == {"", WHY}
     finally:
         await pool.close()
+
+
+def test_the_coming_days_are_written_out() -> None:
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from jarvis_ai.user_settings.formatting import coming_days
+
+    today = datetime.now(ZoneInfo("Asia/Kolkata"))
+    said = coming_days("Asia/Kolkata")
+    assert said.startswith(f"tomorrow is {today + timedelta(days=1):%A %Y-%m-%d}, then ")
+    assert f"{today + timedelta(days=7):%A %Y-%m-%d}" in said
+
+
+def test_a_request_leaves_out_ids() -> None:
+    said = describe_action("cancel_reminder", {"reminder_id": "55731989-fd1f-45d4-be5d-58248917eb52", "reminder": "Call mum"})
+    assert "Reminder: Call mum" in said and "55731989" not in said
+
+
+@pytest.mark.asyncio
+async def test_a_reminder_time_gets_the_users_offset_for_the_card() -> None:
+    from jarvis_ai.tools.set_reminder import set_reminder_tool
+
+    tool = set_reminder_tool()
+    ctx = ToolContext(user_id="u", timezone="Asia/Kolkata")
+    assert tool.prepare is not None
+    assert (await tool.prepare({"message": "x", "due_at": "2026-12-31T18:00:00"}, ctx))["due_at"] == "2026-12-31T18:00:00+05:30"
+    assert (await tool.prepare({"message": "x", "due_at": "soon"}, ctx))["due_at"] == "soon"

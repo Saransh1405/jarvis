@@ -62,7 +62,7 @@ from jarvis_ai.tools.file_tools import files_prompt
 from jarvis_ai.tools.report_tools import REPORTS_PROMPT
 from jarvis_ai.tools.outside import OUTSIDE_END, outside_text
 from jarvis_ai.tools.web_tools import PAGE_LINKS
-from jarvis_ai.user_settings.formatting import now_local_iso
+from jarvis_ai.user_settings.formatting import coming_days, now_local_iso
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web import WEB_PROMPT
 from jarvis_ai.web.dates import find_dates, parse_day
@@ -1314,7 +1314,7 @@ class GoalRun:
             BROWSER_PROMPT if ctx.browser is not None else "",
             files_prompt(ctx.files) if ctx.files is not None else "",
             REPORTS_PROMPT if ctx.reports is not None else "",
-            f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}",
+            f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}\n- coming days: {coming_days(ctx.timezone)}",
         ]))
 
     def _state(self, task: Task) -> str:

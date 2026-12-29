@@ -37,7 +37,7 @@ def cancel_reminder_tool() -> Tool:
         name="cancel_reminder",
         description=(
             "Cancel a scheduled reminder so it will not fire. "
-            "Requires user approval. Use the reminder id from list_reminders."
+            "The app asks the user first when that is needed. Use the reminder id from list_reminders."
         ),
         tier=Tier.CONFIRM_REQUIRED,
         parameters={
