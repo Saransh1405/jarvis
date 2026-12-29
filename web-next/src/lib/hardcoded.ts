@@ -723,7 +723,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
           }
         }, init.signal);
       }
-      if (action === "pin") change(id, (t) => ({ ...t, pinned: Boolean(body.pinned) }));
+      if (action === "pin") tasks = tasks.map((t) => (t.id === id ? { ...t, pinned: Boolean(body.pinned) } : t));
       if (action === "notes") change(id, (t) => ({ ...t, notes: [...(t.notes ?? []), { text: String(body.text), at: ago(0), read: false }] }));
       if (action === "cancel") change(id, (t) => ({ ...t, status: "cancelled", pending_action: null, watching: null, steps: t.steps.map((s) => (s.status === "done" ? s : { ...s, status: "skipped" })) }));
       if (action === "retry") {
