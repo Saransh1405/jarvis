@@ -36,10 +36,12 @@ class FileOut(BaseModel):
     version: int = 1
     bot_id: str | None = None
     pinned: bool = False
+    ready: bool = True  # False = still being listened to: ask for /done again
 
 
 class FilesOut(BaseModel):
     on: bool
+    recordings: bool = False  # sound and video can be read too
     largest: int = 0
     space: int | None = None  # None = no limit
     used: int = 0
@@ -82,7 +84,7 @@ def _out(row) -> FileOut:
     return FileOut(
         id=row.id, name=row.name, mime=row.mime, size=row.size, pages=row.pages, created_at=row.created_at,
         conversation_id=row.conversation_id, made=row.source == "made", from_email=row.source == "email", version=row.version,
-        bot_id=row.bot_id, pinned=row.pinned,
+        bot_id=row.bot_id, pinned=row.pinned, ready=row.status == "ready",
     )
 
 

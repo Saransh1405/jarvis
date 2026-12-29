@@ -17,7 +17,8 @@ const CHECKOUT = "https://checkout.razorpay.com/v1/checkout.js";
 const ABOUT: Record<Plan["id"], string> = {
   free: "Try Jarvis with its own AI model.",
   own_key: "Bring your own AI key. Your provider bills you for the AI.",
-  pro: "Everything included. No API key needed.",
+  pro: "Everything but videos. No API key needed.",
+  max: "The highest limits, and videos made for you.",
 };
 
 /** Razorpay's payment window. Loaded only when someone is about to pay. */
@@ -145,6 +146,8 @@ export default function Plans() {
                   {p.file_mb > 0 && <li>{fileSize(p.space_mb * 1e6)} for your files, up to {p.file_mb} MB each</li>}
                   {p.pages > 0 && <li>Read up to {p.pages} pages of files in one message</li>}
                   {p.images > 0 && <li>{p.images} images made a month</li>}
+                  {p.recording_minutes > 0 && <li>{p.recording_minutes} minutes of recordings a month</li>}
+                  {p.videos > 0 && <li>{p.videos} videos made a month</li>}
                   {p.browser_hours > 0 && <li>{p.browser_hours} hours a month of bots using websites for you</li>}
                 </ul>
                 {p.id === "own_key" && <p className="small muted">These limits apply while your key is turned on. On Jarvis’s own model you get the Free limits.</p>}

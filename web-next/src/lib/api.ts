@@ -251,10 +251,10 @@ export const updateSettings = (patch: UserSettingsPatch) =>
 // ---------- files ----------
 
 /** What a message keeps about a file it came with. */
-export type FileRef = { id: string; name: string; mime: string };
+export type FileRef = { id: string; name: string; mime: string; /** False while a recording is still being listened to. */ ready?: boolean };
 export type StoredFile = FileRef & { size: number; pages: number; created_at: string; conversation_id: string | null; /** By Jarvis, not attached. */ made: boolean; /** Jarvis opened it in an email. */ from_email?: boolean; version: number; bot_id?: string | null; /** Kept at the top of Files. */ pinned?: boolean };
 /** on = this server keeps files. Sizes are in bytes; space null = no limit. */
-export type FilesInfo = { on: boolean; largest: number; space: number | null; used: number; files: StoredFile[] };
+export type FilesInfo = { on: boolean; /** Sound and video can be read too. */ recordings?: boolean; largest: number; space: number | null; used: number; files: StoredFile[] };
 
 const OFFICE = "application/vnd.openxmlformats-officedocument.";
 /** What Jarvis can read, by the ending of the name. Browsers often don't know the type of Office files, or call a CSV an old Excel file. */
@@ -262,29 +262,47 @@ const TYPE_OF: Record<string, string> = {
   pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
   docx: `${OFFICE}wordprocessingml.document`, xlsx: `${OFFICE}spreadsheetml.sheet`, pptx: `${OFFICE}presentationml.presentation`, csv: "text/csv",
 };
-const FILE_TYPES = [...new Set(Object.values(TYPE_OF))];
+/** Only where the server can listen. What a file really holds is checked there. */
+const RECORDING_TYPE_OF: Record<string, string> = {
+  mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", aac: "audio/aac",
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
+};
+const typesOf = (recordings: boolean) => (recordings ? { ...TYPE_OF, ...RECORDING_TYPE_OF } : TYPE_OF);
 /** For a file picker. */
-export const FILE_ACCEPT = [...FILE_TYPES, ...Object.keys(TYPE_OF).map((e) => `.${e}`)].join(",");
+export const fileAccept = (recordings: boolean) => [...new Set(Object.values(typesOf(recordings))), ...Object.keys(typesOf(recordings)).map((e) => `.${e}`)].join(",");
 /** Its type, or "" when Jarvis can't read it. */
-export const fileType = (file: File) => (FILE_TYPES.includes(file.type) ? file.type : TYPE_OF[file.name.split(".").pop()!.toLowerCase()] ?? "");
-export const CAN_READ = "I can read PDFs, Word, Excel, PowerPoint and CSV files, and PNG, JPEG, WebP and GIF images.";
+export const fileType = (file: File, recordings: boolean) => {
+  const types = typesOf(recordings);
+  return Object.values(types).includes(file.type) ? file.type : types[file.name.split(".").pop()!.toLowerCase()] ?? "";
+};
+export const isRecording = (mime: string) => /^(audio|video)\//.test(mime);
+export const canRead = (recordings: boolean) =>
+  `I can read PDFs, Word, Excel, PowerPoint and CSV files, and PNG, JPEG, WebP and GIF images.${recordings ? " I can also listen to recordings, such as MP3, M4A and WAV, and watch MP4, MOV and WebM videos." : ""}`;
 export const fileSize = (bytes: number) => (bytes >= 1e9 ? `${+(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${+(bytes / 1e6).toFixed(1)} MB` : `${Math.ceil(bytes / 1e3)} KB`);
 
 export const fetchFiles = () => request<FilesInfo>("GET", "/api/v1/files", "Couldn’t load your files.");
 export const pinFile = (id: string, pinned: boolean) => request<StoredFile>("PUT", `/api/v1/files/${encodeURIComponent(id)}/pin`, "Couldn’t pin that file.", { pinned });
 export const deleteFile = (id: string) => request<null>("DELETE", `/api/v1/files/${encodeURIComponent(id)}`, "Couldn’t delete that file.");
 
-/** The file goes straight to storage, not through our server. */
-export async function uploadFile(file: File, signal?: AbortSignal): Promise<StoredFile> {
+/** The file goes straight to storage, not through our server. arrived = called when it is there and a recording is being listened to. */
+export async function uploadFile(file: File, mime: string, signal?: AbortSignal, arrived?: () => void): Promise<StoredFile> {
   const { id, upload } = await request<{ id: string; upload: { url: string; headers: Record<string, string> } }>(
-    "POST", "/api/v1/files", "The upload didn’t start. Try again.", { name: file.name || "File", mime: fileType(file), size: file.size },
+    "POST", "/api/v1/files", "The upload didn’t start. Try again.", { name: file.name || "File", mime, size: file.size },
   );
   if (upload.url) { // the sample UI has nowhere to send it
     const sent = await fetch(upload.url, { method: "PUT", headers: upload.headers, body: file, signal }).catch(() => null);
     // Storage that refuses a file looks the same here as a lost connection, so only blame the connection when it is down.
     if (!sent?.ok) throw new Error(navigator.onLine ? "I couldn’t save that file right now. Try again in a minute." : "You’re offline. Connect and try again.");
   }
-  return request<StoredFile>("POST", `/api/v1/files/${encodeURIComponent(id)}/done`, "I couldn’t open that file.", {});
+  arrived?.();
+  for (;;) {
+    const found = await request<StoredFile>("POST", `/api/v1/files/${encodeURIComponent(id)}/done`, "I couldn’t open that file.", {});
+    if (signal?.aborted) {
+      deleteFile(id).catch(() => {});
+      throw new Error("Stopped");
+    }
+    if (found.ready !== false) return found; // a long recording takes longer than one request may
+  }
 }
 
 // ---------- live reports ----------
@@ -567,8 +585,8 @@ export const switchModel = (provider: ModelProvider | null) =>
 export const deleteModelKey = (provider: ModelProvider) =>
   request<ModelKeys>("DELETE", `/api/v1/model-keys/${provider}`, "Couldn’t remove that key.");
 
-export type PaidPlan = "own_key" | "pro";
-export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number; file_mb: number; space_mb: number; pages: number; images: number };
+export type PaidPlan = "own_key" | "pro" | "max";
+export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number; file_mb: number; space_mb: number; pages: number; images: number; /** A month. */ recording_minutes: number; /** In minutes. */ longest_recording: number; videos: number };
 export type Used = { used: number; limit: number };
 export type Billing = {
   payments: boolean;
@@ -583,6 +601,10 @@ export type Billing = {
   browser: Used | null;
   /** Made this month. Null when making images isn’t set up on the server. */
   images: Used | null;
+  /** Minutes listened to this month. Null when that isn’t set up on the server. */
+  recordings: Used | null;
+  /** Made this month. Null when making videos isn’t set up on the server. */
+  videos: Used | null;
   plans: Plan[];
 };
 export type Checkout = { key_id: string; subscription_id: string; name: string };

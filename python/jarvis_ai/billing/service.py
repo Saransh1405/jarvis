@@ -30,6 +30,7 @@ class Ticket:
     user_id: str
     day: date
     kind: str
+    amount: int = 1
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class FileLimits:
     largest: int  # bytes
     space: int | None  # bytes; None = no limit
     pages: int
+    more: str = ""  # to end a message about a limit with, when a bigger plan has more
 
 
 def _now() -> datetime:
@@ -66,6 +68,8 @@ class Billing:
         self._priced: set[str] = set()
         self.files_on = False  # set by build_files when storage is set up
         self.images_on = False  # set by build_images when making pictures is set up
+        self.recordings_on = False  # set by build_recordings when listening to them is set up
+        self.videos_on = False  # set by build_videos when making videos is set up
         self.browsers = None  # set by build_browsers when the browser is set up
 
     # ---------- limits ----------
@@ -85,17 +89,46 @@ class Billing:
 
     async def take_image(self, user_id: str) -> Ticket | None:
         """Count one picture this month, or raise PlanLimitError."""
+        return await self._take_this_month(user_id, "image", 1, lambda p: p.images, "images")
+
+    async def take_recording(self, user_id: str, minutes: int) -> Ticket | None:
+        """Count minutes of a recording this month, or raise PlanLimitError."""
+        return await self._take_this_month(user_id, "recording", minutes, lambda p: p.recording_minutes, "minutes of recordings")
+
+    async def take_video(self, user_id: str) -> Ticket | None:
+        """Count one video this month, or raise PlanLimitError."""
+        if self._limits_on and not (await self.allowance(user_id))[1].videos:
+            raise PlanLimitError("Making videos comes with the Max plan. You can change plan in Settings, Plans.")
+        return await self._take_this_month(user_id, "video", 1, lambda p: p.videos, "videos")
+
+    async def _take_this_month(self, user_id: str, kind: str, amount: int, limit_of, name: str) -> Ticket | None:
         if not self._limits_on:
             return None
         plan, allowance = await self.allowance(user_id)
-        ticket = Ticket(user_id, self.month_start().date(), "image")  # the month's count is kept on its first day
-        if await self._store.take(user_id, ticket.day, ticket.kind, allowance.images):
+        limit = limit_of(allowance)
+        ticket = Ticket(user_id, self.month_start().date(), kind, amount)  # the month's count is kept on its first day
+        if await self._store.take(user_id, ticket.day, kind, limit, amount):
             return ticket
-        words = f"You’ve used all {allowance.images} images for this month on the {plan.name} plan."
+        left = limit - (await self._store.used(user_id, ticket.day)).get(kind, 0)
+        words = f"You’ve used all {limit} {name} for this month on the {plan.name} plan."
+        if amount > 1 and left > 0:
+            words = f"That takes {amount} {name}, and you have {left} of {limit} left this month on the {plan.name} plan."
         if plan.id == "own_key" and allowance is FREE:
             raise PlanLimitError(f"{words} Its higher limits need your own API key: turn it on in Settings, AI model.")
-        more = "" if plan.id == "pro" else ", or you can change plan in Settings, Plans"
+        more = ", or you can change plan in Settings, Plans" if self._bigger(plan) else ""
         raise PlanLimitError(f"{words} You get more on the 1st{more}.")
+
+    async def longest_recording(self, user_id: str) -> int:
+        """Minutes. Listening costs AI, so this follows the limits that apply right now."""
+        return ((await self.allowance(user_id))[1] if self._limits_on else PLANS["max"]).longest_recording
+
+    def _offered(self) -> list[Plan]:
+        """Max is for making videos, so it needs those, and its own Razorpay plan where payments are on."""
+        max_on = self.videos_on and (self._razorpay is None or "max" in self._plan_ids)
+        return [p for p in PLANS.values() if p.id != "max" or max_on]
+
+    def _bigger(self, plan: Plan) -> bool:
+        return any(p.price_inr > plan.price_inr for p in self._offered())
 
     async def check_routines(self, user_id: str, active: int) -> None:
         """Raises PlanLimitError when there is no room for one more."""
@@ -117,16 +150,17 @@ class Billing:
     async def file_limits(self, user_id: str) -> FileLimits:
         """Space comes with the plan they pay for. Pages cost AI, so those follow the limits that apply right now."""
         if not self._limits_on:
-            return FileLimits(PLANS["pro"], PLANS["pro"].file_mb * 1_000_000, None, 100)
+            return FileLimits(PLANS["max"], PLANS["max"].file_mb * 1_000_000, None, 100)
         plan, allowance = await self.allowance(user_id)
-        return FileLimits(plan, plan.file_mb * 1_000_000, plan.space_mb * 1_000_000, allowance.pages)
+        more = " You can change plan in Settings, Plans." if self._bigger(plan) else ""
+        return FileLimits(plan, plan.file_mb * 1_000_000, plan.space_mb * 1_000_000, allowance.pages, more)
 
     def month_start(self) -> datetime:
         return datetime.now(self._zone).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
     async def give_back(self, ticket: Ticket | None) -> None:
         if ticket is not None:
-            await self._store.give_back(ticket.user_id, ticket.day, ticket.kind)
+            await self._store.give_back(ticket.user_id, ticket.day, ticket.kind, ticket.amount)
 
     async def allowance(self, user_id: str) -> tuple[Plan, Plan]:
         """(the plan they pay for, the plan whose limits apply right now)."""
@@ -173,6 +207,8 @@ class Billing:
         plan, allowance = await self.allowance(user_id)
         sub = await self._paid(user_id)
         used = await self._store.used(user_id, self._today())
+        month = await self._store.used(user_id, self.month_start().date())
+        shown = [p for p in PLANS.values() if p in self._offered() or p.id == plan.id]
         return {
             "payments": self._razorpay is not None,
             "limits_on": self._limits_on,
@@ -192,12 +228,9 @@ class Billing:
             }
             if self.browsers is not None
             else None,
-            "images": {
-                "used": (await self._store.used(user_id, self.month_start().date())).get("image", 0),
-                "limit": allowance.images,
-            }
-            if self.images_on
-            else None,
+            "images": {"used": month.get("image", 0), "limit": allowance.images} if self.images_on else None,
+            "recordings": {"used": month.get("recording", 0), "limit": allowance.recording_minutes} if self.recordings_on else None,
+            "videos": {"used": month.get("video", 0), "limit": allowance.videos} if self.videos_on else None,
             "plans": [
                 {
                     "id": p.id,
@@ -212,8 +245,11 @@ class Billing:
                     "space_mb": p.space_mb if self.files_on else 0,
                     "pages": p.pages if self.files_on else 0,
                     "images": p.images if self.images_on else 0,
+                    "recording_minutes": p.recording_minutes if self.recordings_on else 0,
+                    "longest_recording": p.longest_recording if self.recordings_on else 0,
+                    "videos": p.videos if self.videos_on else 0,
                 }
-                for p in PLANS.values()
+                for p in shown
             ],
         }
 
@@ -221,6 +257,8 @@ class Billing:
         """Start a subscription. The browser finishes it in Razorpay's own payment window."""
         api = self._api()
         plan = PLANS[plan_id]
+        if plan not in self._offered():
+            raise BillingError(f"The {plan.name} plan isn’t available yet.", 503)
         await self._check_price(plan)
         async with self._lock:
             subs = await self._store.list(user_id)

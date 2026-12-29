@@ -73,18 +73,26 @@ class Settings(BaseSettings):
     image_provider: Literal["", "gemini"] = ""
     image_model: str = "gemini-nano-banana-3"
 
+    # Listening to recordings, and making videos. Each is off until a provider is chosen: gemini (docs/Video_Setup.md).
+    # Both need file_storage and GEMINI_API_KEY.
+    recording_provider: Literal["", "gemini"] = ""
+    transcribe_model: str = "gemini-transcribe-1"
+    video_provider: Literal["", "gemini"] = ""
+    video_model: str = "gemini-omni-1.2-flash"
+
     # Daily limits per plan (billing/plans.py). Turn off for a private server.
     plan_limits_enabled: bool = True
     # Daily counts restart at midnight here.
     plan_limits_timezone: str = "Asia/Kolkata"
     # Rupees per US dollar, for bots' daily spending limits. The web app reads the same variable.
     usd_inr: float = Field(default=88, gt=0, validation_alias=AliasChoices("USD_INR", "VITE_USD_INR"))
-    # Paid plans. Off until all five are set; see docs/Payments_Setup.md.
+    # Paid plans. Off until the first five are set; the Max plan is sold once its own is set too. See docs/Payments_Setup.md.
     razorpay_key_id: str = ""
     razorpay_key_secret: str = ""
     razorpay_webhook_secret: str = ""
     razorpay_plan_own_key: str = ""
     razorpay_plan_pro: str = ""
+    razorpay_plan_max: str = ""
 
     worker_poll_interval_seconds: int = Field(default=5, ge=1, le=60)
     worker_task_slots: int = Field(default=4, ge=1, le=20)  # tasks running at the same time

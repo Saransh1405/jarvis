@@ -152,6 +152,8 @@ async def _open_email_file(args: dict[str, Any], ctx: ToolContext) -> str:
         if llm is None:
             return "Error: that is a picture, and I can’t look at pictures here."
         said = await _look(llm, file, question)
+    elif file.stills and llm is not None:
+        said += f"\n\nWhat pictures from the video show:\n{await _look(llm, file, question)}"
     note = f" {file.note}" if file.note else ""
     if " | " in said:  # small models pass on the rate and lose the quantity, and then every amount is wrong
         note += " When you pass on rows of a table, give every column under its heading, quantities too."

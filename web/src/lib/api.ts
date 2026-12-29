@@ -502,8 +502,8 @@ export const switchModel = (provider: ModelProvider | null) =>
 export const deleteModelKey = (provider: ModelProvider) =>
   request<ModelKeys>("DELETE", `/api/v1/model-keys/${provider}`, "Couldn’t remove that key.");
 
-export type PaidPlan = "own_key" | "pro";
-export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number; file_mb: number; space_mb: number; pages: number; images: number };
+export type PaidPlan = "own_key" | "pro" | "max";
+export type Plan = { id: "free" | PaidPlan; name: string; price_inr: number; messages: number; searches: number; tasks: number; routines: number; browser_hours: number; file_mb: number; space_mb: number; pages: number; images: number; recording_minutes: number; longest_recording: number; videos: number };
 export type Used = { used: number; limit: number };
 export type Billing = {
   payments: boolean;
@@ -518,6 +518,9 @@ export type Billing = {
   browser: Used | null;
   /** Made this month. Null when making images isn’t set up on the server. */
   images: Used | null;
+  /** Minutes this month. */
+  recordings: Used | null;
+  videos: Used | null;
   plans: Plan[];
 };
 export type Checkout = { key_id: string; subscription_id: string; name: string };

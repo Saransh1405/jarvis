@@ -234,9 +234,10 @@ const MODEL_LIST: Record<string, string[]> = {
 
 // Same prices and limits as python/jarvis_ai/billing/plans.py.
 const PLANS: Plan[] = [
-  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0, file_mb: 10, space_mb: 200, pages: 20, images: 2 },
-  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0, file_mb: 25, space_mb: 2000, pages: 100, images: 10 },
-  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5, file_mb: 50, space_mb: 10000, pages: 50, images: 30 },
+  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0, file_mb: 10, space_mb: 200, pages: 20, images: 2, recording_minutes: 10, longest_recording: 10, videos: 0 },
+  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0, file_mb: 25, space_mb: 2000, pages: 100, images: 10, recording_minutes: 60, longest_recording: 30, videos: 0 },
+  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5, file_mb: 50, space_mb: 10000, pages: 50, images: 30, recording_minutes: 120, longest_recording: 60, videos: 0 },
+  { id: "max", name: "Max", price_inr: 1499, messages: 200, searches: 50, tasks: 20, routines: 50, browser_hours: 10, file_mb: 200, space_mb: 25000, pages: 100, images: 60, recording_minutes: 600, longest_recording: 120, videos: 8 },
 ];
 let plan: Plan["id"] = "free";
 let buying: Plan["id"] = "free";
@@ -256,6 +257,8 @@ function billing(): Billing {
     },
     browser: { used: limits.browser_hours ? 48 : 0, limit: limits.browser_hours * 60 },
     images: { used: 1, limit: limits.images },
+    recordings: { used: 4, limit: limits.recording_minutes },
+    videos: { used: 0, limit: limits.videos },
     plans: PLANS,
   };
 }

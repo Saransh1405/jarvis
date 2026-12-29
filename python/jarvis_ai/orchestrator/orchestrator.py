@@ -169,7 +169,7 @@ class Orchestrator:
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry(
             google=google is not None, web=web is not None, bots=bot_chat is not None, files=files is not None,
-            images=files is not None and files.images is not None, reports=reports is not None,
+            images=files is not None and files.images is not None, videos=files is not None and files.videos is not None, reports=reports is not None,
             apps=apps.apps if apps is not None else (),
         )
         self._policy = policy or PolicyEngine()

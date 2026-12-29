@@ -35,7 +35,7 @@ function SideLink({ item, count }: { item: NavItem; count?: number }) {
   );
 }
 
-const NOTICE: Record<string, string> = { approval: "Needs you", task: "Task", brief: "Morning brief", daily_brief: "Morning brief", reminder: "Reminder", routine: "Routine", memory: "Saved to memory" };
+const NOTICE: Record<string, string> = { approval: "Needs you", task: "Task", brief: "Morning brief", daily_brief: "Morning brief", reminder: "Reminder", routine: "Routine", video: "Video", memory: "Saved to memory" };
 function Notifications() {
   const notices = useStore((s) => s.notices);
   const [open, setOpen] = useState(false);

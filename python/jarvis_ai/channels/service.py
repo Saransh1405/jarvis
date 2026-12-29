@@ -187,11 +187,17 @@ class TelegramService:
             return
 
         await self._channels.touch_inbound("telegram", external_id)
+        # The user's own voice is a message like any other. One passed on from someone else is a file.
+        if message.get("voice") and "forward_origin" not in message and not text.strip() and self._files is not None and self._files.transcriber is not None:
+            await self._chat_by_voice(row, sent[0][0])
+            return
         if sent and self._files is not None:
             await self._chat_with_files(row, text, sent)
             return
         if sent or not text.strip():
-            can = "text, images, PDFs and Office files" if self._files is not None else "text"
+            can = "text" if self._files is None else "text, images, PDFs and Office files"
+            if self._files is not None and self._files.transcriber is not None:
+                can = "text, images, recordings, videos, PDFs and Office files"
             await self._reply(external_id, f"I can only read {can} right now.")
             return
         if command:
@@ -316,6 +322,18 @@ class TelegramService:
         for note in notes:
             lines.append(f"• {note.content}")
         return OutboundMessage(text="\n".join(lines), format="plain")
+
+    async def _chat_by_voice(self, row: UserChannel, telegram_id: str) -> None:
+        data = await self._telegram.download(telegram_id, TELEGRAM_MOST) if self._telegram is not None else None
+        try:
+            text = await self._files.spoken(row.user_id, data) if data else ""
+        except (FileError, PlanLimitError) as exc:
+            await self._send(row, OutboundMessage(text=str(exc), format="plain"))
+            return
+        if text:
+            await self._chat(row, text)
+        else:
+            await self._send(row, OutboundMessage(text="I couldn’t hear anything in that. Try again.", format="plain"))
 
     async def _chat_with_files(self, row: UserChannel, text: str, sent: list[tuple[str, str]]) -> None:
         kept, problems = [], []

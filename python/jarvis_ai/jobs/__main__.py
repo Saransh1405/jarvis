@@ -11,8 +11,9 @@ from jarvis_ai.browser import build_browsers
 from jarvis_ai.config.settings import Settings
 from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
-from jarvis_ai.files import build_files
+from jarvis_ai.files import build_files, build_recordings
 from jarvis_ai.images import build_images
+from jarvis_ai.videos import VIDEO_JOB_KIND, build_videos
 from jarvis_ai.reports import build_reports
 from jarvis_ai.findings import findings_store
 from jarvis_ai.apps import build_apps
@@ -66,10 +67,12 @@ async def _loop() -> None:
     embedder = build_embedder(settings, meter)
     files = build_files(settings, pool, billing, embedder)
     build_images(settings, billing, meter, files)
+    build_recordings(settings, billing, meter, files)
     reports = build_reports(settings, pool)
     stack = build_delivery_stack(
         pool, settings, user_settings, reminders, pending, meter, google, model_keys, files
     )
+    videos = build_videos(settings, billing, meter, files, stack.notifier)
     memory = PostgresMemoryStore(pool, embedder=embedder)
     conversations = ConversationsRepository(pool)
     bots = build_bots(settings, pool)
@@ -82,6 +85,8 @@ async def _loop() -> None:
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
         bots, skills, browsers, apps, files, reports,
     )
+    if videos is not None:
+        task_handlers[VIDEO_JOB_KIND] = videos.handle
     watcher = ReplyWatcher(
         TasksRepository(pool),
         google=google,
@@ -95,11 +100,11 @@ async def _loop() -> None:
         suggestions_store(pool), settings_store=user_settings, notifier=stack.notifier, jobs=stack.jobs, tasks=TasksRepository(pool),
         skills=skills, bots=bots, google=google, llm=step_llm_for(settings, planner, meter) if planner is not None else None, model_keys=model_keys,
     )
-    # Tasks can take minutes, so they run beside the quick jobs instead of holding up reminders.
+    # Tasks and videos can take minutes, so they run beside the quick jobs instead of holding up reminders.
     lane = TaskLane(
         stack.jobs,
         task_handlers,
-        kinds=(TASK_JOB_KIND,),
+        kinds=(TASK_JOB_KIND, VIDEO_JOB_KIND),
         lease_seconds=settings.job_lease_seconds,
         slots=settings.worker_task_slots,
     )
@@ -143,7 +148,7 @@ async def _loop() -> None:
                     handlers,
                     lease_seconds=settings.job_lease_seconds,
                     batch_size=settings.worker_batch_size,
-                    skip=(TASK_JOB_KIND,),
+                    skip=(TASK_JOB_KIND, VIDEO_JOB_KIND),
                 )
                 if claimed:
                     logger.info("claimed %s job(s)", claimed)

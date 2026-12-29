@@ -56,7 +56,8 @@ class File:
     @property
     def ref(self) -> dict:
         """What a message keeps about it."""
-        return {"id": self.id, "name": self.name, "mime": self.mime, "pages": self.pages}
+        waiting = {"waiting": True} if self.status == "waiting" else {}  # a video that is still being made
+        return {"id": self.id, "name": self.name, "mime": self.mime, "pages": self.pages, **waiting}
 
 
 def _now() -> datetime:
@@ -105,11 +106,12 @@ class InMemoryFiles:
     async def content(self, user_id: str, file_id: str) -> dict[str, Any] | None:
         return self._content.get(file_id) if await self.get(user_id, file_id) else None
 
-    async def ready(self, file_id: str, mime: str, pages: int) -> File | None:
+    async def ready(self, file_id: str, mime: str, pages: int, size: int | None = None) -> File | None:
+        """size = when it was only a guess until now."""
         row = self.rows.get(file_id)
         if row is None or row.status != "waiting":
             return None
-        self.rows[file_id] = replace(row, status="ready", mime=mime, pages=pages)
+        self.rows[file_id] = replace(row, status="ready", mime=mime, pages=pages, size=size or row.size)
         return self.rows[file_id]
 
     async def attach(self, user_id: str, ids: list[str], conversation_id: str, bot_id: str | None) -> None:
@@ -249,10 +251,14 @@ class FilesRepository:
         )
         return json.loads(found) if isinstance(found, str) else found
 
-    async def ready(self, file_id: str, mime: str, pages: int) -> File | None:
+    async def ready(self, file_id: str, mime: str, pages: int, size: int | None = None) -> File | None:
+        """size = when it was only a guess until now."""
         return _row(await self._pool.fetchrow(
-            f"UPDATE files SET status = 'ready', mime = $2, pages = $3 WHERE id = $1::uuid AND status = 'waiting' RETURNING {_COLUMNS}",
-            file_id, mime, pages,
+            f"""
+            UPDATE files SET status = 'ready', mime = $2, pages = $3, size = COALESCE($4, size)
+            WHERE id = $1::uuid AND status = 'waiting' RETURNING {_COLUMNS}
+            """,
+            file_id, mime, pages, size,
         ))
 
     async def attach(self, user_id: str, ids: list[str], conversation_id: str, bot_id: str | None) -> None:

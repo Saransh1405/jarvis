@@ -100,6 +100,17 @@ async def test_space_is_never_oversold(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_size_that_was_a_guess(store) -> None:
+    user = str(uuid4())
+    row = await store.add(user, "Ad.mp4", "video/mp4", 100, "made", 150, store_module.Made({}))
+    assert row.ref["waiting"] is True and await store.used(user) == 100
+    done = await store.ready(row.id, "video/mp4", 1, 40)
+    assert (done.size, done.status) == (40, "ready") and "waiting" not in done.ref and await store.used(user) == 40
+    other = await store.add(user, "a.pdf", PDF, 10, "upload", None)
+    assert (await store.ready(other.id, PDF, 3)).size == 10
+
+
+@pytest.mark.asyncio
 async def test_a_file_belongs_to_one_user(store) -> None:
     user, other = str(uuid4()), str(uuid4())
     row = await store.add(user, "a.pdf", PDF, 5, "upload", None)
