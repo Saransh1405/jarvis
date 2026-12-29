@@ -8,13 +8,15 @@ export const BOT_COLORS = [
 export const PITCH: Record<PlanId, string> = {
   free: "Try Jarvis on a few errands a day.",
   own_key: "Bring your own AI key and pay the provider directly.",
-  pro: "Everything, including a browser for your bots.",
+  pro: "More of everything, and a browser for your bots.",
+  max: "The highest limits, and videos made for you.",
 };
-/** For the public page, where nobody is signed in. Same numbers as python/jarvis_ai/billing/plans.py. */
+/** For the public page, where nobody is signed in. Same numbers as python/jarvis_ai/billing/plans.py.
+ * Max, recordings and videos are left out until the live server has them set up (docs/Video_Setup.md). */
 export const PLANS: Plan[] = [
-  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0, file_mb: 10, space_mb: 200, pages: 20, images: 2 },
-  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0, file_mb: 25, space_mb: 2000, pages: 100, images: 10 },
-  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5, file_mb: 50, space_mb: 10000, pages: 50, images: 30 },
+  { id: "free", name: "Free", price_inr: 0, messages: 20, searches: 3, tasks: 2, routines: 2, browser_hours: 0, file_mb: 10, space_mb: 200, pages: 20, images: 2, recording_minutes: 0, longest_recording: 0, videos: 0 },
+  { id: "own_key", name: "Own key", price_inr: 199, messages: 300, searches: 20, tasks: 10, routines: 10, browser_hours: 0, file_mb: 25, space_mb: 2000, pages: 100, images: 10, recording_minutes: 0, longest_recording: 0, videos: 0 },
+  { id: "pro", name: "Pro", price_inr: 499, messages: 100, searches: 20, tasks: 10, routines: 30, browser_hours: 5, file_mb: 50, space_mb: 10000, pages: 50, images: 30, recording_minutes: 0, longest_recording: 0, videos: 0 },
 ];
 
 /** What a new bot starts with. Same list as python/jarvis_ai/policy/rules.py, where connected apps add their own; saved bots bring theirs. */

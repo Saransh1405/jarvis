@@ -1,4 +1,4 @@
-import { Copy, Download, FileImage, FileSpreadsheet, FileText, FolderOpen, NotepadText, Pin, Search, SearchX, Trash2, type LucideIcon } from "lucide-react";
+import { Copy, Download, FileAudio, FileImage, FileSpreadsheet, FileText, FileVideo, FolderOpen, NotepadText, Pin, Search, SearchX, Trash2, type LucideIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -23,10 +23,12 @@ const KINDS = {
   documents: ["Documents", FileText],
   sheets: ["Spreadsheets", FileSpreadsheet],
   images: ["Images", FileImage],
+  videos: ["Videos", FileVideo],
+  audio: ["Recordings", FileAudio],
   results: ["Task results", NotepadText],
 } as const satisfies Record<string, readonly [string, LucideIcon]>;
 type Kind = keyof typeof KINDS;
-const kindOf = (mime: string) => (mime.startsWith("image/") ? "images" : mime === "text/csv" || mime.includes("spreadsheet") ? "sheets" : "documents");
+const kindOf = (mime: string) => (mime.startsWith("image/") ? "images" : mime.startsWith("video/") ? "videos" : mime.startsWith("audio/") ? "audio" : mime === "text/csv" || mime.includes("spreadsheet") ? "sheets" : "documents");
 
 const NEED: Resource[] = ["files", "tasks", "bots"];
 const PAGE = 50;
@@ -83,7 +85,7 @@ export default function Files() {
               {library?.on && <span className="tnum text-muted-foreground">{fileSize(library.used)} {library.space ? `of ${fileSize(library.space)} used` : "used"}</span>}
             </div>
             <div role="group" aria-label="Type" className="-mx-4 flex max-w-[100vw] gap-1 overflow-x-auto px-4 py-1 [scrollbar-width:none] sm:mx-0 sm:px-0">
-              {(Object.keys(KINDS) as Kind[]).map((k) => (
+              {(Object.keys(KINDS) as Kind[]).filter((k) => (k !== "videos" && k !== "audio") || k === kind || items.some((i) => i.kind === k)).map((k) => (
                 <button key={k} aria-pressed={k === kind} onClick={() => { set("type", k === "all" ? "" : k); setMost(PAGE); }} className={cn("inline-flex h-9 shrink-0 items-center gap-2 rounded-md px-3 font-medium text-muted-foreground hover:bg-accent hover:text-foreground", k === kind && "bg-secondary text-foreground")}>{KINDS[k][0]}<span className="tnum font-normal text-muted-foreground">{k === "all" ? found.length : found.filter((i) => i.kind === k).length}</span></button>
               ))}
             </div>

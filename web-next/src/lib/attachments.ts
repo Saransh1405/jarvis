@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CAN_READ, deleteFile, fetchFiles, fileSize, fileType, uploadFile, type FileRef } from "./api";
+import { canRead, deleteFile, fetchFiles, fileAccept, fileSize, fileType, isRecording, uploadFile, type FileRef } from "./api";
 
-/** One file next to the message box. ref = it has arrived and can be sent. */
-export type Attachment = { key: number; name: string; ref?: FileRef; error?: string };
+/** One file next to the message box. ref = it has arrived and can be sent. doing = what is happening to it until then. */
+export type Attachment = { key: number; name: string; doing?: string; ref?: FileRef; error?: string };
 
 const MOST = 5; // the same as MAX_ATTACHED in python/jarvis_ai/files/service.py
 let made = 0;
@@ -11,6 +11,7 @@ let made = 0;
 export function useAttachments(wanted = true) {
   const [items, setItems] = useState<Attachment[]>([]);
   const [on, setOn] = useState(false);
+  const [recordings, setRecordings] = useState(false);
   const [over, setOver] = useState(false);
   const largest = useRef(0);
   const uploads = useRef(new Map<number, AbortController>());
@@ -19,29 +20,30 @@ export function useAttachments(wanted = true) {
 
   useEffect(() => {
     if (!wanted) return;
-    fetchFiles().then((f) => { largest.current = f.largest; setOn(f.on); }).catch(() => {}); // chat works without files
+    fetchFiles().then((f) => { largest.current = f.largest; setRecordings(Boolean(f.recordings)); setOn(f.on); }).catch(() => {}); // chat works without files
   }, [wanted]);
   useEffect(() => () => uploads.current.forEach((u) => u.abort()), []);
 
   const add = useCallback((files: Iterable<File>) => {
     let room = MOST - held.current.length;
     for (const file of files) {
+      const mime = fileType(file, recordings);
       const key = ++made;
       const set = (part: Partial<Attachment>) => setItems((l) => l.map((a) => (a.key === key ? { ...a, ...part } : a)));
       const problem = room-- < 1 ? `You can attach up to ${MOST} files at a time.`
         : /\.(doc|xls|ppt)$/i.test(file.name) ? "That’s an older Office format. Save it as .docx, .xlsx or .pptx and attach that."
-        : !fileType(file) ? CAN_READ
+        : !mime ? canRead(recordings)
         : file.size > largest.current ? `Files can be up to ${fileSize(largest.current)} on your plan.` : "";
-      setItems((l) => [...l, { key, name: file.name || "File", ...(problem ? { error: problem } : {}) }]);
+      setItems((l) => [...l, { key, name: file.name || "File", doing: "Uploading…", ...(problem ? { error: problem } : {}) }]);
       if (problem) continue;
       const stop = new AbortController();
       uploads.current.set(key, stop);
-      uploadFile(file, stop.signal)
+      uploadFile(file, mime, stop.signal, () => isRecording(mime) && set({ doing: mime.startsWith("video/") ? "Watching it. Long ones take a few minutes…" : "Listening to it. Long ones take a few minutes…" }))
         .then((ref) => set({ ref }))
         .catch((e) => !stop.signal.aborted && set({ error: e instanceof Error ? e.message : "The upload didn’t work. Try again." }))
         .finally(() => uploads.current.delete(key));
     }
-  }, []);
+  }, [recordings]);
 
   const remove = (a: Attachment) => {
     uploads.current.get(a.key)?.abort();
@@ -71,7 +73,10 @@ export function useAttachments(wanted = true) {
   const ready = items.flatMap((a) => (a.ref ? [a.ref] : []));
   return {
     /** Whether this server keeps files. */
-    on, items, over, add, remove, ready,
+    on,
+    /** For the file picker. */
+    accept: fileAccept(recordings), recordings,
+    items, over, add, remove, ready,
     uploading: items.some((a) => !a.ref && !a.error),
     clear: () => setItems([]),
     /** Put them back after a message that couldn't be sent. */

@@ -4,13 +4,13 @@ Daily limits work without any of this. These steps turn on paid plans.
 
 1. Create a Razorpay account and make sure **Subscriptions** is available on it. Stay in **Test mode** for now.
 2. In the dashboard, generate API keys. Put them in `.env` as `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`.
-3. Create the two plans (from the `python` folder):
+3. Create the plans (from the `python` folder):
 
    ```bash
    .venv/bin/python -m jarvis_ai.billing.setup
    ```
 
-   Copy the two lines it prints into `.env`. Run it once per mode: test and live plans are separate.
+   Copy the lines it prints into `.env`. `RAZORPAY_PLAN_MAX` is only used once making videos is on: `docs/Video_Setup.md`. To add a plan later, put its name after the command, such as `max`. Run it once per mode: test and live plans are separate.
 4. Add a webhook in the dashboard:
    - URL: `https://<your public address>/api/v1/billing/webhook`
    - Secret: long random text (`openssl rand -hex 32`), also saved as `RAZORPAY_WEBHOOK_SECRET`
@@ -24,8 +24,8 @@ Daily limits work without any of this. These steps turn on paid plans.
 
 ## Changing prices or limits
 
-Both are in `python/jarvis_ai/billing/plans.py`. After changing a **price**, run step 3 again and replace
-the plan ids. Jarvis refuses to start a payment if Razorpay's price differs from the page. People who
+Both are in `python/jarvis_ai/billing/plans.py`. After changing a **price**, run step 3 again, with the plan’s
+name after the command, and replace its id. Jarvis refuses to start a payment if Razorpay's price differs from the page. People who
 already pay keep their old price.
 
 ## How it behaves

@@ -106,6 +106,7 @@ export const text = (v: unknown): string => (Array.isArray(v) ? v.join(", ") : t
 const STEP_NAMES: Record<string, string> = {
   chat: "Chat replies", memory_capture: "Saving to memory", summary: "Summing up long chats", daily_brief: "Morning brief", memory_edit: "Editing memory",
   memory_forget: "Forgetting", approval: "After you approve", embedding: "Search index", key_check: "Checking your API key",
+  image: "Making images", recording: "Listening to recordings", video: "Making videos",
 };
 export function stepName(s: string): string {
   const plain = s.replace(/_/g, " ");

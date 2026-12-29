@@ -63,7 +63,7 @@ function toSettings(s: api.UserSettings): Partial<State> {
     },
   };
 }
-const LINKS: Record<string, string> = { reminder: "/home", brief: "/home", daily_brief: "/home", memory: "/memory", check_in: "/home" };
+const LINKS: Record<string, string> = { reminder: "/home", brief: "/home", daily_brief: "/home", memory: "/memory", check_in: "/home", video: "/files?type=videos" };
 const toNotice = (n: api.NotificationItem) => ({
   id: n.id, kind: n.kind, body: n.body || "Open Jarvis to see this.", at: n.sent_at ?? n.created_at,
   link: LINKS[n.kind] ?? (n.ref_id && state.tasks.some((t) => t.id === n.ref_id) ? `/tasks/${n.ref_id}` : n.kind === "approval" ? "/tasks?show=waiting" : n.kind === "routine" ? "/routines" : "/tasks"),
