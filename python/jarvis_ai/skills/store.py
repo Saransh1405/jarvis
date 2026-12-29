@@ -22,11 +22,16 @@ KEEP_GITHUB = timedelta(days=7)
 FIELDS = frozenset(
     {"name", "instructions", "steps", "days", "at_time", "skip", "paused", "next_run_at", "last_run_at", "last_task_id",
      "last_error", "failures", "runs", "trigger", "trigger_from", "trigger_check_at", "trigger_state",
-     "hook_hash", "hook_last"}
+     "hook_hash", "hook_last", "shared", "files"}
 )
 
 
-_JSON = ("trigger", "trigger_state", "hook_last")
+_JSON = ("trigger", "trigger_state", "hook_last", "files")
+# A routine runs with its own bot's permissions, so when that bot goes, only the instructions stay.
+_BY_HAND: dict[str, Any] = {
+    "days": None, "at_time": None, "skip": [], "paused": False, "next_run_at": None, "last_task_id": None, "last_error": None, "failures": 0,
+    "trigger": None, "trigger_from": None, "trigger_check_at": None, "trigger_state": None, "hook_hash": None, "hook_last": None,
+}
 
 
 def _with_now(fields: dict[str, Any]) -> dict[str, Any]:
@@ -99,8 +104,13 @@ class InMemorySkillsStore:
             del self._skills[skill_id]
 
     async def delete_for_bot(self, user_id: str, bot_id: str) -> None:
+        """The shared ones go to the main bot, since other bots use them."""
+        mains = {s.name.casefold() for s in await self.list(user_id) if s.bot_id is None}
         for skill in await self.list(user_id):
-            if skill.bot_id == bot_id:
+            if skill.bot_id == bot_id and skill.shared:
+                name = f"{skill.name[:71]} (shared)" if skill.name.casefold() in mains else skill.name
+                self._skills[skill.id] = replace(skill, bot_id=None, name=name, trigger_now=None, has_address=False, **_BY_HAND)
+            elif skill.bot_id == bot_id:
                 del self._skills[skill.id]
 
     async def due(self, now: datetime, limit: int = 50) -> list[Skill]:
@@ -169,7 +179,7 @@ class InMemorySkillsStore:
 
 _COLUMNS = """id::text, user_id, bot_id, name, instructions, steps, days, at_time, skip, paused, next_run_at, last_run_at,
     last_task_id, last_error, failures, runs, created_at, trigger, trigger_from, trigger_check_at, trigger_state->>'now' AS trigger_now,
-    hook_hash IS NOT NULL AS has_address"""
+    hook_hash IS NOT NULL AS has_address, shared, files"""
 KEEP_EVENTS = timedelta(days=30)
 
 
@@ -231,7 +241,19 @@ class SkillsRepository:
         await self._pool.execute("DELETE FROM skills WHERE user_id = $1 AND id = $2::uuid", user_id, skill_id)
 
     async def delete_for_bot(self, user_id: str, bot_id: str) -> None:
-        await self._pool.execute("DELETE FROM skills WHERE user_id = $1 AND bot_id = $2", user_id, bot_id)
+        """The shared ones go to the main bot, since other bots use them."""
+        changes = ", ".join(f"{name} = ${i}" for i, name in enumerate(_BY_HAND, start=3))
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                f"""
+                UPDATE skills s SET bot_id = NULL, updated_at = NOW(), {changes}, name = CASE WHEN EXISTS (
+                    SELECT 1 FROM skills o WHERE o.user_id = $1 AND o.bot_id IS NULL AND lower(o.name) = lower(s.name)
+                ) THEN left(s.name, 71) || ' (shared)' ELSE s.name END
+                WHERE s.user_id = $1 AND s.bot_id = $2 AND s.shared
+                """,
+                user_id, bot_id, *_BY_HAND.values(),
+            )
+            await conn.execute("DELETE FROM skills WHERE user_id = $1 AND bot_id = $2", user_id, bot_id)
 
     async def due(self, now: datetime, limit: int = 50) -> list[Skill]:
         rows = await self._pool.fetch(

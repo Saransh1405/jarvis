@@ -4,15 +4,18 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { MAIN, saveRoutine, useStore, type RoutineFields } from "@/data/store";
 import type { EmailTrigger, GitHubTrigger, LinearTrigger, NotionTrigger, PageTrigger, Routine, Schedule, Trigger } from "@/data/types";
 import { findDaysOff } from "@/lib/api";
+import { useAttachments } from "@/lib/attachments";
 import { DAY_NAMES, nextRun, shortDate, when } from "@/lib/format";
 import { otherClock } from "@/lib/zone";
 import { cn } from "@/lib/utils";
 import { Field, Pick } from "./field";
 import { RoutineAddress } from "./routine-address";
+import { SkillFiles } from "./skill-files";
 
 const PRESETS = [["Every day", [0, 1, 2, 3, 4, 5, 6]], ["Weekdays", [0, 1, 2, 3, 4]], ["Weekends", [5, 6]]] as const;
 
@@ -46,22 +49,25 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
   const [tried, setTried] = useState(false);
   const [steps, setSteps] = useState(f.steps.join("\n"));
   const [busy, setBusy] = useState(false);
+  const [shared, setShared] = useState(routine?.shared ?? false);
+  const [kept, setKept] = useState(routine?.files ?? []);
+  const uploads = useAttachments(true, kept.length);
   const [madeId, setMadeId] = useState(""); // saved, and its address still has to be handed over
   const made = useStore((s) => s.routines).find((r) => r.id === madeId);
   const zone = useStore((s) => s.settings.timezone);
   const elsewhere = otherClock(zone);
   const stepList = steps.split("\n").map((x) => x.trim()).filter(Boolean);
   const s = f.schedule;
-  const errors = { name: f.name.trim() ? "" : "Give it a name.", instructions: f.instructions.trim() ? "" : "Say what it should do.", when: whenProblem(f), steps: stepList.length > 6 ? "Use at most 6 steps." : "" };
+  const errors = { name: f.name.trim() ? "" : "Give it a name.", instructions: f.instructions.trim() ? "" : "Say what it should do.", when: whenProblem(f), steps: stepList.length > 6 ? "Use at most 6 steps." : "", files: uploads.items.some((a) => a.error) ? "Take out the file that didn’t upload, or add it again." : "" };
   // Only this device's clock is known here, so say nothing about the next run when routines follow another one.
   const next = s && s.days.length && !elsewhere ? nextRun(s) : null;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setTried(true);
-    if (Object.values(errors).some(Boolean)) return;
+    if (uploads.uploading || Object.values(errors).some(Boolean)) return;
     setBusy(true);
-    const ok = await saveRoutine({ ...f, name: f.name.trim(), instructions: f.instructions.trim(), steps: stepList }, routine?.id);
+    const ok = await saveRoutine({ ...f, shared, files: [...kept, ...uploads.ready].map((x) => x.id), name: f.name.trim(), instructions: f.instructions.trim(), steps: stepList }, routine?.id);
     setBusy(false);
     if (!ok) return;
     if (f.trigger?.kind === "webhook" && routine?.trigger?.kind !== "webhook") return setMadeId(ok);
@@ -84,13 +90,21 @@ function Form({ routine, start, close }: { routine?: Routine | null; start?: Par
         <Field label="Name" error={tried ? errors.name : ""}>{(p) => <Input {...p} autoFocus maxLength={80} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Bills due this week" />}</Field>
         <Field label="What to do" error={tried ? errors.instructions : ""} hint="Write it as you’d explain it to a person.">{(p) => <Textarea {...p} rows={4} className="min-h-28" maxLength={4000} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} placeholder="Find bills in my email that are due in the next 7 days. List each one with its amount and date." />}</Field>
         {bots.length > 1 && !routine && <Field label="Who does it">{(p) => <Pick {...p} className="w-full" value={f.bot_id} onChange={(bot_id) => setF({ ...f, bot_id })} options={bots.map((b) => [b.id, b.name] as const)} />}</Field>}
+        <SkillFiles kept={kept} onKept={setKept} uploads={uploads} />
+        {tried && errors.files && <p role="alert" className="text-destructive">{errors.files}</p>}
+        {(bots.length > 1 || shared) && (
+          <div className="flex items-start justify-between gap-4">
+            <div><label htmlFor="shared" className="font-medium">All my bots can use it</label><p className="text-xs text-muted-foreground">Ask any bot for it by name. Each one keeps its own permissions, and can read the files above.</p></div>
+            <Switch id="shared" checked={shared} onCheckedChange={setShared} />
+          </div>
+        )}
         <div className="space-y-6 border-t pt-6"><WhenFields value={f} onChange={(w) => setF({ ...f, ...w })} error={tried ? errors.when : ""} />{f.trigger?.kind === "webhook" && (routine?.trigger?.kind === "webhook" ? <RoutineAddress routine={routine} /> : <p className="text-muted-foreground">You get the address after you save.</p>)}</div>
         <details className="group border-t pt-5" open={f.steps.length > 0 || undefined}>
           <summary className="flex cursor-pointer list-none items-center justify-between rounded-sm font-medium [&::-webkit-details-marker]:hidden">Steps, if you want to set them yourself<ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" /></summary>
           <Field label="One step per line, up to 6" className="mt-4" error={errors.steps} hint="With steps, a run skips the planning and costs less.">{(p) => <Textarea {...p} rows={3} value={steps} placeholder={"Read unread email\nWrite the summary"} onChange={(e) => setSteps(e.target.value)} />}</Field>
         </details>
       </div>
-      <SheetFooter className="flex-row items-center border-t px-6 py-4"><p className="mr-auto text-muted-foreground" aria-live="polite">{next ? `Next run: ${when(next)}` : s || f.trigger ? "" : "Runs when you start it"}</p><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button type="submit" disabled={busy}>{busy && <Loader className="animate-spin" />}{routine ? "Save" : "Create"}</Button></SheetFooter>
+      <SheetFooter className="flex-row items-center border-t px-6 py-4"><p className="mr-auto text-muted-foreground" aria-live="polite">{next ? `Next run: ${when(next)}` : s || f.trigger ? "" : "Runs when you start it"}</p><Button type="button" variant="outline" onClick={close}>Cancel</Button><Button type="submit" disabled={busy || uploads.uploading}>{busy && <Loader className="animate-spin" />}{uploads.uploading ? "Uploading…" : routine ? "Save" : "Create"}</Button></SheetFooter>
     </form>
   );
 }

@@ -22,6 +22,7 @@ from jarvis_ai.google import google_prompt
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
 from jarvis_ai.llm.errors import explain_model_error
+from jarvis_ai.llm.files import files_open
 from jarvis_ai.llm.patience import is_busy, patiently
 from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
 from jarvis_ai.memory.recall import memory_block
@@ -58,7 +59,9 @@ from jarvis_ai.tasks.watch import FIRST_CHECK, REPLY_ASK, WAIT_TOOL, wait_ask
 from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.file_tools import files_prompt
+from jarvis_ai.tools.read_files import read_skill_files
 from jarvis_ai.tools.report_tools import REPORTS_PROMPT
+from jarvis_ai.tools.skill_tools import FILES_COME
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.dates import period_start
 from jarvis_ai.tools.registry import ToolRegistry
@@ -92,6 +95,8 @@ STARTED = (
     "Listing, summing up, sorting, judging, planning or answering what arrived is one step, never open-ended. It is open-ended only when the request also "
     "asks to search the web for more.)"
 )
+
+SKILL_FILES = "(These files come with the task, and whoever does a step sees what they say, so no step has to find or open them: {names}.)"
 
 NOT_OPENED = (
     "You have not opened any website yet, so nothing there has been read, filled in or sent. If this step needs the "
@@ -337,18 +342,20 @@ class TaskRunner:
                     else:  # an open-ended task reads the problem and finds another way
                         outcome = StepOutcome("done", output if task.goal is None else output + note, tools_used=[record.tool_name])
                 else:
-                    result = await resume_agent_after_approval(
-                        await llm_for(self._model_keys, task.user_id, self._step_llm),
-                        self._registry,
-                        list(record.messages),
-                        ToolCall(id=record.tool_call_id, name=record.tool_name, arguments=record.arguments),
-                        ctx,
-                        max_turns=self._turns(ctx),
-                        policy=self._policy,
-                        pending_store=TaskActions(self._pending, task.id),
-                        tool_logger=self._tool_logger,
-                        note=note,
-                    )
+                    llm, messages = await llm_for(self._model_keys, task.user_id, self._step_llm), list(record.messages)
+                    with await self._open_files(task, messages, llm):
+                        result = await resume_agent_after_approval(
+                            llm,
+                            self._registry,
+                            messages,
+                            ToolCall(id=record.tool_call_id, name=record.tool_name, arguments=record.arguments),
+                            ctx,
+                            max_turns=self._turns(ctx),
+                            policy=self._policy,
+                            pending_store=TaskActions(self._pending, task.id),
+                            tool_logger=self._tool_logger,
+                            note=note,
+                        )
                     outcome = self._agent_outcome(result)
             except Exception as exc:
                 logger.exception("task %s step %s failed after approval", task.id, step.idx)
@@ -495,7 +502,9 @@ class TaskRunner:
         llm = await llm_for(self._model_keys, task.user_id, self._planner)
         now = f"{now_local_iso(ctx.timezone)} ({ctx.timezone})"
         about = await self._about(task, ctx)
-        prompt = plan_prompt(f"{task.asked}\n\n{STARTED}" if task.input else task.asked, self._registry, now, never(ctx.rules) | ctx.hidden, about)
+        files = await self._skill_files(task)
+        come = SKILL_FILES.format(names=", ".join(f"“{f['name']}”" for f in files)) if files else ""
+        prompt = plan_prompt("\n\n".join(filter(None, [task.asked, STARTED if task.input else "", come])), self._registry, now, never(ctx.rules) | ctx.hidden, about)
         system = "\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot, on_task=True)]))
         website = ctx.browser is not None and "://" in task.words
         plan = parse_plan(await patiently(lambda: llm.complete(prompt, system=system)), self._registry, website)
@@ -520,6 +529,8 @@ class TaskRunner:
             goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or named or (plan.since if is_news(task.words) else ""),
                             asked_for(task.words, plan.at_least), named_in(task.words, plan.subjects))
             goal["about"] = about
+            if files:
+                goal["files"] = f"{FILES_COME}\n\n{await read_skill_files(self._files, task.user_id, files, task.words[:2000], await ctx.llm() if ctx.llm else None)}"
             goal["urls"] += links(task.input or "")
             goal["money"] = list(home(task.words, ctx.timezone))
             await self._store.update(task.id, goal=goal)
@@ -566,7 +577,7 @@ class TaskRunner:
     async def _model_step(self, task: Task, step: TaskStep, ctx: ToolContext, bot: Bot) -> StepOutcome:
         messages = [
             {"role": "system", "content": await self._step_system(task, ctx, bot)},
-            {"role": "user", "content": self._step_instruction(task, step)},
+            {"role": "user", "content": self._step_instruction(task, step), **({"files": files} if (files := await self._skill_files(task)) else {})},
         ]
         llm = await llm_for(self._model_keys, task.user_id, self._step_llm)
 
@@ -583,12 +594,13 @@ class TaskRunner:
                 tool_logger=self._tool_logger,
             )
 
-        result = await work()
-        untouched = not result.tools_used and result.pending_action is None and not task.sources
-        if ctx.browser is not None and "://" in task.words and untouched:
-            # Models sometimes describe a filled-in form they never opened.
-            messages.append({"role": "user", "content": NOT_OPENED})
+        with await self._open_files(task, messages, llm):
             result = await work()
+            untouched = not result.tools_used and result.pending_action is None and not task.sources
+            if ctx.browser is not None and "://" in task.words and untouched:
+                # Models sometimes describe a filled-in form they never opened.
+                messages.append({"role": "user", "content": NOT_OPENED})
+                result = await work()
         return self._agent_outcome(result)
 
     def _agent_outcome(self, result) -> StepOutcome:
@@ -635,6 +647,16 @@ class TaskRunner:
         )
 
     # ---------- helpers ----------
+
+    async def _skill_files(self, task: Task) -> list[dict[str, Any]]:
+        """The files of the skill this task runs."""
+        return await self._skills.files_of(task.user_id, task.skill_id) if self._skills is not None and self._files is not None else []
+
+    async def _open_files(self, task: Task, messages: list[dict[str, Any]], llm: LLMProvider):
+        """Use as `with await ...`: the model can read the files these messages name until it ends."""
+        if self._files is None:
+            return files_open({})
+        return files_open(await self._files.open_for(task.user_id, messages, pdfs=llm.reads_pdfs, question=task.words))
 
     def _turns(self, ctx: ToolContext) -> int:
         return max(self._max_turns, BROWSER_TURNS) if ctx.browser is not None else self._max_turns

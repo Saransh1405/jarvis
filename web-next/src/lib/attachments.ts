@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { canRead, deleteFile, fetchFiles, fileAccept, fileSize, fileType, isRecording, uploadFile, type FileRef } from "./api";
+import { canRead, deleteFile, fetchFiles, fileAccept, fileSize, fileType, isRecording, uploadFile, type FileRef, type StoredFile } from "./api";
 
 /** One file next to the message box. ref = it has arrived and can be sent. doing = what is happening to it until then. */
 export type Attachment = { key: number; name: string; doing?: string; ref?: FileRef; error?: string };
 
-const MOST = 5; // the same as MAX_ATTACHED in python/jarvis_ai/files/service.py
+export const MOST_ATTACHED = 5; // the same as MAX_ATTACHED in python/jarvis_ai/files/service.py
 let made = 0;
 
-/** Files waiting to go with the next message: chosen, pasted, or dropped anywhere on the page. */
-export function useAttachments(wanted = true) {
+/** Files waiting to go with the next message, or into a routine: chosen, pasted, or dropped anywhere on the page. taken = how many are there already. */
+export function useAttachments(wanted = true, taken = 0) {
   const [items, setItems] = useState<Attachment[]>([]);
   const [on, setOn] = useState(false);
   const [recordings, setRecordings] = useState(false);
+  const [stored, setStored] = useState<StoredFile[]>([]);
   const [over, setOver] = useState(false);
   const largest = useRef(0);
   const uploads = useRef(new Map<number, AbortController>());
@@ -19,17 +20,17 @@ export function useAttachments(wanted = true) {
   held.current = items;
 
   useEffect(() => {
-    fetchFiles().then((f) => { largest.current = f.largest; setRecordings(Boolean(f.recordings)); setOn(wanted && f.on); }).catch(() => {}); // chat works without files
+    fetchFiles().then((f) => { largest.current = f.largest; setRecordings(Boolean(f.recordings)); setStored(f.files); setOn(wanted && f.on); }).catch(() => {}); // chat works without files
   }, [wanted]);
   useEffect(() => () => uploads.current.forEach((u) => u.abort()), []);
 
   const add = useCallback((files: Iterable<File>) => {
-    let room = MOST - held.current.length;
+    let room = MOST_ATTACHED - taken - held.current.length;
     for (const file of files) {
       const mime = fileType(file, recordings);
       const key = ++made;
       const set = (part: Partial<Attachment>) => setItems((l) => l.map((a) => (a.key === key ? { ...a, ...part } : a)));
-      const problem = room-- < 1 ? `You can attach up to ${MOST} files at a time.`
+      const problem = room-- < 1 ? `You can attach up to ${MOST_ATTACHED} files at a time.`
         : /\.(doc|xls|ppt)$/i.test(file.name) ? "That’s an older Office format. Save it as .docx, .xlsx or .pptx and attach that."
         : !mime ? canRead(recordings)
         : file.size > largest.current ? `Files can be up to ${fileSize(largest.current)} on your plan.` : "";
@@ -42,7 +43,7 @@ export function useAttachments(wanted = true) {
         .catch((e) => !stop.signal.aborted && set({ error: e instanceof Error ? e.message : "The upload didn’t work. Try again." }))
         .finally(() => uploads.current.delete(key));
     }
-  }, [recordings]);
+  }, [recordings, taken]);
 
   const remove = (a: Attachment) => {
     uploads.current.get(a.key)?.abort();
@@ -77,6 +78,8 @@ export function useAttachments(wanted = true) {
     accept: fileAccept(recordings),
     /** Whether this server can listen, also where files can't be attached. */
     recordings,
+    /** What is in Files already, newest first. */
+    stored,
     items, over, add, remove, ready,
     uploading: items.some((a) => !a.ref && !a.error),
     clear: () => setItems([]),

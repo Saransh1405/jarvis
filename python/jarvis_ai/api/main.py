@@ -145,11 +145,13 @@ async def lifespan(app: FastAPI):
         settings, pool, memory=memory, conversations=conversations, tasks=tasks_store, skills=saved_skills,
         findings=findings, files=files, reports=reports,
     )
-    skills = Skills(saved_skills, bots=bots, billing=billing, user_settings=user_settings, google=google, web=web, apps=apps)
+    skills = Skills(saved_skills, bots=bots, billing=billing, user_settings=user_settings, google=google, web=web, apps=apps, files=files)
     app.state.bots = bots
     app.state.files = files
     app.state.reports = reports
     reports.skills = skills
+    if files is not None:
+        files.skills = skills
     app.state.skills = skills
     app.state.findings = findings
     app.state.web = web

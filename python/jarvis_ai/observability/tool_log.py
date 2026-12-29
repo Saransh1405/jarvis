@@ -40,6 +40,7 @@ _PRIVATE_RESULTS = {
     "create_video",
     "open_made_file",
     "search_file",
+    "use_skill",
     "add_up_sheet",
     "save_report",
     "add_to_report",

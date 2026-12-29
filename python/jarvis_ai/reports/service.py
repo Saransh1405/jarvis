@@ -86,7 +86,7 @@ class Reports:
 
     async def with_names(self, report: Report) -> list[dict[str, Any]]:
         """Its blocks, with each button's skill by name. A button whose skill is gone is left out."""
-        names = {s.id: s.name for s in await self.skills.for_bot(report.user_id, report.bot_id)} if any(b["type"] == "button" for b in report.blocks) else {}
+        names = {s.id: s.name for s in await self.skills.usable(report.user_id, report.bot_id)} if any(b["type"] == "button" for b in report.blocks) else {}
         return [
             {**b, "skill": names[b["skill_id"]]} if b["type"] == "button" else b
             for b in report.blocks if b["type"] != "button" or b["skill_id"] in names
@@ -97,9 +97,9 @@ class Reports:
         out = []
         for b in blocks:
             if b["type"] == "button":
-                skill = await self.skills.find(user_id, bot_id, b["skill"])
+                skill = await self.skills.find_usable(user_id, bot_id, b["skill"])
                 if skill is None:
-                    names = ", ".join(f"“{s.name}”" for s in await self.skills.for_bot(user_id, bot_id))
+                    names = ", ".join(f"“{s.name}”" for s in await self.skills.usable(user_id, bot_id))
                     raise ReportError(
                         f"you have no skill called “{b['skill']}”, so the button “{b['label']}” would do nothing. "
                         + (f"Your skills: {names}." if names else "You have no skills yet.") + " Leave the button out, or name one of these."
@@ -149,15 +149,15 @@ class Reports:
         report = await self.get(user_id, report_id)
         if not any(b["type"] == "button" and b["skill_id"] == skill_id for b in await self.with_names(report)):
             raise ReportConflict("That button isn’t on this report any more. Open the report again.")
-        return await self.skills.run(user_id, skill_id)
+        return await self.skills.run(user_id, skill_id, scope=report.bot_id)
 
     async def refresh(self, user_id: str, report_id: str) -> Task:
         """Bring it up to date now, with what the user's comments ask."""
         report = await self.get(user_id, report_id)
-        skill = next((s for s in await self.skills.for_bot(user_id, report.bot_id) if s.id == report.skill_id), None)
+        skill = next((s for s in await self.skills.usable(user_id, report.bot_id) if s.id == report.skill_id), None)
         comments = await self.open_comments(report)
         if skill is not None and skill.trigger is None and not comments:
-            return await self.skills.run(user_id, skill.id)
+            return await self.skills.run(user_id, skill.id, scope=report.bot_id)
         ask = (
             f"Bring my report “{report.name}” up to date. Open it with open_report first. Look up again what may have changed, "
             "keep what is still right, and save it under the same name."
