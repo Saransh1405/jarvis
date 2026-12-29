@@ -21,11 +21,11 @@ export function SkillFiles({ kept, onKept, uploads }: Props) {
     </li>
   );
   return (
-    <div role="group" aria-labelledby="skill-files" className="grid gap-1.5">
+    <div role="group" aria-labelledby="skill-files" className="grid grid-cols-1 gap-1.5">
       <p id="skill-files" className="font-medium">Files it needs</p>
       <p className="text-xs text-muted-foreground">Such as a template or a price list. It reads them on every run. Up to {MOST_ATTACHED}.</p>
       {kept.length + uploads.items.length > 0 && (
-        <ul className="mt-1 grid gap-2">
+        <ul className="mt-1 grid grid-cols-1 gap-2">
           {kept.map((f) => row(f.id, f.name, f.missing ? "This was deleted in Files. Take it out or add it again." : "", Boolean(f.missing), () => onKept(kept.filter((k) => k.id !== f.id))))}
           {uploads.items.map((a) => row(a.key, a.name, a.error ?? (a.ref ? "" : a.doing ?? ""), Boolean(a.error), () => uploads.remove(a)))}
         </ul>
