@@ -7,6 +7,8 @@ import math
 import re
 import time
 from base64 import b64decode, b64encode
+from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from jarvis_ai.billing.plans import PlanLimitError
@@ -55,8 +57,8 @@ LONG_PDF = (
     "that something isn’t there, and never count or add up from these parts."
 )
 SCAN_CHARS = 60  # a page with less text than this is a picture of a page
-_TIME = re.compile(r"^\[[\d:]+\](?: Speaker \d+:)? ", re.MULTILINE)
 _PAGE = re.compile(r"\[Page \d+\]\s*")
+CAN_NOT_LISTEN = "I couldn’t listen to that right now. Try again in a few minutes."
 STORAGE_DOWN = "Files aren’t working right now. Try again in a minute."
 
 
@@ -274,30 +276,31 @@ class Files:
 
     # ---------- recordings ----------
 
-    async def spoken(self, user_id: str, data: bytes) -> str:
-        """What the user says in a voice message, which isn't kept. Empty when nobody speaks."""
-        row = await self.save(user_id, "Voice message.ogg", data, "telegram")
+    async def spoken(self, user_id: str, data: bytes, within: float | None = None) -> str:
+        """What the user says in a voice message, which isn't kept. Empty when nobody speaks. within = seconds it may take."""
+        if self.transcriber is None:
+            raise FileError("Listening isn’t set up on this server yet.", 503)
+
+        async def arrive(path: Path) -> None:
+            await asyncio.to_thread(path.write_bytes, data)
+
         try:
-            said = "\n".join(part.words for part in (await self._store.parts(row.id))[1:])
-            return " ".join(_TIME.sub("", said).split())
-        finally:
-            await self.delete(user_id, row.id)
+            async with asyncio.timeout(within):
+                lines = await self._hear(user_id, await self._take_apart(user_id, arrive))
+        except TimeoutError:
+            raise FileError(CAN_NOT_LISTEN, 503) from None
+        return " ".join(" ".join(line.words for line in lines).split())
 
     async def _check_recording(self, row: File) -> File:
         """Listen to it once, when it arrives. After that it is its words, and a few stills of a video."""
-        async with self._listening, on_disk() as folder:
-            path = folder / "recording"
-            await self.storage.copy_to(row.id, path)
-            with path.open("rb") as arrived:
-                kind = recording_kind(arrived.read(64))
-            if kind is None:
-                raise FileError(f"That file isn’t what its name says. {self._can_read}")
-            most = await self._billing.longest_recording(row.user_id)
-            found = await read_recording(path, kind, most * 60)
-        if found is None:
-            more = (await self._billing.file_limits(row.user_id)).more
-            raise PlanLimitError(f"That recording is too long. I can listen to up to {most} minutes at a time on your plan.{more}")
-        parts = await self._hear(row, found)
+        found = await self._take_apart(row.user_id, lambda path: self.storage.copy_to(row.id, path))
+        lines = await self._hear(row.user_id, found)
+        about = f"{'Video' if found.video else 'Recording'}, {clock(found.seconds)} long."
+        if not found.sound:
+            about += " It has no sound."
+        elif not lines:
+            about += " Nobody was heard speaking in it."
+        parts = [Part(0, "", about), *as_parts(lines)]
         await self._store.keep_parts(row.id, parts, _is_long(parts, WHOLE_RECORDING))
         if found.stills:
             sheets = json.dumps([b64encode(s).decode() for s in found.stills]).encode()
@@ -305,24 +308,34 @@ class Files:
         done = await self._store.ready(row.id, found.mime, _pages(parts, WHOLE_RECORDING) + len(found.stills))
         return done or await self.get(row.user_id, row.id)
 
-    async def _hear(self, row: File, found: Recording) -> list[Part]:
-        lines: list[Line] = []
-        if found.sound:
-            ticket = await self._billing.take_recording(row.user_id, max(math.ceil(found.seconds / 60), 1))
-            try:
-                with usage_scope("recording", user_id=row.user_id):
-                    lines = await self._write_down(found.sound)
-            except BaseException as exc:
-                await self._billing.give_back(ticket)
-                if isinstance(exc, HearError):
-                    raise FileError("I couldn’t listen to that right now. Try again in a few minutes.", 503) from None
-                raise
-        about = f"{'Video' if found.video else 'Recording'}, {clock(found.seconds)} long."
+    async def _take_apart(self, user_id: str, arrive: Callable[[Path], Awaitable[None]]) -> Recording:
+        """arrive = puts the recording at a path."""
+        async with self._listening, on_disk() as folder:
+            path = folder / "recording"
+            await arrive(path)
+            with path.open("rb") as arrived:
+                kind = recording_kind(arrived.read(64))
+            if kind is None:
+                raise FileError(f"That file isn’t what its name says. {self._can_read}")
+            most = await self._billing.longest_recording(user_id)
+            found = await read_recording(path, kind, most * 60)
+        if found is None:
+            more = (await self._billing.file_limits(user_id)).more
+            raise PlanLimitError(f"That recording is too long. I can listen to up to {most} minutes at a time on your plan.{more}")
+        return found
+
+    async def _hear(self, user_id: str, found: Recording) -> list[Line]:
         if not found.sound:
-            about += " It has no sound."
-        elif not lines:
-            about += " Nobody was heard speaking in it."
-        return [Part(0, "", about), *as_parts(lines)]
+            return []
+        ticket = await self._billing.take_recording(user_id, max(math.ceil(found.seconds / 60), 1))
+        try:
+            with usage_scope("recording", user_id=user_id):
+                return await self._write_down(found.sound)
+        except BaseException as exc:
+            await self._billing.give_back(ticket)
+            if isinstance(exc, HearError):
+                raise FileError(CAN_NOT_LISTEN, 503) from None
+            raise
 
     async def _write_down(self, sound: list[tuple[bytes, float]]) -> list[Line]:
         alone = len(sound) == 1  # who is who can't be matched between pieces

@@ -530,6 +530,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
     case "files": {
       const mine = PLANS.find((p) => p.id === plan)!;
       if (method === "DELETE") { files = files.filter((f) => f.id !== id); return nothing(); }
+      if (id === "spoken") { await pause(1200); return json({ text: "Remind me to call the bank tomorrow at ten." }); }
       if (action === "pin") { files = files.map((f) => (f.id === id ? { ...f, pinned: Boolean(body.pinned) } : f)); return json(files.find((f) => f.id === id)); }
       if (action === "link") {
         const file = files.find((f) => f.id === id);

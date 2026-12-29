@@ -4,7 +4,7 @@ import asyncio
 import json
 import math
 from array import array
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from datetime import datetime, timezone
 from decimal import Decimal
 from io import BytesIO
@@ -311,6 +311,35 @@ def test_over_http(monkeypatch, tmp_path) -> None:
         done = c.post(f"/api/v1/files/{begun['id']}/done", headers=me).json()
         assert (done["ready"], done["mime"]) == (True, "audio/webm")
         assert c.get(f"/api/v1/files/{begun['id']}/link", headers=me).status_code == 200
+        said = c.post("/api/v1/files/spoken", json={"sound": b64encode(data).decode()}, headers=me)
+        assert said.json() == {"text": "Hello there. Yes, hi."} and len(c.get("/api/v1/files", headers=me).json()["files"]) == 1
+        assert c.post("/api/v1/files/spoken", json={"sound": "not base64!"}, headers=me).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_spoken_into_the_message_box(world, monkeypatch) -> None:
+    async def nowhere(*_):
+        raise AssertionError("it was stored")
+
+    monkeypatch.setattr(world.files.storage, "write", nowhere)
+    assert await world.files.spoken("u", recording("webm")) == "Hello there. Yes, hi."
+    assert await world.used() == 1 and await world.files._store.list("u") == []
+    with pytest.raises(FileError, match="isn’t what its name says"):
+        await world.files.spoken("u", b"plain text")
+
+    async def slow(*_, **__):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(world.files.transcriber, "hear", slow)
+    with pytest.raises(FileError, match="couldn’t listen"):
+        await world.files.spoken("u", recording("webm"), 2)
+    assert await world.used() == 1  # one that failed doesn't count
+    await world.billing.take_recording("u", 9)
+    with pytest.raises(PlanLimitError, match="all 10 minutes of recordings"):
+        await world.files.spoken("u", recording("webm"))
+    world.files.transcriber = None
+    with pytest.raises(FileError, match="isn’t set up"):
+        await world.files.spoken("u", recording("webm"))
 
 
 @pytest.mark.asyncio

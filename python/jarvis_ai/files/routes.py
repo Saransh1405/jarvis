@@ -3,11 +3,11 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import Base64Bytes, BaseModel, Field
 
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.files.look import FileError
-from jarvis_ai.files.service import Files
+from jarvis_ai.files.service import FINISH_SECONDS, Files
 from jarvis_ai.files.storage import LocalStorage, StorageError
 
 router = APIRouter(prefix="/api/v1/files")
@@ -17,6 +17,10 @@ class StartUpload(BaseModel):
     name: str = Field(min_length=1, max_length=500)
     mime: str = Field(max_length=100)
     size: int = Field(ge=0)
+
+
+class Spoken(BaseModel):
+    sound: Base64Bytes = Field(min_length=1, max_length=1_000_000)  # the gateway lets through about 780 KB
 
 
 class Pin(BaseModel):
@@ -91,6 +95,12 @@ def _out(row) -> FileOut:
 @router.post("", status_code=201)
 async def start_upload(body: StartUpload, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")) -> dict:
     return await _run(_files(request).start(_user(x_user_id), body.name, body.mime, body.size))
+
+
+@router.post("/spoken")
+async def spoken(body: Spoken, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")) -> dict:
+    """What someone says into the message box, as text. The sound isn't kept."""
+    return {"text": await _run(_files(request).spoken(_user(x_user_id), body.sound, FINISH_SECONDS))}
 
 
 @router.post("/{file_id}/done", response_model=FileOut)

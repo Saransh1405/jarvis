@@ -305,6 +305,18 @@ export async function uploadFile(file: File, mime: string, signal?: AbortSignal,
   }
 }
 
+/** What is said in a short recording. The server doesn't keep the sound. */
+export async function writeDown(sound: Blob): Promise<string> {
+  const url = await new Promise<string>((done, failed) => {
+    const reader = new FileReader();
+    reader.onload = () => done(String(reader.result));
+    reader.onerror = () => failed(new Error("I couldn’t read what the microphone recorded. Try again."));
+    reader.readAsDataURL(sound);
+  });
+  const { text } = await request<{ text: string }>("POST", "/api/v1/files/spoken", "I couldn’t write that down. Try again.", { sound: url.slice(url.indexOf(",") + 1) });
+  return text.trim();
+}
+
 // ---------- live reports ----------
 
 export type ReportRef = { id: string; name: string };
