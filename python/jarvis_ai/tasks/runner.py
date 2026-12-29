@@ -22,7 +22,7 @@ from jarvis_ai.google import google_prompt
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
 from jarvis_ai.llm.errors import explain_model_error
-from jarvis_ai.llm.patience import patiently
+from jarvis_ai.llm.patience import is_busy, patiently
 from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
 from jarvis_ai.memory.recall import memory_block
 from jarvis_ai.model_keys import llm_for
@@ -644,7 +644,7 @@ class TaskRunner:
             llm = await llm_for(self._model_keys, user_id, self._step_llm)
         except Exception:
             llm = None  # the key itself is the problem, and exc already says so
-        if isinstance(exc, RateLimitError) and not (llm is not None and llm.user_key):
+        if (is_busy(exc) or isinstance(exc, RateLimitError)) and not (llm is not None and llm.user_key):
             return "The AI model is too busy right now. Try again in a few minutes."
         return explain_model_error(exc, llm) or f"This step failed: {exc}"[:500]
 

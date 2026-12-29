@@ -344,8 +344,8 @@ class TelegramService:
             text, conversation_id, user_id=row.user_id, channel="telegram", **({"file_ids": file_ids} if file_ids else {})
         )
         if result.get("status_code"):
-            # 400 is the user's own model key, 402 their plan's limit, 409 a bot's. All are worded for them.
-            text = str(result.get("error")) if result["status_code"] in (400, 402, 409) else "Something went wrong. Try again."
+            # 400 is the user's own model key, 402 their plan's limit, 409 a bot's, 503 a busy model. All are worded for them.
+            text = str(result.get("error")) if result["status_code"] in (400, 402, 409, 503) else "Something went wrong. Try again."
             await self._send(row, OutboundMessage(text=text, format="plain"))
             return
         await self._send(row, _reply(result))

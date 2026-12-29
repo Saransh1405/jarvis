@@ -11,7 +11,9 @@ from fastapi.testclient import TestClient
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.api.main import app
 from jarvis_ai.config.settings import Settings
+from jarvis_ai.llm import patience
 from jarvis_ai.llm.base import ModelKeyError
+from jarvis_ai.llm.errors import BUSY
 from jarvis_ai.llm.openai_provider import OpenAIProvider
 from jarvis_ai.llm.stub import StubLLMProvider
 from jarvis_ai.model_keys import build_model_keys, service
@@ -29,6 +31,7 @@ class Provider(BaseHTTPRequestHandler):
     """Speaks just enough of the OpenAI and Anthropic APIs."""
 
     seen: list[tuple[str, str, dict]] = []
+    failures = 0  # how many more times the model "busy" says 503
 
     def _reply(self, status: int, body: dict) -> None:
         raw = json.dumps(body).encode()
@@ -51,6 +54,9 @@ class Provider(BaseHTTPRequestHandler):
             return self._reply(404, {"error": {"message": "no such model"}})
         if body["model"] == "broke":
             return self._reply(429, {"error": {"message": "x", "code": "insufficient_quota"}})
+        if body["model"] == "busy" and Provider.failures:
+            Provider.failures -= 1
+            return self._reply(503, {"error": {"message": "The model is overloaded.", "status": "UNAVAILABLE"}})
         if self.path == "/v1/messages":
             return self._reply(200, {
                 "id": "m", "type": "message", "role": "assistant", "model": body["model"], "stop_reason": "end_turn",
@@ -169,6 +175,22 @@ async def test_server_key_problems_are_not_blamed_on_the_user() -> None:
     server = OpenAIProvider(BAD, "chat-a", base_url=service.PROVIDERS["openai"])
     result = await Orchestrator(llm=server).chat("hello", None, user_id="u")
     assert result["status_code"] == 502
+
+
+@pytest.mark.asyncio
+async def test_chat_tries_again_when_the_model_is_busy(monkeypatch) -> None:
+    monkeypatch.setattr(patience, "CHAT_WAITS", (0.0, 0.0, 0.0))
+    orch = Orchestrator(llm=OpenAIProvider(GOOD, "busy", base_url=service.PROVIDERS["openai"]))
+    monkeypatch.setattr(Provider, "failures", 3)
+    result = await orch.chat("hello", None, user_id="u")
+    assert result["message"] == "own model says hi" and Provider.failures == 0
+
+    monkeypatch.setattr(Provider, "failures", 9)
+    result = await orch.chat("hello", None, user_id="u")
+    assert result == {"error": BUSY, "status_code": 503} and Provider.failures == 5  # asked four times
+    monkeypatch.setattr(Provider, "failures", 9)
+    events = [json.loads(e) async for e in orch.stream_chat("hello", None, user_id="u")]
+    assert events[-1] == {"type": "error", "error": BUSY, "status_code": 503}
 
 
 @pytest.mark.asyncio

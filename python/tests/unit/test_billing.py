@@ -18,6 +18,7 @@ from jarvis_ai.billing.razorpay import Razorpay
 from jarvis_ai.billing.service import Billing, _now
 from jarvis_ai.billing.store import InMemoryBillingStore, Subscription
 from jarvis_ai.config.settings import Settings
+from jarvis_ai.llm import patience
 from jarvis_ai.llm.stub import StubLLMProvider
 from jarvis_ai.orchestrator.orchestrator import Orchestrator
 
@@ -105,13 +106,15 @@ async def test_daily_limit_and_refund(billing) -> None:
 
 
 @pytest.mark.asyncio
-async def test_chat_stops_at_the_limit_and_failures_are_free(billing) -> None:
+async def test_chat_stops_at_the_limit_and_failures_are_free(billing, monkeypatch) -> None:
+    monkeypatch.setattr(patience, "CHAT_WAITS", (0.0,))
+
     class Broken(StubLLMProvider):
         async def agent_turn(self, messages, tools):
             raise openai.APIConnectionError(request=httpx.Request("POST", "https://x"))
 
     broken = Orchestrator(llm=Broken(), billing=billing)
-    assert (await broken.chat("hi", None, user_id="u"))["status_code"] == 502
+    assert (await broken.chat("hi", None, user_id="u"))["status_code"] == 503
     assert '"error"' in [e async for e in broken.stream_chat("hi", None, user_id="u")][-1]
     assert (await billing.overview("u"))["today"]["messages"]["used"] == 0
 
