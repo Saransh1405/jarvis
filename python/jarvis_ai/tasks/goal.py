@@ -292,7 +292,7 @@ def new_goal(
     at_least = how many findings were asked for. subjects = the names to look into, each of which must be covered."""
     known = known or []
     seen = [url for line in known for url in links(line)]
-    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "page_numbers": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "found": list(seen), "other_story": [], "money": ["", ""], "about": "", "app_links": [], "fresh": [], "missing": [],
+    return {"done_when": done_when, "limit_inr": limit_inr, "known": known, "since": since if parse_day(since) else "", "at_least": at_least, "subjects": subjects or [], "more": 0, "instead": {}, "lists": {}, "named": [], "name_words": [], "page_days": {}, "page_numbers": {}, "days": [], "published": {}, "rounds": 0, "notes": [], "urls": seen, "found": list(seen), "other_story": [], "money": ["", ""], "about": "", "files": "", "app_links": [], "fresh": [], "missing": [],
             "checks": 0, "refused": 0, "result": None, "stopped": None}
 
 
@@ -898,7 +898,7 @@ class GoalRun:
 
     @staticmethod
     def _sources(task: Task) -> str:
-        return "\n".join([task.given, *task.goal["notes"], *task.goal["known"]])
+        return "\n".join([task.given, task.goal.get("files", ""), *task.goal["notes"], *task.goal["known"]])
 
     async def _hand_over(
         self, task: Task, bot: Bot, answer: str, findings: list[dict[str, str]], tally: UsageTally, ctx: ToolContext
@@ -1326,6 +1326,8 @@ class GoalRun:
         ]
         if known := self._known(goal):
             parts.insert(2, known)
+        if files := goal.get("files"):
+            parts.insert(1, files)
         if about := goal.get("about"):  # tasks started before this existed don't have it
             parts.insert(1, about)
         if len(goal["subjects"]) > 1:
@@ -1370,5 +1372,5 @@ class GoalRun:
         done = "\n".join(f"- {s.name}" for s in _actions(task))
         return (
             f"The user's time now: {now}\n\nThe task:\n{task.given}\n\nFinished means:\n" + "\n".join(f"- {d}" for d in goal["done_when"])
-            + f"\n\nWhat was done:\n{done}\n\nNotes:\n{notes or 'None.'}\n\n{self._known(goal)}\n\nThe result to check:\n{draft}"
+            + f"\n\nWhat was done:\n{done}\n\n{goal.get('files', '')}\n\nNotes:\n{notes or 'None.'}\n\n{self._known(goal)}\n\nThe result to check:\n{draft}"
         )

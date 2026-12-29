@@ -1,4 +1,4 @@
-import { Ellipsis, Play, Plus, Repeat, TriangleAlert } from "lucide-react";
+import { Ellipsis, Paperclip, Play, Plus, Repeat, TriangleAlert, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -64,6 +64,8 @@ export default function Routines() {
         <div className="min-w-0 flex-1 basis-60">
           <button className="text-left text-base font-medium hover:underline" onClick={() => setSheet({ open: true, routine: r })}>{r.name}</button>
           <p className="text-muted-foreground">{startText(r) || bot.name}{r.trigger_now && `. Last price: ${r.trigger_now}`}{r.schedule && !r.paused && next && `. Next: ${when(next)}`}{r.paused && ". Paused"}{!r.schedule && r.last_run_at && `. Last run ${agoInline(r.last_run_at)}`}</p>
+          {(r.shared || r.files.length > 0) && <p className="flex flex-wrap items-center gap-x-4 text-muted-foreground">{r.shared && <span className="flex items-center gap-1.5"><Users className="size-4" aria-hidden="true" />All bots can use it</span>}{r.files.length > 0 && <span className="flex min-w-0 items-center gap-1.5"><Paperclip className="size-4 shrink-0" aria-hidden="true" /><span className="truncate">{r.files.length === 1 ? r.files[0]!.name : plural(r.files.length, "file")}</span></span>}</p>}
+          {r.files.some((f) => f.missing) && <p className="mt-1 flex items-start gap-1.5"><TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />A file it needs was deleted. Edit it to add the file again.</p>}
           {bot.paused && <p className="mt-1 flex items-center gap-1.5"><TriangleAlert className="size-4 text-destructive" aria-hidden="true" /><span>Skipped while <Link to={`/bots/${bot.id}`} className="font-medium text-link hover:underline">{bot.name}</Link> is paused.</span></p>}
           {r.last_error && !bot.paused && <p className="mt-1 flex items-start gap-1.5 [overflow-wrap:anywhere]"><TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />{r.last_error}</p>}
         </div>

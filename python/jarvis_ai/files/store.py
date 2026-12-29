@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -52,6 +53,7 @@ class File:
     task_id: str | None = None
     version: int = 1
     pinned: bool = False
+    kept: bool = False  # it was put in a skill
 
     @property
     def ref(self) -> dict:
@@ -132,23 +134,30 @@ class InMemoryFiles:
         self.rows[file_id] = replace(row, pinned=pinned)
         return self.rows[file_id]
 
+    async def keep(self, user_id: str, ids: list[str]) -> None:
+        """They are in a skill now, so they stay even when they were never sent in a chat."""
+        for file_id in ids:
+            if await self.get(user_id, file_id) is not None:
+                self.rows[file_id] = replace(self.rows[file_id], kept=True)
+
     async def hide(self, user_id: str, file_id: str) -> bool:
         if await self.get(user_id, file_id) is None:
             return False
         self.rows[file_id] = replace(self.rows[file_id], status="deleted")
         return True
 
-    async def hide_for_bot(self, user_id: str, bot_id: str) -> None:
+    async def hide_for_bot(self, user_id: str, bot_id: str, but: Collection[str] = ()) -> None:
+        """but = the ones that stay, without a bot."""
         for row in list(self.rows.values()):
             if row.user_id == user_id and row.bot_id == bot_id:
-                self.rows[row.id] = replace(row, status="deleted")
+                self.rows[row.id] = replace(row, bot_id=None) if row.id in but else replace(row, status="deleted")
 
     async def leftovers(self) -> list[str]:
         """Hide what was never finished, or never sent or pinned, then say whose contents can go."""
         now = _now()
         for row in list(self.rows.values()):
             age = now - row.created_at
-            unused = row.status == "ready" and row.source == "upload" and row.conversation_id is None and not row.pinned and age > UNUSED_TIME
+            unused = row.status == "ready" and row.source == "upload" and row.conversation_id is None and not row.pinned and not row.kept and age > UNUSED_TIME
             if unused or (row.status == "waiting" and age > UPLOAD_TIME):
                 self.rows[row.id] = replace(row, status="deleted")
         return [r.id for r in self.rows.values() if r.status == "deleted" and now - r.created_at > UPLOAD_TIME][:100]
@@ -186,7 +195,7 @@ class InMemoryFiles:
         return [n for _, n in sorted(mine, reverse=True)][:limit]
 
 
-_COLUMNS = "id::text, user_id, name, mime, size, pages, source, status, created_at, bot_id, conversation_id, task_id, version, pinned"
+_COLUMNS = "id::text, user_id, name, mime, size, pages, source, status, created_at, bot_id, conversation_id, task_id, version, pinned, kept"
 
 
 def _row(row: asyncpg.Record | None) -> File | None:
@@ -278,14 +287,26 @@ class FilesRepository:
             f"UPDATE files SET pinned = $3 WHERE id::text = $1 AND user_id = $2 AND status = 'ready' RETURNING {_COLUMNS}", file_id, user_id, pinned
         ))
 
+    async def keep(self, user_id: str, ids: list[str]) -> None:
+        """They are in a skill now, so they stay even when they were never sent in a chat."""
+        await self._pool.execute("UPDATE files SET kept = TRUE WHERE user_id = $1 AND id::text = ANY($2::text[])", user_id, ids)
+
     async def hide(self, user_id: str, file_id: str) -> bool:
         done = await self._pool.execute(
             "UPDATE files SET status = 'deleted' WHERE id::text = $1 AND user_id = $2 AND status <> 'deleted'", file_id, user_id
         )
         return done.endswith(" 1")
 
-    async def hide_for_bot(self, user_id: str, bot_id: str) -> None:
-        await self._pool.execute("UPDATE files SET status = 'deleted' WHERE user_id = $1 AND bot_id = $2", user_id, bot_id)
+    async def hide_for_bot(self, user_id: str, bot_id: str, but: Collection[str] = ()) -> None:
+        """but = the ones that stay, without a bot."""
+        await self._pool.execute(
+            """
+            UPDATE files SET status = CASE WHEN id::text = ANY($3::text[]) THEN status ELSE 'deleted' END,
+                bot_id = CASE WHEN id::text = ANY($3::text[]) THEN NULL ELSE bot_id END
+            WHERE user_id = $1 AND bot_id = $2
+            """,
+            user_id, bot_id, list(but),
+        )
 
     async def leftovers(self) -> list[str]:
         """Hide what was never finished, or never sent or pinned, then say whose contents can go."""
@@ -293,7 +314,7 @@ class FilesRepository:
             """
             UPDATE files SET status = 'deleted'
             WHERE (status = 'waiting' AND created_at < NOW() - $1::interval)
-               OR (status = 'ready' AND source = 'upload' AND conversation_id IS NULL AND NOT pinned AND created_at < NOW() - $2::interval)
+               OR (status = 'ready' AND source = 'upload' AND conversation_id IS NULL AND NOT pinned AND NOT kept AND created_at < NOW() - $2::interval)
             """,
             UPLOAD_TIME, UNUSED_TIME,
         )

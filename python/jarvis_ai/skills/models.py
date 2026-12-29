@@ -30,6 +30,8 @@ class Skill:
     hook_hash: str | None = None  # of the key in that address. Never filled in when read from the database
     hook_last: dict[str, Any] | None = None  # what was sent to it last. The same
     trigger_now: str | None = None  # the part of it the user is shown, such as a price
+    shared: bool = False  # every bot can use it. bot_id still says whose routine it is
+    files: list[dict[str, Any]] = field(default_factory=list)  # as File.ref. "missing" = deleted since; only filled in by Skills.list
     paused: bool = False
     next_run_at: datetime | None = None
     last_run_at: datetime | None = None

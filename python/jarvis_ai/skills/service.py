@@ -12,6 +12,7 @@ from uuid import uuid4
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots.models import Bot, BotUnavailable
 from jarvis_ai.channels.base import OutboundMessage, report_links
+from jarvis_ai.files.service import MAX_ATTACHED as MAX_FILES
 from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.skills.models import Skill, next_run
 from jarvis_ai.web.dates import parse_day
@@ -26,6 +27,7 @@ MAX_SKILLS = 50
 MAX_FAILURES = 3  # in a row, then the routine is paused
 TOO_LATE = timedelta(hours=6)  # after a long outage, wait for the next run instead
 RESULT_LIMIT = 3000
+OWN = object()  # run it as the bot it belongs to
 
 
 class SkillError(Exception):
@@ -74,14 +76,43 @@ class Skills:
                     right = next_run(s.days, s.at_time, zone, now, s.skip)
                     if right != s.next_run_at and await self._store.advance(s, right):
                         skills[i] = replace(s, next_run_at=right)
+        if any(s.files for s in skills):  # the user may have deleted some in Files
+            there = await self._files.existing(user_id) if self._files is not None else set()
+            skills = [replace(s, files=[f if f["id"] in there else {**f, "missing": True} for f in s.files]) for s in skills]
         return skills
 
     async def for_bot(self, user_id: str, scope: str | None) -> list[Skill]:
+        """Its own, which only it may change."""
         return [s for s in await self._store.list(user_id) if s.bot_id == scope]
 
+    async def usable(self, user_id: str, scope: str | None) -> list[Skill]:
+        """Its own, then the ones shared with every bot. Its own counts when both have the same name."""
+        skills = await self._store.list(user_id)
+        own = [s for s in skills if s.bot_id == scope]
+        names = {s.name.casefold() for s in own}
+        return [*own, *(s for s in skills if s.shared and s.bot_id != scope and s.name.casefold() not in names)]
+
     async def find(self, user_id: str, scope: str | None, name: str) -> Skill | None:
+        """One of its own."""
+        return self._named(await self.for_bot(user_id, scope), name)
+
+    async def find_usable(self, user_id: str, scope: str | None, name: str) -> Skill | None:
+        return self._named(await self.usable(user_id, scope), name)
+
+    @staticmethod
+    def _named(skills: list[Skill], name: str) -> Skill | None:
         wanted = name.strip().casefold()
-        return next((s for s in await self.for_bot(user_id, scope) if s.name.casefold() == wanted), None)
+        return next((s for s in skills if s.name.casefold() == wanted), None)
+
+    async def files_of(self, user_id: str, skill_id: str | None) -> list[dict]:
+        """The files that belong to a skill, as a message names them."""
+        skill = await self._store.get(user_id, skill_id) if skill_id else None
+        return skill.files if skill is not None else []
+
+    async def file_ids(self, user_id: str, scope: str | None | object = OWN) -> set[str]:
+        """Of the files in the skills this bot can use, or in any skill when no bot is given."""
+        skills = await self._store.list(user_id) if scope is OWN else await self.usable(user_id, scope)
+        return {f["id"] for s in skills for f in s.files}
 
     async def create(
         self,
@@ -96,13 +127,15 @@ class Skills:
         skip: list[str] | None = None,
         trigger: dict | None = None,
         paused: bool = False,
+        shared: bool = False,
+        files: list[str] | None = None,
     ) -> Skill:
-        """paused = keep the schedule or trigger but don't start it, which needs no room in the plan yet."""
+        """paused = keep the schedule or trigger but don't start it, which needs no room in the plan yet. files = ids."""
         bot = await self._bots.resolve(user_id, bot_id)
         if len(await self._store.list(user_id)) >= MAX_SKILLS:
             raise SkillError(f"You can have up to {MAX_SKILLS} skills. Delete one to make room.")
-        await self._check_name(user_id, bot.scope, name)
-        fields = {"name": name, "instructions": instructions, "steps": steps or []}
+        await self._check_name(user_id, bot.scope, name, shared)
+        fields = {"name": name, "instructions": instructions, "steps": steps or [], "shared": shared}
         scheduled = bool(days and at_time)
         if trigger:
             fields["trigger"] = trigger = self._tidy_trigger(trigger, scheduled)
@@ -117,13 +150,17 @@ class Skills:
             fields |= await self._listen(user_id, trigger)
         if (scheduled or trigger) and paused:
             fields["paused"] = True
+        if files:
+            fields["files"] = await self._pick(user_id, files)
         return await self._store.create(user_id, bot.scope, **fields)
 
     async def update(self, user_id: str, skill_id: str, **fields) -> Skill:
         """days=None removes the schedule, and trigger=None the trigger. Setting one replaces the other."""
         skill = await self._require(user_id, skill_id)
-        if "name" in fields:
-            await self._check_name(user_id, skill.bot_id, fields["name"], skill.id)
+        if "name" in fields or "shared" in fields:
+            await self._check_name(user_id, skill.bot_id, fields.get("name", skill.name), fields.get("shared", skill.shared), skill.id)
+        if "files" in fields:
+            fields["files"] = await self._pick(user_id, fields["files"], skill.files)
         new_days, new_trigger = bool(fields.get("days")), fields.pop("trigger", skill.trigger)
         days, at_time = fields.pop("days", skill.days), fields.pop("at_time", skill.at_time)
         skip = tidy_days(fields.pop("skip", None) or []) if "skip" in fields else skill.skip
@@ -199,10 +236,28 @@ class Skills:
             raise LookupError("skill not found")
         return skill
 
-    async def _check_name(self, user_id: str, scope: str | None, name: str, own_id: str = "") -> None:
-        other = await self.find(user_id, scope, name)
-        if other is not None and other.id != own_id:
-            raise SkillError(f"This bot already has a skill called “{other.name}”.")
+    async def _pick(self, user_id: str, ids: list[str], had: list[dict] | None = None) -> list[dict]:
+        """What to keep about these files. had = the ones already in the skill, which may be deleted by now."""
+        before = {f["id"]: f for f in had or []}
+        ids = list(dict.fromkeys(ids))
+        if len(ids) > MAX_FILES:
+            raise SkillError(f"A skill can have up to {MAX_FILES} files.")
+        new = [i for i in ids if i not in before]
+        if new and self._files is None:
+            raise SkillError("Files aren’t set up on this server yet.")
+        found = {row.id: row.ref for row in await self._files.pick(user_id, new)} if new else {}
+        if new:
+            await self._files.keep(user_id, new)
+        return [before.get(i) or found[i] for i in ids]
+
+    async def _check_name(self, user_id: str, scope: str | None, name: str, shared: bool = False, own_id: str = "") -> None:
+        for other in await self._store.list(user_id):
+            if other.id == own_id or other.name.casefold() != name.strip().casefold():
+                continue
+            if other.bot_id == scope:
+                raise SkillError(f"This bot already has a skill called “{other.name}”.")
+            if shared and other.shared:
+                raise SkillError(f"Every bot can already use a skill called “{other.name}”. Give this one another name.")
 
     async def _check_room(self, user_id: str, trigger: dict | None = None, own_id: str = "") -> None:
         active = [s for s in await self._store.list(user_id) if s.is_routine and not s.paused and s.id != own_id]
@@ -256,30 +311,38 @@ class Skills:
     def sources(self) -> dict[str, Source]:
         return self._sources
 
-    async def run(self, user_id: str, skill_id: str, source: str = "skill", event: Event | None = None) -> Task:
-        """event = what started it. Raises LookupError, SkillError, BotUnavailable or PlanLimitError."""
+    async def run(
+        self, user_id: str, skill_id: str, source: str = "skill", event: Event | None = None, *, scope: str | None | object = OWN
+    ) -> Task:
+        """event = what started it. scope = the bot that does it, with its own permissions. Another bot than the skill's needs a shared skill.
+        Raises LookupError, SkillError, BotUnavailable or PlanLimitError."""
         skill = await self._require(user_id, skill_id)
+        own = scope is OWN or scope == skill.bot_id
+        if not own and not skill.shared:
+            raise LookupError("skill not found")
+        does = skill.bot_id if own else scope
         if skill.is_routine and skill.paused:
             source = "try"  # the user is still judging it, so it doesn't count as told
         if skill.trigger is not None and event is None:
-            event = await self._sample(skill)
+            event = await self._sample(skill, does)
         task = await self.tasks.create(
             user_id,
             skill.instructions,
-            bot_id=skill.bot_id,
+            bot_id=does,
             source=source,
             title=short_title(f"{skill.name}: {event.title}") if event else skill.name,
             input=event.text if event else None,
             steps=[StepSpec(name=name) for name in skill.steps],
             skill_id=skill.id,
         )
-        await self._store.update(skill.id, last_run_at=_now(), last_task_id=task.id, last_error=None, runs=skill.runs + 1)
+        if own:  # the rest is about the routine, which is only its own bot's
+            await self._store.update(skill.id, last_run_at=_now(), last_task_id=task.id, last_error=None, runs=skill.runs + 1)
         return task
 
-    async def _sample(self, skill: Skill) -> Event:
+    async def _sample(self, skill: Skill, scope: str | None) -> Event:
         """Started by hand, it works on the newest one that fits."""
         source = self._sources[skill.trigger["kind"]]
-        self._allowed(await self._bots.resolve(skill.user_id, skill.bot_id), skill.trigger)
+        self._allowed(await self._bots.resolve(skill.user_id, scope), skill.trigger)
         try:
             event = await source.latest(skill.user_id, skill.trigger, skill.id)
         except TriggerError as exc:
@@ -400,10 +463,14 @@ class Skills:
     # ---------- for the model ----------
 
     async def prompt(self, user_id: str, scope: str | None) -> str:
-        skills = await self.for_bot(user_id, scope)
+        skills = await self.usable(user_id, scope)
         if not skills:
             return ""
-        lines = [f"- {s.name}" + (f" (runs {s.when()})" if s.is_routine else "") for s in skills]
+        lines = [
+            f"- {s.name}" + (f" (runs {s.when()})" if s.is_routine and s.bot_id == scope else "")
+            + (f" (comes with {', '.join(f'“{f['name']}”' for f in s.files)})" if s.files else "")
+            for s in skills
+        ]
         return (
             "Skills the user has taught you. When a request matches one, call use_skill first and follow it:\n"
             + "\n".join(lines)

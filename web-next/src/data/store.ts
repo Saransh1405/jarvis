@@ -41,7 +41,7 @@ export const useStore = <T>(pick: (s: State) => T): T => useSyncExternalStore(su
 // ---------- turning answers into what screens show ----------
 
 const toBot = (b: api.Bot): Bot => ({ ...b, id: b.is_main ? MAIN : b.id });
-const toRoutine = (s: api.Skill): Routine => ({ ...s, bot_id: viewBot(s.bot_id) });
+const toRoutine = (s: api.Skill): Routine => ({ ...s, shared: s.shared ?? false, files: s.files ?? [], bot_id: viewBot(s.bot_id) });
 const toMemory = (m: api.MemoryItem): Memory => ({ ...m, bot_id: viewBot(m.bot_id) });
 export function toTask(t: api.TaskItem): Task {
   return {
@@ -442,6 +442,7 @@ export async function deleteBot(id: string): Promise<boolean> {
   const r = await change("The bot wasn’t deleted", () => api.deleteBot(id));
   if (!r.ok) return false;
   const others = <T extends { bot_id: string }>(list: T[]) => list.filter((x) => x.bot_id !== id);
+  if (state.routines.some((r) => r.bot_id === id && r.shared)) void refresh("routines"); // those stay, with the main bot
   setState((s) => ({ bots: s.bots.filter((b) => b.id !== id), tasks: others(s.tasks), routines: others(s.routines), chats: others(s.chats), memories: others(s.memories), reports: others(s.reports) }));
   return true;
 }

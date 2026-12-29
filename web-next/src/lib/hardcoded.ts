@@ -198,7 +198,7 @@ function nextRun(schedule: Skill["schedule"], paused: boolean): string | null {
   return null;
 }
 const skill = (id: string, name: string, instructions: string, more: Partial<Skill>): Skill => {
-  const s = { id, name, instructions, bot_id: null, steps: [], schedule: null, trigger: null, paused: false, next_run_at: null, last_run_at: null, last_task_id: null, last_error: null, runs: 0, ...more };
+  const s = { id, name, instructions, bot_id: null, steps: [], schedule: null, trigger: null, paused: false, next_run_at: null, last_run_at: null, last_task_id: null, last_error: null, runs: 0, shared: false, files: [], ...more };
   return { ...s, next_run_at: nextRun(s.schedule, s.paused) };
 };
 let skills: Skill[] = [
@@ -210,7 +210,7 @@ let skills: Skill[] = [
   skill("sk-price", "Laptop price", "Tell me the new price and how much it fell.", { bot_id: "inbox", paused: true, trigger: { kind: "page", url: "https://shop.example.com/nimbus-13", watch: "drop", words: [], below: 65000 }, trigger_now: "₹67,990" }),
   skill("sk-orders", "Answer order emails", "Read the email. If it is an order, write a short reply that thanks them and repeats what they ordered.", { bot_id: "inbox", trigger: { kind: "email", from: ["acme.example.com"], subject: ["order"], words: [] } }),
   skill("sk-inbox", "Sum up unread email", "Read my unread email and tell me what matters, in at most 8 lines.", { bot_id: "inbox", schedule: { days: [0, 1, 2, 3, 4], time: "08:00", skip: [] }, runs: 14, last_run_at: ago(2 * DAY), last_error: "Skipped, because its bot is paused." }),
-  skill("sk-launch", "Launch checklist", "Go through the launch checklist and tell me what is still open and who owns it.", { bot_id: "launch", runs: 3, last_run_at: ago(3 * DAY) }),
+  skill("sk-launch", "Launch checklist", "Go through the launch checklist and tell me what is still open and who owns it.", { bot_id: "launch", runs: 3, last_run_at: ago(3 * DAY), shared: true, files: [{ id: "sample-checklist", name: "Launch checklist template.docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }] }),
 ];
 
 let telegram: TelegramStatus = { linked: false, status: null, username: null };
@@ -372,6 +372,7 @@ const events = (run: (send: (event: unknown) => void) => Promise<void>, signal?:
   return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
 };
 
+const fileRef = (id: string) => { const { name = "File", mime = "" } = files.find((f) => f.id === id) ?? {}; return { id, name, mime }; };
 let files: StoredFile[] = [
   { id: "file-receipt", name: "Rent receipt December.pdf", mime: "application/pdf", size: 86_000, pages: 1, created_at: ago(30 * MIN), conversation_id: null, made: false, from_email: true, version: 1 },
   { id: "file-costs", name: "Launch costs.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size: 18_400, pages: 1, created_at: ago(5 * 60 * MIN), conversation_id: "launch-email", made: true, version: 2, bot_id: "launch" },
@@ -682,7 +683,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         chats = chats.filter((c) => c.bot !== id);
         tasks = tasks.filter((t) => t.bot_id !== id);
         memories = memories.filter((m) => m.bot_id !== id);
-        skills = skills.filter((s) => s.bot_id !== id);
+        skills = skills.filter((s) => s.bot_id !== id || s.shared).map((s) => (s.bot_id === id ? { ...s, bot_id: null, schedule: null, trigger: null, paused: false, next_run_at: null } : s));
         return nothing();
       }
       bots = bots.map((b) => (b.id === id ? { ...b, ...body, rules: withRules(b.rules, (body.rules ?? {}) as Record<string, BotRule["choice"]>) } : b));
@@ -720,7 +721,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         skills = skills.map((s) => (s.id === id ? { ...s, runs: s.runs + 1, last_run_at: ago(0), last_task_id: made.id, last_error: null } : s));
         return json(made, 201);
       }
-      const next = { ...(old ?? skill(newId("skill"), "", "", {})), ...body, ...(body.bot_id !== undefined && { bot_id: scopeOf(body.bot_id) }) } as Skill;
+      const next = { ...(old ?? skill(newId("skill"), "", "", {})), ...body, ...(body.bot_id !== undefined && { bot_id: scopeOf(body.bot_id) }), ...(body.files !== undefined && { files: (body.files as string[]).map((i) => old?.files.find((f) => f.id === i) ?? fileRef(i)) }) } as Skill;
       if (skills.some((s) => s.id !== next.id && s.bot_id === next.bot_id && s.name.toLowerCase() === next.name.toLowerCase())) return fail(409, `This bot already has a skill called “${next.name}”.`);
       const isOn = (s: Skill) => !!(s.schedule || s.trigger) && !s.paused;
       const room = billing();

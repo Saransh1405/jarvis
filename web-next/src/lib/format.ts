@@ -97,7 +97,7 @@ export function argRows(args: Record<string, unknown>, shown: string[] = []): [s
     .filter(([k, v]) => k !== "ref" && k !== "plan" && !shown.includes(k) && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
     .map(([k, v]) => {
       const label = k.replace(/_/g, " ");
-      const item = (x: unknown) => (typeof x === "string" ? (ZONED_TIME.test(x) ? when(x) : x) : nameOf(x) || JSON.stringify(x));
+      const item = (x: unknown) => (typeof x === "string" ? (ZONED_TIME.test(x) ? when(x) : x) : nameOf(x) || (x === true ? "Yes" : x === false ? "No" : JSON.stringify(x)));
       return [label.charAt(0).toUpperCase() + label.slice(1), Array.isArray(v) ? v.map(item).join(", ") : item(v)];
     });
 }

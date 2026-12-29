@@ -68,12 +68,14 @@ function Overview({ bot, now }: { bot: Bot; now: string }) {
   useEffect(() => { loadFindings(bot.id).catch(() => {}); }, [bot.id]); // extra detail, so the page works without it
   const newTask = useNewTask();
   const lead = routines.find(isOff)?.id;
+  const shared = useStore((s) => s.routines).filter((r) => r.shared && r.bot_id !== bot.id && !routines.some((own) => own.name.toLowerCase() === r.name.toLowerCase()));
   const [edit, setEdit] = useState<{ open: boolean; routine?: Routine }>({ open: false });
   return (
     <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
       <div className="min-w-0 space-y-10">
         <Section title="Routines" note={routines.length ? "Each try counts as one of your tasks for the day, and each change as one message." : undefined} action={<Button asChild variant="link" className="px-0"><Link to={`/routines?new=1&bot=${bot.id}`}>Add</Link></Button>}>
           {routines.length === 0 ? <p className="text-muted-foreground">None. Add one and {bot.name} works by itself.</p> : <div className="space-y-4">{routines.map((r) => <RoutineTry key={r.id} routine={r} bot={bot} lead={r.id === lead} onEdit={() => setEdit({ open: true, routine: r })} />)}</div>}
+          {shared.length > 0 && <p className="mt-4 text-muted-foreground [overflow-wrap:anywhere]">Shared by your other bots: {shared.map((r) => r.name).join(", ")}. Ask {bot.name} for one by name. It uses its own permissions.</p>}
         </Section>
         <Section title="Tasks" action={tasks.length > 5 && <Button asChild variant="link" className="px-0"><Link to={`/tasks?bot=${bot.id}`}>All {tasks.length}</Link></Button>}>
           {tasks.length === 0 ? <EmptyState icon={Sparkle} title={`${bot.name} hasn’t done anything yet`} action={!bot.paused && <Button variant="outline" onClick={() => newTask({ bot: bot.id })}>Give it a task</Button>}>Its tasks and their results will show up here.</EmptyState> : (
@@ -114,8 +116,8 @@ function BotSettings({ bot }: { bot: Bot }) {
         <div className="mt-7 flex gap-2"><Button type="submit" disabled={!changed}>Save changes</Button>{changed && <Button type="button" variant="ghost" onClick={() => setF(from)}>Discard</Button>}</div>
       </form>
       {!bot.is_main && (
-        <Section title="Delete this bot" note="Its chats, memories, tasks and routines go with it.">
-          <Button variant="outline" className="text-destructive" onClick={() => confirm.ask({ title: `Delete ${bot.name}?`, body: "All its chats, memories, tasks and routines are deleted too. This can’t be undone.", yes: "Delete bot", no: "Keep it", type: bot.name, onYes: () => void deleteBot(bot.id).then((ok) => { if (ok) { navigate("/bots"); toast.success(`${bot.name} is deleted`); } }) })}>Delete {bot.name}</Button>
+        <Section title="Delete this bot" note="Its chats, memories, tasks and routines go with it. Routines that all your bots can use stay, but stop running by themselves.">
+          <Button variant="outline" className="text-destructive" onClick={() => confirm.ask({ title: `Delete ${bot.name}?`, body: "All its chats, memories, tasks and routines are deleted too, except routines that all your bots can use. Those stop running by themselves. This can’t be undone.", yes: "Delete bot", no: "Keep it", type: bot.name, onYes: () => void deleteBot(bot.id).then((ok) => { if (ok) { navigate("/bots"); toast.success(`${bot.name} is deleted`); } }) })}>Delete {bot.name}</Button>
         </Section>
       )}
       {confirm.dialog}

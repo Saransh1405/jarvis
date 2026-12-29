@@ -683,6 +683,8 @@ export type GitHubTrigger = { kind: "github"; watch: "pull" | "review_asked" | "
 /** Something new is in a Notion database, a Notion page changes, or someone comments on one. */
 export type NotionTrigger = { kind: "notion"; watch: "new" | "change" | "comment"; url: string };
 export type Trigger = EmailTrigger | PageTrigger | WebhookTrigger | GitHubTrigger | LinearTrigger | NotionTrigger;
+/** missing = deleted in Files since. */
+export type SkillFile = FileRef & { missing?: boolean };
 export type Skill = {
   id: string;
   bot_id: string | null;
@@ -696,6 +698,10 @@ export type Skill = {
   trigger_now?: string | null;
   /** A private address was made. It can't be shown again. */
   has_address?: boolean;
+  /** Every bot can use it, each with its own permissions. */
+  shared: boolean;
+  /** What it brings along, such as a template. */
+  files: SkillFile[];
   paused: boolean;
   next_run_at: string | null;
   last_run_at: string | null;
@@ -703,7 +709,8 @@ export type Skill = {
   last_error: string | null;
   runs: number;
 };
-export type SkillFields = Pick<Skill, "name" | "instructions" | "steps" | "schedule" | "trigger">;
+/** files = ids. */
+export type SkillFields = Pick<Skill, "name" | "instructions" | "steps" | "schedule" | "trigger"> & { shared?: boolean; files?: string[] };
 
 export const fetchSkills = () => request<Skill[]>("GET", "/api/v1/skills", "Couldn’t load your skills.");
 export const createSkill = (skill: SkillFields & { bot_id: string | null }) => request<Skill>("POST", "/api/v1/skills", "Couldn’t save that skill.", skill);

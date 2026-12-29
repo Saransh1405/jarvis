@@ -21,6 +21,7 @@ router = APIRouter()
 
 Name = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[^\r\n]+$")]
 Instructions = Annotated[str, Field(min_length=1, max_length=4000)]
+FileIds = Annotated[list[Annotated[str, Field(max_length=100)]], Field(max_length=20)]
 Steps = Annotated[list[Annotated[str, Field(min_length=1, max_length=120)]], Field(max_length=6)]
 
 
@@ -97,6 +98,8 @@ class SkillCreate(BaseModel):
     bot_id: str | None = Field(default=None, max_length=100)
     schedule: Schedule | None = None
     trigger: Trigger | None = None  # or a schedule, not both
+    shared: bool = False  # every bot can use it, each with its own permissions
+    files: FileIds = []  # ids of files that belong to it, such as a template
 
 
 class SkillPatch(BaseModel):
@@ -110,6 +113,16 @@ class SkillPatch(BaseModel):
     schedule: Schedule | None = None
     trigger: Trigger | None = None
     paused: bool = False
+    shared: bool = False
+    files: FileIds = []
+
+
+class SkillFile(BaseModel):
+    id: str
+    name: str
+    mime: str
+    pages: int = 1
+    missing: bool = False  # deleted in Files since
 
 
 class SkillOut(BaseModel):
@@ -121,6 +134,8 @@ class SkillOut(BaseModel):
     schedule: Schedule | None
     trigger: Trigger | None
     trigger_now: str | None  # such as the price it saw last
+    shared: bool
+    files: list[SkillFile]
     has_address: bool  # a private address was made. Only its maker saw it
     paused: bool
     next_run_at: datetime | None

@@ -81,6 +81,8 @@ async def _loop() -> None:
         google=google, web=web, apps=apps, files=files, reports=reports,
     )
     reports.skills = skills
+    if files is not None:
+        files.skills = skills
     task_handlers = _task_handlers(
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
         bots, skills, browsers, apps, files, reports,

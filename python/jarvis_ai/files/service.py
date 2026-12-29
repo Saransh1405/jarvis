@@ -93,6 +93,7 @@ class Files:
         self.videos = None  # set by build_videos when making them is set up
         self.transcriber = None  # set by build_recordings when listening to recordings is set up
         self.meter = None
+        self.skills = None  # the Skills service; set after both exist, since a bot may also use the files in its skills
         self._finishing: dict[tuple[str, str], asyncio.Task[File]] = {}
         self._listening = asyncio.Semaphore(2)
         self._embed_after = -float(EMBED_AGAIN_SECONDS)
@@ -397,12 +398,12 @@ class Files:
         if rows:
             await self._store.attach(user_id, [r.id for r in rows], conversation_id, bot_id)
 
-    async def open_for(self, user_id: str | None, messages: list[dict[str, Any]], *, pdfs: bool) -> dict[str, OpenFile]:
+    async def open_for(self, user_id: str | None, messages: list[dict[str, Any]], *, pdfs: bool, question: str = "") -> dict[str, OpenFile]:
         """Open what these messages name, newest first, as far as one request may hold.
 
-        pdfs = the model opens PDFs itself. Otherwise it gets their text.
+        pdfs = the model opens PDFs itself. Otherwise it gets their text. question = what to look for in long ones, if not the last message.
         """
-        question = next((str(m.get("content") or "") for m in reversed(messages) if m.get("role") == "user"), "")
+        question = question or next((str(m.get("content") or "") for m in reversed(messages) if m.get("role") == "user"), "")
         wanted = [ref for m in reversed(messages) for ref in m.get("files") or ()]
         if not wanted or not user_id:
             return {}
@@ -476,10 +477,23 @@ class Files:
                 told.append(f"“{row.name}”:\n{file.text}" + (f"\n({file.note})" if file.note else ""))
         return "\n\n".join(told)
 
+    async def _for_bot(self, user_id: str, bot_id: str | None) -> list[File]:
+        """What this bot may use, newest first: its own, and the ones in the skills it can use."""
+        also = await self.skills.file_ids(user_id, bot_id) if self.skills is not None else set()
+        return [f for f in await self._store.list(user_id) if f.bot_id == bot_id or f.id in also]
+
+    async def existing(self, user_id: str) -> set[str]:
+        return {f.id for f in await self._store.list(user_id)}
+
+    async def keep(self, user_id: str, ids: list[str]) -> None:
+        """They are in a skill now."""
+        if ids:
+            await self._store.keep(user_id, ids)
+
     async def to_send(self, user_id: str, bot_id: str | None, names: list[str], *, conversation_id: str | None, task_id: str | None) -> list[File]:
         """The files with these names, to send to someone. The name must be the whole name, so that no other file goes out.
         Of several, one from this chat or task comes first, then the newest. Raises LookupError, worded for the model."""
-        mine = [f for f in await self._store.list(user_id) if f.bot_id == bot_id]
+        mine = await self._for_bot(user_id, bot_id)
         here = [f for f in mine if (conversation_id and f.conversation_id == conversation_id) or (task_id and f.task_id == task_id)]
         found: dict[str, File] = {}
         for name in names:
@@ -530,7 +544,7 @@ class Files:
         def fits(f: File) -> bool:
             return "recording" in kinds and f.source != "made" if f.mime in RECORDINGS else OFFICE.get(f.mime) in kinds
 
-        mine = [f for f in await self._store.list(user_id) if f.bot_id == bot_id and fits(f)]
+        mine = [f for f in await self._for_bot(user_id, bot_id) if fits(f)]
         wanted = name.strip().casefold()
         row = next((f for f in mine if f.name.casefold() == wanted), None) or next((f for f in mine if wanted and wanted in f.name.casefold()), None)
         if row is None:
@@ -627,8 +641,9 @@ class Files:
         await self.storage.delete(_stills_key(file_id))
 
     async def hide_for_bot(self, user_id: str, bot_id: str) -> None:
-        """Its files go with it. sweep() empties the storage."""
-        await self._store.hide_for_bot(user_id, bot_id)
+        """Its files go with it, except the ones in a skill that stays. sweep() empties the storage."""
+        stay = await self.skills.file_ids(user_id) if self.skills is not None else set()
+        await self._store.hide_for_bot(user_id, bot_id, stay)
 
     async def sweep(self) -> None:
         """Called often by the job worker; works every few minutes."""
