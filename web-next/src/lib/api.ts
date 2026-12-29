@@ -32,7 +32,7 @@ export type AuthMode = "signup" | "login";
 export type Conversation = { id: string; title: string; updatedAt: string };
 export type ChatMessage = {
   id: string; role: "user" | "assistant" | string; content: string; created_at?: string;
-  metadata?: { tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[]; words?: AskWords; editable?: string[]; files?: FileRef[] };
+  metadata?: { tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[]; words?: AskWords; editable?: string[]; files?: FileRef[]; reports?: ReportRef[] };
 };
 
 export type PendingAction = {
@@ -49,7 +49,7 @@ export type PendingAction = {
 export type Edits = Record<string, string>;
 export type AskWords = { title: string; yes: string; no: string; done: string; declined: string };
 
-export type StreamResult = { conversationId: string | null; message: string; pendingAction: PendingAction | null; /** What it made. */ files: FileRef[] };
+export type StreamResult = { conversationId: string | null; message: string; pendingAction: PendingAction | null; /** What it made. */ files: FileRef[]; reports: ReportRef[] };
 
 export type BriefSections = { reminders: boolean; calendar: boolean; email: boolean; weather: boolean };
 
@@ -287,6 +287,39 @@ export async function uploadFile(file: File, signal?: AbortSignal): Promise<Stor
   return request<StoredFile>("POST", `/api/v1/files/${encodeURIComponent(id)}/done`, "I couldn’t open that file.", {});
 }
 
+// ---------- live reports ----------
+
+export type ReportRef = { id: string; name: string };
+export type ChartBlock = { type: "chart"; title: string; chart: "line" | "bar"; unit: string; labels: string[]; series: { name: string; values: (number | null)[] }[] };
+export type ButtonBlock = { type: "button"; label: string; skill_id: string; skill: string };
+export type ReportBlock =
+  | { type: "heading" | "text"; text: string }
+  | { type: "numbers"; items: { label: string; value: string; note: string }[] }
+  | ChartBlock
+  | { type: "table"; title: string; columns: string[]; rows: string[][] }
+  | ButtonBlock;
+export type ReportHead = ReportRef & { bot_id: string | null; how: string; /** The skill or routine that wrote it last. */ skill_id: string | null; shared: boolean; updated_at: string };
+export type ReportComment = { id: number; text: string; /** The title of a chart or table, or "" for the whole report. */ about: string; done: boolean; created_at: string };
+export type Report = Omit<ReportHead, "bot_id"> & { bot_id: string; share_key: string | null; blocks: ReportBlock[]; comments: ReportComment[] };
+export type SharedReport = { name: string; updated_at: string; blocks: ReportBlock[] };
+
+const reportPath = (id: string, more = "") => `/api/v1/reports/${encodeURIComponent(id)}${more}`;
+export const fetchReports = () => request<ReportHead[]>("GET", "/api/v1/reports", "Couldn’t load your reports.");
+export const fetchReport = (id: string) => request<Omit<Report, "bot_id"> & { bot_id: string | null }>("GET", reportPath(id), "Couldn’t load that report.");
+export const deleteReport = (id: string) => request<null>("DELETE", reportPath(id), "Couldn’t delete that report.");
+export const shareReport = (id: string, on: boolean) => request<{ share_key: string | null }>("PUT", reportPath(id, "/share"), "Couldn’t change who can see it.", { on });
+export const refreshReport = (id: string) => request<TaskItem>("POST", reportPath(id, "/refresh"), "Couldn’t update that report.", {});
+export const pressButton = (id: string, skill_id: string) => request<TaskItem>("POST", reportPath(id, "/press"), "Couldn’t start that skill.", { skill_id });
+export const addComment = (id: string, text: string, about: string) => request<ReportComment>("POST", reportPath(id, "/comments"), "Couldn’t save that comment.", { text, about });
+export const deleteComment = (id: string, comment: number) => request<null>("DELETE", reportPath(id, `/comments/${comment}`), "Couldn’t delete that comment.");
+/** For anyone with the link, so it never sends a sign-in. */
+export async function fetchSharedReport(key: string): Promise<SharedReport> {
+  const res = await callApi("/api/v1/shared-report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) });
+  const data = await parse(res);
+  if (!res.ok) throw new ApiError(errorMessage(data, "Couldn’t load that report."), res.status);
+  return data as SharedReport;
+}
+
 /** Opens the file for the next 10 minutes. */
 export const fileLink = async (id: string) =>
   (await request<{ url: string }>("GET", `/api/v1/files/${encodeURIComponent(id)}/link`, "Couldn’t open that file.")).url;
@@ -368,6 +401,7 @@ export async function streamChat(
   let convId = conversationId;
   let pendingAction: PendingAction | null = null;
   let made: FileRef[] = [];
+  let reports: ReportRef[] = [];
   let finished = false;
 
   for (;;) {
@@ -379,7 +413,7 @@ export async function streamChat(
     for (const block of blocks) {
       const line = block.split("\n").find((l) => l.startsWith("data: "));
       if (!line) continue;
-      let ev: { type: string; content?: string; conversation_id?: string; error?: string; status_code?: number; pending_action?: unknown; files?: FileRef[] };
+      let ev: { type: string; content?: string; conversation_id?: string; error?: string; status_code?: number; pending_action?: unknown; files?: FileRef[]; reports?: ReportRef[] };
       try {
         ev = JSON.parse(line.slice(6));
       } catch {
@@ -393,6 +427,7 @@ export async function streamChat(
         if (ev.conversation_id) convId = ev.conversation_id;
         pendingAction = asPending(ev.pending_action) ?? pendingAction;
         made = ev.files ?? made;
+        reports = ev.reports ?? reports;
       } else if (ev.type === "error") {
         const text = ev.error ?? "Jarvis hit an error.";
         throw ev.status_code === 402 ? new PlanLimitError(text) : new Error(text);
@@ -400,12 +435,12 @@ export async function streamChat(
     }
   }
   if (!finished) throw new Error("The reply was cut off. Try again.");
-  return { conversationId: convId, message: full, pendingAction, files: made };
+  return { conversationId: convId, message: full, pendingAction, files: made, reports };
 }
 
 /** always = also stop asking about this kind of action, for the bot that asked. */
 export const approveAction = (id: string, always = false, edits: Edits = {}) =>
-  request<{ message: string; conversation_id: string; task_id?: string | null; bot_id?: string | null; pending_action?: PendingAction | null; files?: FileRef[] }>(
+  request<{ message: string; conversation_id: string; task_id?: string | null; bot_id?: string | null; pending_action?: PendingAction | null; files?: FileRef[]; reports?: ReportRef[] }>(
     "POST",
     `/api/v1/actions/${encodeURIComponent(id)}/approve`,
     "Couldn’t approve that.",
@@ -716,6 +751,8 @@ export type TaskItem = {
   sources: string[];
   /** What it made. */
   files?: FileRef[];
+  /** The live reports it was the last to change. */
+  reports?: ReportRef[];
   /** What it wrote is kept at the top of Files. */
   pinned?: boolean;
   tokens: number;

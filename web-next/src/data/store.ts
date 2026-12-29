@@ -19,7 +19,7 @@ const DEFAULT_BUDGET_INR = 50;
 
 const blank = (): State => ({
   loads: {}, flags: {}, bots: [], tasks: [], routines: [], chats: [], memories: [], findings: {}, reminders: [], suggestions: [], notices: [], notices_seen: localStorage.getItem(SEEN) ?? "",
-  connections: [], models: { configured: false, default: { provider: "", model: "" }, keys: [] }, billing: null, usage: null, browser: null, library: null,
+  connections: [], models: { configured: false, default: { provider: "", model: "" }, keys: [] }, billing: null, usage: null, browser: null, library: null, reports: [],
   settings: {
     name: "", email: savedEmail(), timezone: api.browserTimezone(), preferred_channel: "web", brief_enabled: false, brief_time: "08:00",
     brief_sections: { reminders: true, calendar: true, email: true, weather: false }, check_ins: true, quiet_enabled: false, quiet_start: "23:00", quiet_end: "07:00",
@@ -95,7 +95,7 @@ const toMessages = (rows: api.ChatMessage[]): Message[] =>
   rows.map((m, i) => {
     const asks = m.role === "assistant" && isAsk(m.content);
     const pending = asks && i === rows.length - 1 ? openQuestion(m) : null;
-    return { id: m.id, role: m.role === "user" ? "user" : "assistant", content: asks ? NEEDS_OK : m.content, at: m.created_at ?? "", ...(pending ? { pending } : {}), ...(m.metadata?.files ? { files: m.metadata.files } : {}) };
+    return { id: m.id, role: m.role === "user" ? "user" : "assistant", content: asks ? NEEDS_OK : m.content, at: m.created_at ?? "", ...(pending ? { pending } : {}), ...(m.metadata?.files ? { files: m.metadata.files } : {}), ...(m.metadata?.reports ? { reports: m.metadata.reports } : {}) };
   });
 
 // ---------- loading ----------
@@ -146,6 +146,7 @@ const LOADERS: Record<Resource, () => Promise<Partial<State> | (() => Partial<St
   billing: async () => ({ billing: await api.fetchBilling() }),
   usage: async () => ({ usage: await api.fetchUsage(30) }),
   files: async () => { const f = await api.fetchFiles(); return { library: { ...f, files: f.files.map((x) => ({ ...x, bot_id: viewBot(x.bot_id ?? null) })) } }; },
+  reports: async () => ({ reports: (await api.fetchReports()).map((r) => ({ ...r, bot_id: viewBot(r.bot_id) })) }),
   browser: async () => ({ browser: await api.fetchBrowser() }),
 };
 /** The list has the newest 200. Keep an older task someone opened from a link. */
@@ -352,6 +353,35 @@ export async function deleteFile(id: string): Promise<void> {
   if (r.ok) await refresh("files"); // the room it took is free again
 }
 
+// ---------- live reports ----------
+
+/** The whole report, "gone", or why it didn't load. */
+export async function loadReport(id: string): Promise<api.Report | string> {
+  try {
+    const r = await api.fetchReport(id);
+    return { ...r, bot_id: viewBot(r.bot_id) };
+  } catch (e) {
+    return e instanceof api.ApiError && e.status === 404 ? "gone" : words(e);
+  }
+}
+async function startFrom(what: string, call: () => Promise<api.TaskItem>): Promise<Task | null> {
+  const r = await change(what, call);
+  if (!r.ok) return null;
+  putTask(r.value);
+  void refresh("billing");
+  return toTask(r.value);
+}
+export const refreshReport = (id: string) => startFrom("The update didn’t start", () => api.refreshReport(id));
+export const pressReportButton = (id: string, skillId: string) => startFrom("That didn’t start", () => api.pressButton(id, skillId));
+export const shareReport = async (id: string, on: boolean) => (await change(on ? "It wasn’t shared" : "It’s still shared", () => api.shareReport(id, on))).ok;
+export const addReportComment = async (id: string, text: string, about: string) => (await change("The comment wasn’t added", () => api.addComment(id, text, about))).ok;
+export const deleteReportComment = async (id: string, comment: number) => (await change("The comment wasn’t deleted", () => api.deleteComment(id, comment))).ok;
+export async function deleteReport(id: string): Promise<boolean> {
+  const r = await change("The report wasn’t deleted", () => api.deleteReport(id));
+  if (r.ok) setState((s) => ({ reports: s.reports.filter((x) => x.id !== id) }));
+  return r.ok;
+}
+
 /** Change or add something while it runs. */
 export const addNote = (id: string, text: string) => moveTask("The task wasn’t changed", () => api.addTaskNote(id, text));
 
@@ -412,7 +442,7 @@ export async function deleteBot(id: string): Promise<boolean> {
   const r = await change("The bot wasn’t deleted", () => api.deleteBot(id));
   if (!r.ok) return false;
   const others = <T extends { bot_id: string }>(list: T[]) => list.filter((x) => x.bot_id !== id);
-  setState((s) => ({ bots: s.bots.filter((b) => b.id !== id), tasks: others(s.tasks), routines: others(s.routines), chats: others(s.chats), memories: others(s.memories) }));
+  setState((s) => ({ bots: s.bots.filter((b) => b.id !== id), tasks: others(s.tasks), routines: others(s.routines), chats: others(s.chats), memories: others(s.memories), reports: others(s.reports) }));
   return true;
 }
 export async function loadFindings(botId: string) {
@@ -522,7 +552,7 @@ async function answer(chatId: string, text: string, botId: string, files: api.Fi
     }, apiBot(botId), stream.stop.signal, files);
     if (mine !== session) return;
     const pending = api.withActionId(res.pendingAction, res.message) as PendingAction | null;
-    write({ content: pending ? NEEDS_OK : res.message || "I don’t have anything to add.", files: res.files, ...(pending ? { pending } : {}) });
+    write({ content: pending ? NEEDS_OK : res.message || "I don’t have anything to add.", files: res.files, reports: res.reports, ...(pending ? { pending } : {}) });
     real = res.conversationId ?? chatId;
   } catch (e) {
     if (mine !== session || e instanceof api.UnauthorizedError) return;
@@ -545,14 +575,14 @@ async function answer(chatId: string, text: string, botId: string, files: api.Fi
 export async function answerInChat(chatId: string, m: Message, yes: boolean, always = false, edits: api.Edits = {}): Promise<boolean> {
   const mark = (a: Message["answer"]) => editChat(chatId, (c) => ({ ...c, messages: c.messages?.map((x) => (x.id === m.id ? { ...x, answer: a } : x)) ?? null }));
   mark(yes ? "approved" : "declined");
-  const r = await change<{ message?: string; bot_id?: string | null; pending_action?: api.PendingAction | null; files?: api.FileRef[] }>(yes ? "That didn’t go through" : "That wasn’t cancelled", () => (yes ? api.approveAction(m.pending!.action_id, always, edits) : api.rejectAction(m.pending!.action_id)));
+  const r = await change<{ message?: string; bot_id?: string | null; pending_action?: api.PendingAction | null; files?: api.FileRef[]; reports?: api.ReportRef[] }>(yes ? "That didn’t go through" : "That wasn’t cancelled", () => (yes ? api.approveAction(m.pending!.action_id, always, edits) : api.rejectAction(m.pending!.action_id)));
   if (!r.ok) {
     mark(undefined);
     return false;
   }
   const reply = r.value.message || (yes ? "Done." : "Okay, I won’t do that.");
   const next = api.withActionId(r.value.pending_action ?? null, reply) as PendingAction | null;
-  addMessage(chatId, { id: newId("m"), role: "assistant", content: next ? NEEDS_OK : reply, at: now(), files: r.value.files, ...(next ? { pending: next } : {}), ...(r.value.bot_id ? { made_bot: r.value.bot_id } : {}) });
+  addMessage(chatId, { id: newId("m"), role: "assistant", content: next ? NEEDS_OK : reply, at: now(), files: r.value.files, reports: r.value.reports, ...(next ? { pending: next } : {}), ...(r.value.bot_id ? { made_bot: r.value.bot_id } : {}) });
   void refresh("bots", "tasks", "reminders", "routines");
   return true;
 }

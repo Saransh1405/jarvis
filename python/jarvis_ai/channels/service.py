@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from jarvis_ai.actions.describe import describe_action
-from jarvis_ai.channels.base import Button, OutboundMessage, UserChannel
+from jarvis_ai.channels.base import Button, OutboundMessage, UserChannel, report_links
 from jarvis_ai.channels.limits import SlidingWindowLimiter
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.channels.parse import attached, hash_link_token, parse_callback, parse_command
@@ -47,7 +47,8 @@ def _reply(result: dict) -> OutboundMessage:
     pending = result.get("pending_action") or {}
     action_id = pending.get("action_id")
     if not action_id:
-        return OutboundMessage(text=str(result.get("message") or ""), files=result.get("files") or [])
+        text = str(result.get("message") or "") + report_links(result.get("reports") or [])
+        return OutboundMessage(text=text, files=result.get("files") or [])
     return OutboundMessage(
         text="I need your OK first.\n\n"
         + describe_action(str(pending.get("tool_name") or ""), pending.get("arguments") or {}),

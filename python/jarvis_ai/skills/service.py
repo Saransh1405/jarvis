@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots.models import Bot, BotUnavailable
-from jarvis_ai.channels.base import OutboundMessage
+from jarvis_ai.channels.base import OutboundMessage, report_links
 from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.skills.models import Skill, next_run
 from jarvis_ai.web.dates import parse_day
@@ -52,13 +52,14 @@ def _now() -> datetime:
 
 
 class Skills:
-    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None, google=None, web=None, apps=None, files=None) -> None:
+    def __init__(self, store, *, bots, billing=None, user_settings=None, notifier=None, google=None, web=None, apps=None, files=None, reports=None) -> None:
         self._store = store
         self._bots = bots
         self._billing = billing
         self._settings = user_settings
         self._notifier = notifier
         self._files = files
+        self._reports = reports
         self._sources = build_sources(google, web, store, apps)  # what can start a routine besides the clock
         self.tasks = None  # TaskService; set after both exist, since tasks can use skills too
 
@@ -340,6 +341,7 @@ class Skills:
             await self._store.update(skill.id, failures=0, **({} if skill.trigger else {"last_error": None}))
             text = task.result or "Done."
             text = text if len(text) <= RESULT_LIMIT else text[:RESULT_LIMIT].rstrip() + "… Open Tasks to read the rest."
+            text += await self._report_links(task)
             await self.tell(skill, text, f"{task.id}:done", rich=True, task=task, files=await self._made_by(task))
         elif task.status == "waiting":
             waiting = task.waiting_step()
@@ -369,6 +371,16 @@ class Skills:
         except Exception:
             logger.exception("could not look up the files of task %s", task.id)
             return []
+
+    async def _report_links(self, task: Task) -> str:
+        """Where to open the live reports it brought up to date."""
+        if self._reports is None or self._notifier is None:
+            return ""
+        try:
+            return report_links((await self._reports.for_tasks(task.user_id, [task.id])).get(task.id, []))
+        except Exception:
+            logger.exception("could not look up the reports of task %s", task.id)
+            return ""
 
     async def tell(self, skill: Skill, text: str, key: str, rich: bool = False, task: Task | None = None, files: list | None = None) -> None:
         if self._notifier is None:

@@ -14,7 +14,7 @@ from jarvis_ai.actions.edit import editable
 from jarvis_ai.apps.catalog import ask_words
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import BotUnavailable
-from jarvis_ai.tasks.runner import FILES_LABEL
+from jarvis_ai.tasks.runner import FILES_LABEL, REPORTS_LABEL
 from jarvis_ai.tasks.models import FINAL_STATUSES, Task, TaskStep
 from jarvis_ai.tools.outside import inside
 from jarvis_ai.tasks.service import TaskConflict, TaskService
@@ -108,6 +108,7 @@ class TaskOut(BaseModel):
     notes: list[NoteOut] = []  # what the user added while it was going
     pinned: bool = False  # what it wrote, on the Files screen
     files: list[dict[str, Any]] = []  # what it made: {id, name, mime, pages}
+    reports: list[dict[str, str]] = []  # the live reports it was the last to change: {id, name, url}
     created_at: str
     updated_at: str
     started_at: str | None = None
@@ -175,11 +176,14 @@ def task_out(task: Task) -> TaskOut:
 
 
 async def _shown(request: Request, user_id: str, tasks: list[Task]) -> list[TaskOut]:
-    """With the files they made."""
+    """With the files and reports they made."""
     files = getattr(request.app.state, "files", None)
     makers = [t.id for t in tasks if FILES_LABEL in t.sources]
     found = await files.for_tasks(user_id, makers) if files is not None and makers else {}
-    return [task_out(t).model_copy(update={"files": found.get(t.id, [])}) for t in tasks]
+    reports = getattr(request.app.state, "reports", None)
+    writers = [t.id for t in tasks if REPORTS_LABEL in t.sources]
+    wrote = await reports.for_tasks(user_id, writers) if reports is not None and writers else {}
+    return [task_out(t).model_copy(update={"files": found.get(t.id, []), "reports": wrote.get(t.id, [])}) for t in tasks]
 
 
 def _service(request: Request) -> TaskService:

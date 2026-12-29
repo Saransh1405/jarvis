@@ -1,6 +1,6 @@
 import { Ellipsis, Play, Plus, Repeat, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { EmptyState, Page, Rows, Section } from "@/components/app/page";
 import { RoutineSheet } from "@/components/app/routine-form";
@@ -34,6 +34,7 @@ export default function Routines() {
   const tasks = useStore((s) => s.tasks);
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const given = (useLocation().state as { start?: Partial<RoutineFields> } | null)?.start;
   const [sheet, setSheet] = useState<{ open: boolean; routine?: Routine | null; start?: Partial<RoutineFields> }>({ open: false });
   const active = routines.filter((r) => byItself(r) && !r.paused).length;
 
@@ -41,9 +42,9 @@ export default function Routines() {
   useEffect(() => {
     if (!params.has("new")) return;
     const from = tasks.find((t) => t.id === params.get("task"));
-    setSheet({ open: true, start: { ...(from ? { name: from.title.slice(0, 80), instructions: from.request, bot_id: from.bot_id, steps: from.goal ? [] : from.steps.slice(0, 6).map((s) => s.name) } : {}), ...(params.get("bot") ? { bot_id: params.get("bot")! } : {}) } });
+    setSheet({ open: true, start: { ...given, ...(from ? { name: from.title.slice(0, 80), instructions: from.request, bot_id: from.bot_id, steps: from.goal ? [] : from.steps.slice(0, 6).map((s) => s.name) } : {}), ...(params.get("bot") ? { bot_id: params.get("bot")! } : {}) } });
     setParams({}, { replace: true });
-  }, [params, setParams, tasks]);
+  }, [params, setParams, tasks, given]);
 
   const [scheduled, byHand] = useMemo(() => [routines.filter(byItself).sort((a, b) => (a.next_run_at ?? "9").localeCompare(b.next_run_at ?? "9")), routines.filter((r) => !byItself(r))], [routines]);
   const [starting, setStarting] = useState("");

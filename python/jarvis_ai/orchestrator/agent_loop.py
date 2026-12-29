@@ -52,6 +52,7 @@ class AgentResult:
     tools_used: list[str] = field(default_factory=list)
     pending_action: PendingAction | None = None
     files: list[dict[str, Any]] = field(default_factory=list)  # what it made, for the user to open
+    reports: list[dict[str, Any]] = field(default_factory=list)  # the live reports it made or changed
 
 
 def _policy_denied_message(tool_name: str, turned_off: bool = False) -> str:

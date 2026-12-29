@@ -13,6 +13,7 @@ from jarvis_ai.db import create_pool, run_migrations
 from jarvis_ai.delivery import build_delivery_stack
 from jarvis_ai.files import build_files
 from jarvis_ai.images import build_images
+from jarvis_ai.reports import build_reports
 from jarvis_ai.findings import findings_store
 from jarvis_ai.apps import build_apps
 from jarvis_ai.google import build_google
@@ -65,6 +66,7 @@ async def _loop() -> None:
     embedder = build_embedder(settings, meter)
     files = build_files(settings, pool, billing, embedder)
     build_images(settings, billing, meter, files)
+    reports = build_reports(settings, pool)
     stack = build_delivery_stack(
         pool, settings, user_settings, reminders, pending, meter, google, model_keys, files
     )
@@ -73,11 +75,12 @@ async def _loop() -> None:
     bots = build_bots(settings, pool)
     skills = Skills(
         skills_store(pool), bots=bots, billing=billing, user_settings=user_settings, notifier=stack.notifier,
-        google=google, web=web, apps=apps, files=files,
+        google=google, web=web, apps=apps, files=files, reports=reports,
     )
+    reports.skills = skills
     task_handlers = _task_handlers(
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-        bots, skills, browsers, apps, files,
+        bots, skills, browsers, apps, files, reports,
     )
     watcher = ReplyWatcher(
         TasksRepository(pool),
@@ -169,7 +172,7 @@ async def _loop() -> None:
 
 def _task_handlers(
     settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-    bots, skills, browsers, apps, files,
+    bots, skills, browsers, apps, files, reports,
 ) -> dict:
     planner = stack.briefs._llm
     if planner is None:
@@ -198,6 +201,7 @@ def _task_handlers(
         browsers=browsers,
         apps=apps,
         files=files,
+        reports=reports,
     )
     skills.tasks = TaskService(tasks, runner, pending, JobDispatcher(stack.jobs), billing, bots)
     return {TASK_JOB_KIND: TaskRunHandler(runner)}

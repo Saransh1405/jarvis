@@ -103,6 +103,9 @@ class ToolContext:
     files: Any | None = None  # Files, when set up
     conversation_id: str | None = None  # the chat this is in
     made: list[dict[str, Any]] = field(default_factory=list)  # filled by the file tools: what to show beside the answer
+    reports: Any | None = None  # Reports, when set up
+    wrote: list[dict[str, Any]] = field(default_factory=list)  # filled by the report tools: {id, name, url}
+    skill_id: str | None = None  # the skill or routine this task runs
     billing: Any | None = None  # Billing, for daily limits
     skills: Any | None = None  # Skills service
     findings: Any | None = None  # what its bots found in earlier tasks

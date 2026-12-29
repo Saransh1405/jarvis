@@ -45,6 +45,11 @@ class OutboundMessage:
     files: list[Any] = field(default_factory=list)  # what to send after the text, as a message names them
 
 
+def report_links(reports: list[dict[str, Any]]) -> str:
+    """To end a message with, so that live reports can be opened from any channel."""
+    return "".join(f"\n\nLive report “{r['name']}”: {r['url']}" for r in reports)
+
+
 @dataclass(frozen=True)
 class ChannelCapabilities:
     max_len: int

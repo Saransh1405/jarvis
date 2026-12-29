@@ -24,6 +24,9 @@ const BotPage = lazy(() => import("@/pages/bot"));
 const Routines = lazy(() => import("@/pages/routines"));
 const Memory = lazy(() => import("@/pages/memory"));
 const Files = lazy(() => import("@/pages/files"));
+const Reports = lazy(() => import("@/pages/reports"));
+const ReportPage = lazy(() => import("@/pages/report"));
+const SharedReport = lazy(() => import("@/pages/shared-report"));
 const Browser = lazy(() => import("@/pages/browser"));
 const Apps = lazy(() => import("@/pages/apps"));
 const Usage = lazy(() => import("@/pages/usage"));
@@ -47,6 +50,7 @@ export default function App() {
           <Route path="/" element={<Public><Landing /></Public>} />
           <Route path="/signin" element={<Public><Auth key="in" mode="signin" /></Public>} />
           <Route path="/signup" element={<Public><Auth key="up" mode="signup" /></Public>} />
+          <Route path="/r" element={<Suspense><SharedReport /></Suspense>} />
           <Route path="/welcome" element={<Private><Suspense><Welcome /></Suspense></Private>} />
           <Route path="/apps/:app" element={<Private><Suspense><ConnectCallback /></Suspense></Private>} />
           <Route element={<Private><NewTaskProvider><Shell /></NewTaskProvider></Private>}>
@@ -60,6 +64,8 @@ export default function App() {
             <Route path="/routines" element={<Routines />} />
             <Route path="/memory" element={<Memory />} />
             <Route path="/files" element={<Files />} />
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/reports/:id" element={<ReportPage />} />
             <Route path="/browser" element={<Browser />} />
             <Route path="/apps" element={<Apps />} />
             <Route path="/usage" element={<Usage />} />

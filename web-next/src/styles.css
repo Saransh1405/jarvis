@@ -48,6 +48,8 @@
   --scrim: rgb(19 26 48 / 0.38);
   --shadow-color: 19 26 48;
   --glow: 20%;
+  /* Up to six series of a chart, always in this order. Checked for colour-blind readers on --card. */
+  --chart-1: #257de0; --chart-2: #f47230; --chart-3: #00b894; --chart-4: #f2a600; --chart-5: #ee7fac; --chart-6: #008a17;
 }
 /* Warm near-black, white main buttons, blue only for links and data. */
 .dark {
@@ -88,6 +90,7 @@
   --scrim: rgb(0 0 0 / 0.62);
   --shadow-color: 0 0 0;
   --glow: 24%;
+  --chart-1: #338ced; --chart-2: #e76624; --chart-3: #00a888; --chart-4: #d28e05; --chart-5: #e24d8b; --chart-6: #0aac23;
 }
 
 @theme inline {

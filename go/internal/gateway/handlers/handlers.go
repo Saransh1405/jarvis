@@ -106,6 +106,35 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/files/"+url.PathEscape(c.Param("id")))
 		})
 
+		api.GET("/reports", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/reports")
+		})
+		api.GET("/reports/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/reports/"+url.PathEscape(c.Param("id")))
+		})
+		api.DELETE("/reports/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/reports/"+url.PathEscape(c.Param("id")))
+		})
+		api.PUT("/reports/:id/share", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/reports/"+url.PathEscape(c.Param("id"))+"/share")
+		})
+		api.POST("/reports/:id/refresh", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/reports/"+url.PathEscape(c.Param("id"))+"/refresh")
+		})
+		api.POST("/reports/:id/press", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/reports/"+url.PathEscape(c.Param("id"))+"/press")
+		})
+		api.POST("/reports/:id/comments", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/reports/"+url.PathEscape(c.Param("id"))+"/comments")
+		})
+		api.DELETE("/reports/:id/comments/:comment", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/reports/"+url.PathEscape(c.Param("id"))+"/comments/"+url.PathEscape(c.Param("comment")))
+		})
+		// Public: whoever has the link. Its key is in the body, so it is in no log.
+		api.POST(config.SharedReportPath[len("/api/v1"):], func(c *gin.Context) {
+			chatProxy.Forward(c, config.SharedReportPath)
+		})
+
 		api.GET("/usage", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/usage")
 		})

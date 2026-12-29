@@ -89,6 +89,7 @@ A bot is an AI assistant that can:
 - browser: open a website and use it, with logins the user does themselves
 - browser_submit: press send, post, buy or book on a website, after asking the user each time
 APPS- set reminders, save notes, remember what it told the user before
+- make live reports: a page in the app with key numbers, charts, tables and buttons, which a routine can keep up to date and the user can share as a link
 - run by itself at a fixed time on chosen days of the week, each routine at most once a day, at most 3 routines
 - start a routine within a minute or two when an email arrives in the user's Gmail, chosen by who sent it, or words in its subject or text. The bot is shown that email
 - start a routine within 15 minutes when one web page changes: something new appears on it, or its price changes or drops. It works only with the page's exact address and only on public pages. The bot is shown what changed

@@ -2,7 +2,7 @@
 // Changes last until the page is reloaded. Nothing here reaches the network.
 import type {
   StoredFile, Billing, Bot, BotRule, Skill, ChatMessage, AppStatus, GoogleStatus, MemoryItem, ModelKeys, ModelTier, NotificationItem, PendingAction, Plan,
-  ReminderItem, Suggestion, TaskItem, TaskStatus, TaskStepItem, TelegramStatus, UsageDay, UsageSummary, UserSettings,
+  Report, ReminderItem, Suggestion, TaskItem, TaskStatus, TaskStepItem, TelegramStatus, UsageDay, UsageSummary, UserSettings,
 } from "./api";
 
 const MIN = 60_000;
@@ -376,6 +376,34 @@ let files: StoredFile[] = [
   { id: "file-rent", name: "Rent agreement.pdf", mime: "application/pdf", size: 1_240_000, pages: 6, created_at: ago(3 * DAY), conversation_id: "launch-email", made: false, version: 1, pinned: true },
 ];
 
+const lately = (days: number) => new Date(Date.now() - days * DAY).toLocaleDateString("en-CA");
+const drift = (from: number, step: number, seed: number) => Array.from({ length: 30 }, (_, i) => (i === 11 && seed === 2 ? null : Math.round(from + step * i + Math.sin(i * 1.7 + seed) * from * 0.012 + Math.sin(i * 0.6 + seed) * from * 0.02)));
+let reports: (Omit<Report, "bot_id"> & { bot_id: string | null })[] = [
+  {
+    id: "rep-shares", name: "Tech shares", bot_id: null, how: "", skill_id: null, shared: false, share_key: null, updated_at: ago(3 * 60 * MIN),
+    comments: [{ id: 1, text: "Add Infosys to the chart", about: "Share price", done: true, created_at: ago(2 * DAY) }, { id: 2, text: "Say why a share moved more than 3% in a day", about: "", done: false, created_at: ago(60 * MIN) }],
+    blocks: [
+      { type: "numbers", items: [{ label: "TCS", value: "₹4,212", note: "Up 2.1% this month" }, { label: "Infosys", value: "₹1,894", note: "Up 0.8% this month" }, { label: "Wipro", value: "₹561", note: "Down 1.4% this month" }] },
+      { type: "chart", title: "Share price", chart: "line", unit: "₹", labels: Array.from({ length: 30 }, (_, i) => lately(29 - i)), series: [{ name: "TCS", values: drift(4120, 4, 0) }, { name: "Infosys", values: drift(1870, 1, 2) }, { name: "Wipro", values: drift(570, -0.3, 4) }] },
+      { type: "text", text: "TCS rose after it won a **five year contract** with a bank in Europe. Wipro fell with the wider market.\n\n- Results for the quarter come out on 10 January\n- Read more at [Market News](https://news.example.com/it-shares)" },
+      { type: "heading", text: "How big they are" },
+      { type: "chart", title: "Yearly sales", chart: "bar", unit: "₹", labels: ["TCS", "Infosys", "Wipro", "HCLTech"], series: [{ name: "Sales", values: [2408930000000, 1536700000000, 897600000000, 1099130000000] }] },
+      { type: "chart", title: "Profit by area", chart: "bar", unit: "%", labels: ["Banking and financial services", "Retail and consumer goods", "Communication and media", "Energy and utilities"], series: [{ name: "This year", values: [24.1, 18.3, -3.2, 12] }, { name: "Last year", values: [22.8, 19, 4.1, 11.5] }] },
+      { type: "table", title: "What moved them", columns: ["Day", "Share", "Change", "Why"], rows: [[lately(9), "TCS", "+3.4%", "Won a contract with a [bank](https://news.example.com/tcs)"], [lately(6), "Wipro", "-2.2%", "A big customer cut its spending"], [lately(1), "Infosys", "+1.1%", "New head of sales named"]] },
+      { type: "button", label: "Check my launch", skill_id: "sk-launch", skill: "Launch checklist" },
+    ],
+  },
+  {
+    id: "rep-gold", name: "Gold price", bot_id: "launch", how: "", skill_id: "sk-launch", shared: true, share_key: "sample", updated_at: ago(26 * 60 * MIN), comments: [],
+    blocks: [{ type: "chart", title: "Gold, 10 grams", chart: "line", unit: "₹", labels: Array.from({ length: 30 }, (_, i) => lately(29 - i)), series: [{ name: "Gold", values: drift(131000, 90, 1) }] }, { type: "table", title: "Price log", columns: ["Day", "Price"], rows: Array.from({ length: 30 }, (_, i) => [lately(29 - i), `₹${drift(131000, 90, 1)[i]!.toLocaleString("en-IN")}`]) }],
+  },
+];
+const reportTask = (title: string, r: (typeof reports)[number], skillId: string | null) => {
+  const made = task(newId("task"), title, "running", ago(0), [step("Plan the steps", "big", 600, "done"), step("Look up what changed", "small", 600, "running")], { request: title, sources: ["Your reports"], bot_id: r.bot_id, source: "chat", skill_id: skillId });
+  tasks = [made, ...tasks];
+  return json(made, 201);
+};
+
 function streamReply(message: string, conversationId: string | null, botId: string | null, fileIds: string[]): Response {
   return events(async (send) => {
     await pause(500);
@@ -474,6 +502,27 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       used.tasks += 1;
       tasks = [task(newId("task"), s.title, "running", ago(0), [step("Plan the steps", "big", 1200, "running"), step("Do the work", "small", 900, "pending")], { sources: ["Your request"], source: "check_in", request: s.request }), ...tasks];
       return json({ task_id: tasks[0]!.id, skill_id: null });
+    }
+    case "shared-report": {
+      const r = reports.find((x) => x.share_key && x.share_key === body.key);
+      return r ? json({ name: r.name, updated_at: r.updated_at, blocks: r.blocks.filter((b) => b.type !== "button") }) : fail(404, "This link doesn’t open anything.");
+    }
+    case "reports": {
+      if (!id) return json(reports);
+      const r = reports.find((x) => x.id === id);
+      if (!r) return fail(404, "That report isn’t here any more.");
+      const put = (more: Partial<typeof r>) => void (reports = reports.map((x) => (x.id === id ? { ...x, ...more } : x)));
+      if (action === "share") { const key = body.on ? newId("sample") : null; put({ shared: Boolean(key), share_key: key }); return json({ share_key: key }); }
+      if (action === "refresh") return reportTask(`Update “${r.name}”`, r, null);
+      if (action === "press") return reportTask(skills.find((s) => s.id === body.skill_id)?.name ?? "", r, String(body.skill_id));
+      if (action === "comments") {
+        if (method === "DELETE") { put({ comments: r.comments.filter((c) => c.id !== Number(url.pathname.split("/").pop())) }); return nothing(); }
+        const c = { id: ++lastId + 100, text: String(body.text), about: String(body.about), done: false, created_at: ago(0) };
+        put({ comments: [...r.comments, c] });
+        return json(c, 201);
+      }
+      if (method === "DELETE") { reports = reports.filter((x) => x.id !== id); return nothing(); }
+      return json(r);
     }
     case "files": {
       const mine = PLANS.find((p) => p.id === plan)!;
