@@ -23,6 +23,7 @@ class ModelPrice:
     cached_input: Decimal | None = None
     cache_write: Decimal | None = None
     long_prompt: "ModelPrice | None" = None
+    image_output: Decimal | None = None  # of output tokens that are a picture
 
 
 # Source: developers.openai.com model and pricing pages, checked 2026-12-17.
@@ -47,6 +48,8 @@ PRICES: dict[str, ModelPrice] = {
     ),
     "gemini-3-flash-preview": ModelPrice(Decimal("0.50"), Decimal("3.00"), Decimal("0.05")),
     "gemini-2.5-flash-lite": ModelPrice(Decimal("0.10"), Decimal("0.40"), Decimal("0.01")),
+    # Pictures. One at 1K is 1,120 tokens, so about $0.034. Checked 2026-12-29.
+    "gemini-nano-banana-3": ModelPrice(Decimal("1.50"), Decimal("7.50"), image_output=Decimal("30.00")),
 }
 
 # Announced price changes: model -> (from when, new price).
@@ -78,6 +81,7 @@ def cost_usd(model: str, usage: TokenUsage, now: datetime | None = None) -> Deci
         fresh * price.input
         + usage.cached_tokens * cached_rate
         + usage.cache_write_tokens * write_rate
-        + usage.output_tokens * price.output
+        + (usage.output_tokens - usage.image_tokens) * price.output
+        + usage.image_tokens * (price.output if price.image_output is None else price.image_output)
     )
     return total / _MILLION

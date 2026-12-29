@@ -185,7 +185,7 @@ def test_letters_office_cannot_hold() -> None:
         assert make(kind, odd, content)
 
 
-@pytest.mark.parametrize("first", ["api.main", "jobs.__main__", "delivery", "tools.file_tools", "files", "policy"])
+@pytest.mark.parametrize("first", ["api.main", "jobs.__main__", "delivery", "tools.file_tools", "files", "images", "policy"])
 def test_nothing_imports_in_a_circle(first) -> None:
     """Each may be what a process loads first. Within these tests the order hides a circle."""
     import subprocess

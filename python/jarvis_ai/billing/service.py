@@ -65,6 +65,7 @@ class Billing:
         self._rechecked: dict[str, float] = {}
         self._priced: set[str] = set()
         self.files_on = False  # set by build_files when storage is set up
+        self.images_on = False  # set by build_images when making pictures is set up
         self.browsers = None  # set by build_browsers when the browser is set up
 
     # ---------- limits ----------
@@ -81,6 +82,20 @@ class Billing:
         if plan.id == "own_key" and allowance is FREE:
             raise PlanLimitError(f"{words} Its higher limits need your own API key: turn it on in Settings, AI model.")
         raise PlanLimitError(f"{words} You get more after midnight, or you can change plan in Settings, Plans.")
+
+    async def take_image(self, user_id: str) -> Ticket | None:
+        """Count one picture this month, or raise PlanLimitError."""
+        if not self._limits_on:
+            return None
+        plan, allowance = await self.allowance(user_id)
+        ticket = Ticket(user_id, self.month_start().date(), "image")  # the month's count is kept on its first day
+        if await self._store.take(user_id, ticket.day, ticket.kind, allowance.images):
+            return ticket
+        words = f"You’ve used all {allowance.images} images for this month on the {plan.name} plan."
+        if plan.id == "own_key" and allowance is FREE:
+            raise PlanLimitError(f"{words} Its higher limits need your own API key: turn it on in Settings, AI model.")
+        more = "" if plan.id == "pro" else ", or you can change plan in Settings, Plans"
+        raise PlanLimitError(f"{words} You get more on the 1st{more}.")
 
     async def check_routines(self, user_id: str, active: int) -> None:
         """Raises PlanLimitError when there is no room for one more."""
@@ -177,6 +192,12 @@ class Billing:
             }
             if self.browsers is not None
             else None,
+            "images": {
+                "used": (await self._store.used(user_id, self.month_start().date())).get("image", 0),
+                "limit": allowance.images,
+            }
+            if self.images_on
+            else None,
             "plans": [
                 {
                     "id": p.id,
@@ -190,6 +211,7 @@ class Billing:
                     "file_mb": p.file_mb if self.files_on else 0,
                     "space_mb": p.space_mb if self.files_on else 0,
                     "pages": p.pages if self.files_on else 0,
+                    "images": p.images if self.images_on else 0,
                 }
                 for p in PLANS.values()
             ],

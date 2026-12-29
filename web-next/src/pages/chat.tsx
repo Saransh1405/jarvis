@@ -82,7 +82,7 @@ function MessageView({ m, chat, bot, live }: { m: Message; chat: ChatT; bot: Bot
             {m.limit ? <Button asChild size="sm" variant="outline"><Link to="/settings/plan">See plans</Link></Button> : <Button size="sm" variant="outline" onClick={() => retryMessage(chat.id, m.id)}><RotateCcw />Try again</Button>}
           </div>
         ) : <RichText text={m.content} className="text-base" />}
-        <FileChips files={m.files} label="Files made for you" className="mt-3" />
+        <FileChips files={m.files} show label="Files made for you" className="mt-3" />
         {m.made_bot && <Button asChild size="sm" variant="outline" className="mt-3"><Link to={`/bots/${encodeURIComponent(m.made_bot)}`}>Open the bot’s page</Link></Button>}
         {m.pending && !live && (m.answer ? (
           <p className="mt-3 flex items-center gap-2 text-muted-foreground">{m.answer === "approved" ? <Check className="size-4 text-success" aria-hidden="true" /> : <X className="size-4" aria-hidden="true" />}{m.answer === "approved" ? "You said yes" : "You said no"}{about && `: ${about}`}</p>

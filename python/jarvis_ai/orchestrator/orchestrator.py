@@ -53,7 +53,7 @@ from jarvis_ai.tools.context import (
     ToolCallLogStore,
     ToolContext,
 )
-from jarvis_ai.tools.file_tools import FILES_PROMPT
+from jarvis_ai.tools.file_tools import files_prompt
 from jarvis_ai.tools.registry import ToolRegistry, build_default_registry
 from jarvis_ai.user_settings.formatting import format_datetime_local, now_local_iso
 from jarvis_ai.user_settings.models import UserSettings
@@ -166,6 +166,7 @@ class Orchestrator:
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry(
             google=google is not None, web=web is not None, bots=bot_chat is not None, files=files is not None,
+            images=files is not None and files.images is not None,
             apps=apps.apps if apps is not None else (),
         )
         self._policy = policy or PolicyEngine()
@@ -311,7 +312,7 @@ class Orchestrator:
         if self._web is not None:
             sections.append(WEB_PROMPT)
         if self._files is not None and user_id:
-            sections.append(FILES_PROMPT)
+            sections.append(files_prompt(self._files))
         if self._browsers is not None and user_id and await self._browsers.enabled(user_id):
             sections.append(BROWSER_IN_CHAT)
         if self._skills is not None and user_id:

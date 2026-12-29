@@ -23,6 +23,7 @@ from jarvis_ai.bots import build_bots
 from jarvis_ai.builder import BotChat
 from jarvis_ai.builder.routes import router as builder_router
 from jarvis_ai.files import build_files
+from jarvis_ai.images import build_images
 from jarvis_ai.files.service import MAX_ATTACHED
 from jarvis_ai.files.routes import router as files_router
 from jarvis_ai.findings import findings_store
@@ -106,6 +107,7 @@ async def lifespan(app: FastAPI):
     browsers = build_browsers(settings, pool, billing)
     embedder = build_embedder(settings, meter)
     files = build_files(settings, pool, billing, embedder)
+    build_images(settings, billing, meter, files)
 
     if pool is not None:
         notes = NotesRepository(pool)

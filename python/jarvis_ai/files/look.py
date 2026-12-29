@@ -89,6 +89,13 @@ def check_image(data: bytes) -> None:
     _open(data).close()
 
 
+def size_of(data: bytes) -> tuple[int, int]:
+    """Width and height as the picture is shown. A phone may save one on its side."""
+    with _open(data) as image:
+        width, height = image.size
+        return (height, width) if image.getexif().get(0x0112, 1) >= 5 else (width, height)
+
+
 def shrink(data: bytes, mime: str) -> tuple[bytes, str]:
     """An image every provider accepts, no bigger than a model can use. GIFs become their first frame."""
     with _open(data) as image:
