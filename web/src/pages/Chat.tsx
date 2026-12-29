@@ -227,6 +227,7 @@ export default function Chat({ botId }: { botId: string }) {
                 {m.pending && (
                   <div className="card alert page" style={{ alignSelf: "flex-start", maxWidth: 520, padding: 22 }}>
                     <h3>{askTitle(m.pending)}</h3>
+                    {m.pending.reason && <p className="small" style={{ overflowWrap: "anywhere" }}><strong>Why I’m asking:</strong> {m.pending.reason}</p>}
                     {BOT_YES[m.pending.tool_name] ? (
                       <dl style={{ margin: "10px 0 16px", display: "grid", gap: 12 }}>
                         {argRows(m.pending.arguments ?? {}).map(([label, text]) => (

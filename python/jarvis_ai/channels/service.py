@@ -51,7 +51,7 @@ def _reply(result: dict) -> OutboundMessage:
         return OutboundMessage(text=text, files=result.get("files") or [])
     return OutboundMessage(
         text="I need your OK first.\n\n"
-        + describe_action(str(pending.get("tool_name") or ""), pending.get("arguments") or {}),
+        + describe_action(str(pending.get("tool_name") or ""), pending.get("arguments") or {}, str(pending.get("reason") or "")),
         buttons=[[
             Button(text="✅ Approve", callback_data=f"a:{action_id}"),
             Button(text="❌ Reject", callback_data=f"r:{action_id}"),

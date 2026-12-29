@@ -30,6 +30,7 @@ export default function TaskAsk({ ask, busy, act, onComputer = false }: {
   return (
     <section className="card alert page">
       <h2>{yourTurn ? "Your turn on the website" : askTitle(ask)}</h2>
+      {ask.reason && <p style={{ margin: "6px 0 0", overflowWrap: "anywhere" }}><strong>Why I’m asking:</strong> {ask.reason}</p>}
       {yourTurn
         ? <p style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{String(ask.arguments.bot_says || "Do your part on the page, then hand it back.")}</p>
         : <Draft ask={ask} edits={edits} onEdit={(e) => setDraft({ id: ask.action_id, edits: e })} />}

@@ -32,7 +32,7 @@ export type AuthMode = "signup" | "login";
 export type Conversation = { id: string; title: string; updatedAt: string };
 export type ChatMessage = {
   id: string; role: "user" | "assistant" | string; content: string; created_at?: string;
-  metadata?: { tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[]; words?: AskWords; editable?: string[]; files?: FileRef[]; reports?: ReportRef[] };
+  metadata?: { tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[]; words?: AskWords; editable?: string[]; reason?: string; files?: FileRef[]; reports?: ReportRef[] };
 };
 
 export type PendingAction = {
@@ -44,6 +44,8 @@ export type PendingAction = {
   words?: AskWords | null;
   /** The arguments whose text may be rewritten before saying yes. */
   editable?: string[];
+  /** Why this is asked although the bot may do it by itself. */
+  reason?: string;
 };
 /** Texts the user rewrote, by argument. */
 export type Edits = Record<string, string>;
@@ -515,9 +517,9 @@ export const HAND_OVER = "browser_hand_over";
 export const REPLY = "email_reply";
 
 /** These ask every time; the server refuses to change that. */
-/** Whether "stop asking" can be offered. An email with files always asks. */
-export const canAlwaysAllow = ({ tool_name, arguments: args }: Pick<PendingAction, "tool_name" | "arguments">): boolean =>
-  !(Array.isArray(args.files) && args.files.length) && !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", HAND_OVER, REPLY].includes(tool_name);
+/** Whether "stop asking" can be offered. An email with files always asks, and so does something that didn’t look like what was asked for. */
+export const canAlwaysAllow = ({ tool_name, arguments: args, reason }: Pick<PendingAction, "tool_name" | "arguments" | "reason">): boolean =>
+  !reason && !(Array.isArray(args.files) && args.files.length) && !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", HAND_OVER, REPLY].includes(tool_name);
 
 export const askTitle = (a: Pick<PendingAction, "tool_name" | "words">): string => a.words?.title ?? `${toolLabel(a.tool_name)}?`;
 
@@ -799,7 +801,7 @@ export type TaskItem = {
   tokens: number;
   cost_usd: number | null;
   steps: TaskStepItem[];
-  pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: AskWords | null; editable?: string[] } | null;
+  pending_action: { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: AskWords | null; editable?: string[]; reason?: string } | null;
   /** What the user added while it was going. read = the task has taken it in. */
   notes?: { text: string; at: string; read: boolean }[];
   /** Open-ended tasks only: what finished means, and why it stopped early. */

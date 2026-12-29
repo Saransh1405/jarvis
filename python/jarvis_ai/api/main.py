@@ -301,6 +301,7 @@ class PendingActionResponse(BaseModel):
     arguments: dict
     words: dict[str, str] | None = None  # how to ask, for tools of connected apps
     editable: list[str] = []  # the arguments whose text the user may rewrite
+    reason: str = ""  # why this is asked although the bot may do it by itself
 
 
 class ChatResponse(BaseModel):

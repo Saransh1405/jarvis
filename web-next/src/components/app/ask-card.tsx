@@ -1,4 +1,4 @@
-import { Ellipsis, Loader, Pencil, ShieldCheck, Undo2 } from "lucide-react";
+import { Ellipsis, Loader, Pencil, ShieldAlert, ShieldCheck, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -120,6 +120,7 @@ export function AskCard({ action, onYes, onNo, busy, botName = "Jarvis", classNa
   const stuck = busy || (!!edits && Object.values(edits).some((v) => !v.trim()));
   return (
     <div className={cn("overflow-hidden rounded-lg border bg-card shadow-sm", className)}>
+      {action.reason && <p className="flex gap-2.5 border-b px-5 py-3.5 sm:px-6"><ShieldAlert className="mt-0.5 size-4 shrink-0 text-attention" aria-hidden="true" /><span className="min-w-0 [overflow-wrap:anywhere]"><span className="font-medium">This may not be what you asked for.</span> <span className="text-muted-foreground">{action.reason}</span></span></p>}
       <div className="p-5 sm:p-6">{edits ? <AskEditor action={action} edits={edits} onEdit={setEdits} /> : <AskPreview action={action} />}</div>
       <div className="flex flex-wrap items-center gap-2 border-t bg-muted px-5 py-3 sm:px-6">
         <Button disabled={stuck} onClick={() => onYes(false, edits ?? {})}>{busy && <Loader className="animate-spin" />}{words.yes}</Button>

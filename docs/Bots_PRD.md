@@ -70,7 +70,7 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 | 3.4 | Login vault | Bots sign in without seeing the password | Encrypted entries tied to one website. Our code fills the field, and the AI only learns that it was filled. Hide the value from page views and logs. This replaces today's rule that bots never type passwords, so it needs a security review first | L | None |
 | 3.5 | Password managers | Import logins, or approve them from 1Password | Import a CSV in the browser first. Add 1Password later, through its official tools | M | None |
 | 3.6 | API key safe | Bots use a key without it appearing in chat | Same vault. A masked form saves the key, and only our server adds it to requests | S | None |
-| 3.7 | Second AI check | Risky actions get another look | Before an allowed action that changes something, a cheap model compares it with what the user asked. If unsure, it becomes "ask". It can tighten a rule but never loosen one | M | Low |
+| 3.7 | Second AI check | Risky actions get another look | **Built.** `python/jarvis_ai/orchestrator/second_look.py`: before a bot sends or changes something by itself, the small model compares it with the user's own words, the bot's job and the skill it follows, and never with what an email or page says. An objection is checked once more, because small models raise false ones. If it holds, or the check fails, the action becomes "ask" and the card says why (`pending_actions.reason`, migration 039). It covers emails, events, connected apps, reminders, notes and forgetting, in chats and tasks. It never loosens a rule | M | Low |
 
 **Saved cards:** we won't store card numbers. The user types them while in control of the browser, or uses a payment company's saved card.
 

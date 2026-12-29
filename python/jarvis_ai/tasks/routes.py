@@ -52,6 +52,7 @@ class TaskAsk(BaseModel):
     action_id: str
     tool_name: str
     arguments: dict[str, Any]
+    reason: str = ""  # why this is asked although the bot may do it by itself
 
     @computed_field  # how to ask, for tools of connected apps
     def words(self) -> dict[str, str] | None:

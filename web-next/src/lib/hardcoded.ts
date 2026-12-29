@@ -151,7 +151,7 @@ let tasks: TaskItem[] = [
     [step("Plan the work", "big", 2140), step("Read 23 emails, keep 6", "small", 1900, "done", "search_email"), step("Write the summary", "small", 1240), step("Book the follow-up", "none", 0, "waiting", "create_calendar_event")],
     {
       sources: ["23 emails from Nisha", "Your calendar for today", "Memory: Nisha runs the vendor contracts"],
-      pending_action: { action_id: "act-nisha", tool_name: "create_calendar_event", arguments: { title: "Follow-up with Nisha", start: at(1, 16), end: at(1, 16, 30), attendees: ["nisha@example.com"] } },
+      pending_action: { action_id: "act-nisha", tool_name: "create_calendar_event", arguments: { title: "Follow-up with Nisha", start: at(1, 16), end: at(1, 16, 30), attendees: ["nisha@example.com"] }, reason: "You asked me to sum up Nisha’s emails, but this also adds a meeting and invites her." },
     }),
   task("quote", "Ask Meera for the venue quote", "watching", ago(50 * MIN),
     [step("Plan the steps", "big", 1100), step("Send the email", "none", 0, "done", "send_email"), step("Wait for Meera’s reply", "none", 0, "waiting", "wait_for_reply")],

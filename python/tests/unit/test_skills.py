@@ -15,6 +15,7 @@ from jarvis_ai.skills import InMemorySkillsStore, SkillError, Skills
 from jarvis_ai.skills.models import next_run
 from jarvis_ai.tasks import TaskConflict
 from jarvis_ai.tools.registry import build_default_registry
+from tests.conftest import FITS
 
 UTC = timezone.utc
 
@@ -66,7 +67,7 @@ class SkillWorld(World):
 
 @pytest.mark.asyncio
 async def test_rules_decide_whether_to_ask() -> None:
-    w = SkillWorld(LLM(tool("save_note", content="milk"), tool("save_note", content="milk"), AgentTurn(text="Saved")))
+    w = SkillWorld(LLM(tool("save_note", content="milk"), tool("save_note", content="milk"), AgentTurn(text="Saved"), plan=FITS))
     bot = await w.bot()
     asked = await w.chat.chat("jot milk down", None, user_id="u", bot_id=bot)
     assert asked["pending_action"]["tool_name"] == "save_note"
@@ -106,7 +107,7 @@ async def test_ask_first_works_for_things_that_are_normally_free() -> None:
 
 @pytest.mark.asyncio
 async def test_always_allow_button() -> None:
-    w = SkillWorld(LLM(tool("save_note", content="a"), tool("save_note", content="b"), AgentTurn(text="Both saved")))
+    w = SkillWorld(LLM(tool("save_note", content="a"), tool("save_note", content="b"), AgentTurn(text="Both saved"), plan=FITS))
     asked = await w.chat.chat("jot down a and b", None, user_id="u")
     done = await w.chat.approve_action(asked["pending_action"]["action_id"], "u", always=True)
     assert done["message"] == "Both saved" and done["pending_action"] is None

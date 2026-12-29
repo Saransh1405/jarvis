@@ -22,13 +22,14 @@ class PendingActionsRepository:
         messages: list[dict[str, Any]],
         conversation_id: str | None = None,
         task_id: str | None = None,
+        reason: str = "",
     ) -> str:
         row = await self._pool.fetchrow(
             """
             INSERT INTO pending_actions (
-                user_id, conversation_id, tool_call_id, tool_name, arguments, messages, task_id
+                user_id, conversation_id, tool_call_id, tool_name, arguments, messages, task_id, reason
             )
-            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8)
             RETURNING id::text
             """,
             user_id,
@@ -38,6 +39,7 @@ class PendingActionsRepository:
             json.dumps(arguments),
             json.dumps(messages),
             task_id,
+            reason,
         )
         assert row is not None
         return str(row["id"])
@@ -46,7 +48,7 @@ class PendingActionsRepository:
         row = await self._pool.fetchrow(
             """
             SELECT id::text, user_id, conversation_id, tool_call_id, tool_name,
-                   arguments, messages, status, created_at, task_id
+                   arguments, messages, status, created_at, task_id, reason
             FROM pending_actions
             WHERE id = $1::uuid AND user_id = $2
             """,
@@ -94,7 +96,7 @@ class PendingActionsRepository:
         rows = await self._pool.fetch(
             """
             SELECT id::text, user_id, conversation_id, tool_call_id, tool_name,
-                   arguments, messages, status, created_at, task_id
+                   arguments, messages, status, created_at, task_id, reason
             FROM pending_actions
             WHERE user_id = $1 AND status = 'pending'
             ORDER BY created_at ASC
@@ -127,4 +129,5 @@ def _row_to_record(row: asyncpg.Record) -> PendingActionRecord:
         status=str(row["status"]),
         created_at=created_at,
         task_id=row["task_id"],
+        reason=row["reason"],
     )

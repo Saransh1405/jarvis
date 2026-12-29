@@ -1,7 +1,7 @@
 from typing import Any
 
 from jarvis_ai.policy.policy import Tier
-from jarvis_ai.tools.base import Tool
+from jarvis_ai.tools.base import NotPossible, Tool
 from jarvis_ai.tools.context import ToolContext
 
 
@@ -22,11 +22,7 @@ async def _run_forget_memory(args: dict[str, Any], ctx: ToolContext) -> str:
     if not query:
         return "Error: say which memory to forget."
 
-    finder = getattr(ctx.memory, "search_for_forget", None)
-    if finder is None:
-        matches = await ctx.memory.search(ctx.user_id, query, limit=5)
-    else:
-        matches = await finder(ctx.user_id, query, limit=5)
+    matches = await _matches(ctx, query)
     if not matches:
         return "I couldn't find a matching memory."
     forgotten: list[str] = []
@@ -35,6 +31,25 @@ async def _run_forget_memory(args: dict[str, Any], ctx: ToolContext) -> str:
         forgotten.append(match.content)
     lines = "\n".join(f"- {content}" for content in forgotten)
     return f"Forgot:\n{lines}"
+
+
+async def _matches(ctx: ToolContext, query: str) -> list[Any]:
+    finder = getattr(ctx.memory, "search_for_forget", None) or ctx.memory.search
+    return await finder(ctx.user_id, query, limit=5)
+
+
+async def _name_them(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """What would be deleted, for the user and for the second look."""
+    memory_id, query = str(args.get("memory_id") or "").strip(), str(args.get("query") or "").strip()
+    if not ctx.user_id or ctx.memory is None or not (memory_id or query):
+        return args
+    if memory_id:
+        found = [row] if (row := await ctx.memory.get(ctx.user_id, memory_id)) is not None else []
+    else:
+        found = await _matches(ctx, query)
+    if not found:
+        raise NotPossible("I couldn't find a matching memory.")
+    return {**args, "will_forget": "\n".join(row.content for row in found)}
 
 
 def forget_memory_tool() -> Tool:
@@ -59,4 +74,5 @@ def forget_memory_tool() -> Tool:
             },
         },
         async_run=_run_forget_memory,
+        prepare=_name_them,
     )
