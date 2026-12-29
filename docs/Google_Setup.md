@@ -43,8 +43,9 @@ Chat / task / morning brief ──► tool ──► GoogleService ──► Goo
 |---|---|---|
 | `list_calendar_events` | Read the main calendar | No |
 | `search_email`, `read_email` | Read Gmail | No |
+| `open_email_file` | Open a file in an email and keep it in Files. Needs file storage | No |
 | `create_calendar_event` | Add an event, invite people | Every time |
-| `send_email` | Send or reply | Every time |
+| `send_email` | Send or reply, with files if asked. A bot may be allowed to send by itself, but an email with files still asks | Every time |
 
 ## What to know
 

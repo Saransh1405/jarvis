@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { deleteFile, fetchFiles, fileSize, openFile, type FilesInfo, type StoredFile } from "@/lib/api";
 import { agoInline } from "@/lib/format";
 
-const madeBy = (f: StoredFile) => (f.made ? `Made by Jarvis${f.version > 1 ? `, version ${f.version}` : ""}, ` : "");
+const madeBy = (f: StoredFile) => (f.made ? `Made by Jarvis${f.version > 1 ? `, version ${f.version}` : ""}, ` : f.from_email ? "From an email, " : "");
 
-/** What you attached in chats and what Jarvis made, and the room it takes. Hidden when this server doesn't keep files. */
+/** What you attached in chats, what Jarvis made or opened in an email, and the room it takes. Hidden when this server doesn't keep files. */
 export function YourFiles() {
   const [data, setData] = useState<FilesInfo | null>(null);
   const [asking, setAsking] = useState("");
@@ -21,7 +21,7 @@ export function YourFiles() {
   return (
     <section className="mb-10">
       <div className="mb-3 flex items-baseline justify-between gap-4"><h2 className="text-lg font-semibold">Your files</h2><span className="tnum text-muted-foreground">{fileSize(data.used)} {data.space ? `of ${fileSize(data.space)}` : "used"}</span></div>
-      {data.files.length === 0 ? <p className="text-muted-foreground">Files you attach, and the ones Jarvis makes for you, are kept here.</p> : (
+      {data.files.length === 0 ? <p className="text-muted-foreground">Files you attach, and the ones Jarvis makes or opens in your email, are kept here.</p> : (
         <Rows>
           {data.files.map((f) => (
             <li key={f.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 pr-3 pl-4">

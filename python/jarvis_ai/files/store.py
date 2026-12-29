@@ -15,7 +15,7 @@ UNUSED_TIME = timedelta(hours=24)  # attached in the message box and never sent
 
 @dataclass(frozen=True)
 class Made:
-    """What to keep about a file Jarvis makes. content = what it was made from."""
+    """What to keep about a file Jarvis makes or takes from an email. content = what it was made from."""
 
     content: dict[str, Any]
     bot_id: str | None = None
@@ -78,7 +78,8 @@ class InMemoryFiles:
                 return None
             row = File(str(uuid4()), user_id, name, mime, size, 1, source, "waiting", _now())
             if made is not None:
-                before = [f.version for f in self.rows.values() if (f.user_id, f.source, f.bot_id, f.name) == (user_id, source, made.bot_id, name)]
+                before = [f.version for f in self.rows.values()
+                          if source == "made" and (f.user_id, f.source, f.bot_id, f.name) == (user_id, source, made.bot_id, name)]
                 row = replace(row, bot_id=made.bot_id, conversation_id=made.conversation_id, task_id=made.task_id, version=max(before, default=0) + 1)
                 self._content[row.id] = made.content
             self.rows[row.id] = row
@@ -97,8 +98,8 @@ class InMemoryFiles:
         return sorted(mine, key=lambda f: f.created_at, reverse=True)
 
     async def for_tasks(self, user_id: str, task_ids: list[str]) -> list[File]:
-        """Oldest first."""
-        return [f for f in reversed(await self.list(user_id)) if f.task_id in task_ids]
+        """What they made, oldest first."""
+        return [f for f in reversed(await self.list(user_id)) if f.task_id in task_ids and f.source == "made"]
 
     async def content(self, user_id: str, file_id: str) -> dict[str, Any] | None:
         return self._content.get(file_id) if await self.get(user_id, file_id) else None
@@ -114,6 +115,12 @@ class InMemoryFiles:
         for row in list(self.rows.values()):
             if row.id in ids and row.user_id == user_id and row.conversation_id is None:
                 self.rows[row.id] = replace(row, conversation_id=conversation_id, bot_id=bot_id)
+
+    async def used_in(self, file_id: str, conversation_id: str | None, task_id: str | None) -> File | None:
+        """It was opened again, in this chat or task."""
+        if file_id in self.rows:
+            self.rows[file_id] = replace(self.rows[file_id], conversation_id=conversation_id, task_id=task_id)
+        return self.rows.get(file_id)
 
     async def hide(self, user_id: str, file_id: str) -> bool:
         if await self.get(user_id, file_id) is None:
@@ -221,9 +228,9 @@ class FilesRepository:
         return [File(**dict(r)) for r in rows]
 
     async def for_tasks(self, user_id: str, task_ids: list[str]) -> list[File]:
-        """Oldest first."""
+        """What they made, oldest first."""
         rows = await self._pool.fetch(
-            f"SELECT {_COLUMNS} FROM files WHERE user_id = $1 AND task_id = ANY($2::text[]) AND status = 'ready' ORDER BY created_at",
+            f"SELECT {_COLUMNS} FROM files WHERE user_id = $1 AND task_id = ANY($2::text[]) AND source = 'made' AND status = 'ready' ORDER BY created_at",
             user_id, task_ids,
         )
         return [File(**dict(r)) for r in rows]
@@ -245,6 +252,12 @@ class FilesRepository:
             "UPDATE files SET conversation_id = $3, bot_id = $4 WHERE user_id = $1 AND id::text = ANY($2::text[]) AND conversation_id IS NULL",
             user_id, ids, conversation_id, bot_id,
         )
+
+    async def used_in(self, file_id: str, conversation_id: str | None, task_id: str | None) -> File | None:
+        """It was opened again, in this chat or task."""
+        return _row(await self._pool.fetchrow(
+            f"UPDATE files SET conversation_id = $2, task_id = $3 WHERE id = $1::uuid RETURNING {_COLUMNS}", file_id, conversation_id, task_id
+        ))
 
     async def hide(self, user_id: str, file_id: str) -> bool:
         done = await self._pool.execute(

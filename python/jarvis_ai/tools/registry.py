@@ -79,7 +79,7 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
     for tool in skill_tools():
         registry.register(tool)
     if google:
-        for tool in google_tools():
+        for tool in google_tools(files=files):
             registry.register(tool)
         if tasks:
             registry.register(wait_tool())

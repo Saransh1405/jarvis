@@ -43,7 +43,7 @@ export default function TaskAsk({ ask, busy, act, onComputer = false }: {
         {!!ask.editable?.length && (
           <button className="btn quiet" disabled={busy} onClick={() => setDraft(edits ? null : { id: ask.action_id, edits: startEdits(ask) })}>{edits ? "Undo my changes" : "Change the text"}</button>
         )}
-        {canAlwaysAllow(ask.tool_name) && (
+        {canAlwaysAllow(ask) && (
           <button className="btn quiet" disabled={busy || empty} onClick={() => act(() => approveAction(ask.action_id, true, edits ?? {}), "Approved. I won’t ask about this again.")}>
             Yes, and don’t ask again
           </button>

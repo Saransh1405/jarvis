@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
+from functools import partial
 from typing import Any
 
 from openai import RateLimitError
@@ -17,7 +18,7 @@ from jarvis_ai.actions.models import PendingActionRecord
 from jarvis_ai.apps.catalog import app_tool, title as app_title
 from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
 from jarvis_ai.browser import BROWSER_PROMPT
-from jarvis_ai.google import GOOGLE_PROMPT
+from jarvis_ai.google import google_prompt
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
 from jarvis_ai.llm.errors import explain_model_error
@@ -60,7 +61,7 @@ from jarvis_ai.tools.file_tools import FILES_PROMPT
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.dates import period_start
 from jarvis_ai.tools.registry import ToolRegistry
-from jarvis_ai.tools.outside import ours
+from jarvis_ai.tools.outside import ours, outside_text
 from jarvis_ai.user_settings.formatting import now_local_iso
 from jarvis_ai.web import WEB_PROMPT
 
@@ -112,6 +113,7 @@ _SOURCE_LABELS = {
     "create_calendar_event": "Your Google Calendar",
     "search_email": "Your Gmail",
     "read_email": "Your Gmail",
+    "open_email_file": "Your Gmail",
     "send_email": "Your Gmail",
     "wait_for_reply": "Your Gmail",
     "web_search": "The web",
@@ -533,13 +535,13 @@ class TaskRunner:
         args = step.arguments or {}
         if name in ctx.hidden:  # it was planned, and then the app was disconnected
             return None
-        decision = self._policy.evaluate(self._registry.get(name), name, task.user_id, ctx.rules)
+        decision = self._policy.evaluate(self._registry.get(name), name, task.user_id, ctx.rules, args)
         if decision == PolicyDecision.DENY:
             return StepOutcome("failed", f"I'm not allowed to {name.replace('_', ' ')}. You can change that in Bots.")
         if decision == PolicyDecision.NEEDS_CONFIRM:
             if self._pending is None:
                 return StepOutcome("failed", "This step needs your approval, but approvals are not set up.")
-            if app_tool(name) is not None and (tool := self._registry.get(name)) is not None and tool.prepare is not None:
+            if (name == "send_email" or app_tool(name) is not None) and (tool := self._registry.get(name)) is not None and tool.prepare is not None:
                 try:
                     args = await tool.prepare(args, ctx)
                 except NotPossible:
@@ -667,7 +669,7 @@ class TaskRunner:
         ]
         sections.extend(filter(None, [await self._about(task, ctx)]))
         if self._google is not None:
-            sections.append(GOOGLE_PROMPT)
+            sections.append(google_prompt(ctx.files is not None))
         if ctx.apps_prompt:
             sections.append(ctx.apps_prompt)
         if self._web is not None:
@@ -683,6 +685,9 @@ class TaskRunner:
             sections.extend(filter(None, [skills]))
         if done:
             sections.append(f"Done so far:\n{done}")
+        # Told in a model's own words, tables lose columns, so later steps see the file itself.
+        if ctx.files is not None and (opened := await ctx.files.opened_in(task.user_id, task.id, task.words)):
+            sections.append(f"Files from emails, opened earlier in this task. Take names and numbers from here:\n{outside_text(opened)}")
         return "\n\n".join(sections)
 
     def _step_instruction(self, task: Task, step: TaskStep) -> str:
@@ -770,6 +775,7 @@ class TaskRunner:
             google=self._google,
             web=self._web,
             files=self._files,
+            llm=partial(llm_for, self._model_keys, user_id, self._step_llm),
             billing=self._billing,
             skills=self._skills,
             findings=self._findings,

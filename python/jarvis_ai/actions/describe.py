@@ -10,7 +10,7 @@ def describe_action(tool_name: str, arguments: dict[str, Any]) -> str:
     for key, value in arguments.items():
         if key == "plan" or value in (None, "", []):  # the lines beside a plan say what is in it
             continue
-        text = ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
+        text = ", ".join(str(v["name"]) if isinstance(v, dict) and "name" in v else str(v) for v in value) if isinstance(value, list) else str(value)
         lines.append(f"{_words(key)}:\n{text}" if "\n" in text else f"{_words(key)}: {text}")
     return "\n".join(lines)
 

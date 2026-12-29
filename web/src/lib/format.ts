@@ -31,7 +31,7 @@ export function argRows(args: Record<string, unknown>): [string, string][] {
   return Object.entries(args)
     .filter(([k, v]) => k !== "ref" && k !== "plan" && v !== "" && v != null && !(Array.isArray(v) && v.length === 0))
     .map(([k, v]) => {
-      const text = Array.isArray(v) ? v.join(", ") : typeof v === "string" ? (ZONED_TIME.test(v) ? when(v) : v) : JSON.stringify(v);
+      const text = Array.isArray(v) ? v.map((x: unknown) => (x && typeof x === "object" && "name" in x ? String(x.name) : String(x))).join(", ") : typeof v === "string" ? (ZONED_TIME.test(v) ? when(v) : v) : JSON.stringify(v);
       const label = k.replace(/_/g, " ");
       return [label.charAt(0).toUpperCase() + label.slice(1), text];
     });

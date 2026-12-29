@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import math
+import re
 import time
 from typing import Any
 
@@ -32,11 +33,21 @@ LONG = (
     "It is long, so you only see what is in it and the parts that best match the question. Use search_file to look for more before you "
     "say that something isn’t there. Never count or add up from the parts you see: use add_up_sheet, which reads every row."
 )
+LONG_PDF = (
+    "It is long, so you only see the start and the parts that best match the question. Ask again with other words before you say "
+    "that something isn’t there, and never count or add up from these parts."
+)
+SCAN_CHARS = 60  # a page with less text than this is a picture of a page
+_PAGE = re.compile(r"\[Page \d+\]\s*")
 STORAGE_DOWN = "Files aren’t working right now. Try again in a minute."
 
 
 def size_words(size: int) -> str:
     return f"{size / 1000 / MB:g} GB" if size >= 1000 * MB else f"{size / MB:.1f} MB".replace(".0 ", " ")
+
+
+def _clean(name: str) -> str:
+    return " ".join("".join(c for c in name if c.isprintable()).split())[:MAX_NAME] or "File"
 
 
 def _is_long(parts: list[Part]) -> bool:
@@ -61,8 +72,8 @@ class Files:
     # ---------- adding ----------
 
     async def _add(self, user_id: str, name: str, mime: str, size: int, source: str, made: Made | None = None) -> File:
-        name = " ".join("".join(c for c in name if c.isprintable()).split())[:MAX_NAME] or "File"
-        if made is None and mime not in READABLE:
+        name = _clean(name)
+        if source != "made" and mime not in READABLE:
             raise FileError(f"I can’t read that kind of file yet. {NOT_READABLE}")
         if size < 1:
             raise FileError("That file is empty.")
@@ -101,11 +112,25 @@ class Files:
             logger.error("could not finish an upload: %s", exc)
             raise FileError(STORAGE_DOWN, 503) from None
 
-    async def save(self, user_id: str, name: str, data: bytes, source: str) -> File:
+    async def from_email(
+        self, user_id: str, name: str, data: bytes, *,
+        bot_id: str | None = None, conversation_id: str | None = None, task_id: str | None = None,
+    ) -> File:
+        """Keep a file that came with an email. Opening it again doesn't keep it twice."""
+        for row in await self._store.list(user_id):
+            if (row.source, row.bot_id, row.name, row.size) == ("email", bot_id, _clean(name), len(data)):
+                try:
+                    if await self.storage.read(row.id) == data:
+                        return await self._store.used_in(row.id, conversation_id, task_id) or row
+                except StorageError as exc:
+                    logger.warning("could not compare a file: %s", exc)
+        return await self.save(user_id, name, data, "email", Made({}, bot_id, conversation_id, task_id))
+
+    async def save(self, user_id: str, name: str, data: bytes, source: str, made: Made | None = None) -> File:
         """Keep a file that is already here, such as one from Telegram."""
         if is_old_office(data):
             raise FileError(OLD_OFFICE)
-        row = await self._add(user_id, name, kind_of(data, name) or "", len(data), source)
+        row = await self._add(user_id, name, kind_of(data, name) or "", len(data), source, made)
         try:
             async with self._looking:
                 await self.storage.write(row.id, row.name, row.mime, data)
@@ -215,6 +240,57 @@ class Files:
             return OpenFile(row.name, PDF, data)
         text = (await read_pdf(data, TEXT_CHARS))["text"]
         return OpenFile(row.name, PDF, text=text or "(No text was found. It may be a scan, which this model can’t read.)")
+
+    async def tell(self, row: File, question: str, *, pdfs: bool) -> OpenFile:
+        """What a file says about something, as text a tool can return. A picture or a scan has none, so it comes as data."""
+        try:
+            async with self._looking:
+                if row.mime in OFFICE:
+                    return await self._open_office(row, question)
+                if row.mime != PDF:
+                    return await self._open(row, pdfs, SENT_BYTES)
+                text = (await read_pdf(await self.storage.read(row.id), TEXT_CHARS))["text"]
+                if len(_PAGE.sub("", text)) < SCAN_CHARS * row.pages:
+                    return await self._open(row, pdfs, SENT_BYTES)
+        except StorageError as exc:
+            logger.error("could not read a file: %s", exc)
+            raise FileError(STORAGE_DOWN, 503) from None
+        if len(text) <= WHOLE_CHARS:
+            return OpenFile(row.name, PDF, text=text)
+        pieces = [text[at : at + PAGE_CHARS] for at in range(0, len(text), PAGE_CHARS)]
+        parts = [Part(n, "", piece) for n, piece in enumerate(pieces, 1)]
+        best = (await asyncio.to_thread(by_words, question, parts))[:12]
+        return OpenFile(row.name, PDF, text=written(fill([1, *best, 2, 3], parts, WHOLE_CHARS)), note=LONG_PDF)
+
+    async def opened_in(self, user_id: str, task_id: str, question: str) -> str:
+        """The words of the files a task opened in emails, for its later steps. Pictures have none."""
+        rows = [f for f in await self._store.list(user_id) if f.task_id == task_id and f.source == "email" and f.mime not in IMAGES]
+        told, room = [], WHOLE_CHARS
+        for row in rows[:MAX_ATTACHED]:
+            try:
+                file = await self.tell(row, question, pdfs=True)
+            except FileError as exc:
+                logger.warning("could not open file %s for a step: %s", row.id, exc)
+                continue
+            if file.text and len(file.text) <= room:
+                room -= len(file.text)
+                told.append(f"“{row.name}”:\n{file.text}" + (f"\n({file.note})" if file.note else ""))
+        return "\n\n".join(told)
+
+    async def to_send(self, user_id: str, bot_id: str | None, names: list[str], *, conversation_id: str | None, task_id: str | None) -> list[File]:
+        """The files with these names, to send to someone. The name must be the whole name, so that no other file goes out.
+        Of several, one from this chat or task comes first, then the newest. Raises LookupError, worded for the model."""
+        mine = [f for f in await self._store.list(user_id) if f.bot_id == bot_id]
+        here = [f for f in mine if (conversation_id and f.conversation_id == conversation_id) or (task_id and f.task_id == task_id)]
+        found: dict[str, File] = {}
+        for name in names:
+            wanted = name.strip().casefold()
+            row = next((f for f in [*here, *mine] if f.name.casefold() == wanted), None)
+            if row is None:
+                known = ", ".join(f"“{n}”" for n in list(dict.fromkeys(f.name for f in [*here, *mine]))[:20])
+                raise LookupError(f"there is no file called “{name}”. {f'There are: {known}.' if known else 'There are no files yet.'}")
+            found[row.id] = row
+        return list(found.values())
 
     # ---------- Office files ----------
 

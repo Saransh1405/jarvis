@@ -28,6 +28,7 @@ class FileOut(BaseModel):
     created_at: datetime
     conversation_id: str | None = None
     made: bool = False  # by Jarvis
+    from_email: bool = False
     version: int = 1
 
 
@@ -74,7 +75,7 @@ async def list_files(request: Request, x_user_id: str | None = Header(default=No
 def _out(row) -> FileOut:
     return FileOut(
         id=row.id, name=row.name, mime=row.mime, size=row.size, pages=row.pages, created_at=row.created_at,
-        conversation_id=row.conversation_id, made=row.source == "made", version=row.version,
+        conversation_id=row.conversation_id, made=row.source == "made", from_email=row.source == "email", version=row.version,
     )
 
 

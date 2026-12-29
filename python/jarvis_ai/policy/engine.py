@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.policy import Tier
@@ -22,6 +22,7 @@ class PolicyEngine:
     - unknown tool: deny
     - confirm-tier tools require a user_id (no anonymous writes)
     - the user's own rule for the bot (allow, ask, never) comes before the tier
+    - a tool can still ask for some arguments when the rule is allow (Tool.always_ask), such as files in an email
     """
 
     def evaluate(
@@ -30,6 +31,7 @@ class PolicyEngine:
         tool_name: str,
         user_id: str | None = None,
         rules: dict[str, str] | None = None,
+        arguments: dict[str, Any] | None = None,
     ) -> PolicyDecision:
         if tool is None:
             return PolicyDecision.DENY
@@ -38,7 +40,8 @@ class PolicyEngine:
         if picked == NEVER:
             return PolicyDecision.DENY
         if picked == ALLOW and user_id:
-            return PolicyDecision.ALLOW
+            must_ask = tool.always_ask is not None and tool.always_ask(arguments or {})
+            return PolicyDecision.NEEDS_CONFIRM if must_ask else PolicyDecision.ALLOW
         if picked == ASK and user_id:
             return PolicyDecision.NEEDS_CONFIRM
 

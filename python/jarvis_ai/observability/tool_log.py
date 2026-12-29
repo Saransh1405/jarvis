@@ -26,6 +26,7 @@ _PRIVATE_RESULTS = {
     "create_calendar_event",
     "search_email",
     "read_email",
+    "open_email_file",
     "browser_open",
     "browser_look",
     "browser_click",

@@ -31,7 +31,7 @@ from jarvis_ai.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MAX_TURNS = 5
+DEFAULT_MAX_TURNS = 8  # find an email, read it, open its file, make a sheet, correct it, send it
 
 
 @dataclass
@@ -229,7 +229,7 @@ async def _agent_loop(
                 decision = (
                     PolicyDecision.ALLOW
                     if skip_policy
-                    else policy.evaluate(tool, call.name, ctx.user_id, ctx.rules)
+                    else policy.evaluate(tool, call.name, ctx.user_id, ctx.rules, call.arguments)
                 )
 
                 if decision == PolicyDecision.DENY:

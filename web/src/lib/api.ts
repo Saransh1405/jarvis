@@ -209,7 +209,7 @@ export const updateSettings = (patch: UserSettingsPatch) =>
 
 /** What a message keeps about a file it came with. */
 export type FileRef = { id: string; name: string; mime: string };
-export type StoredFile = FileRef & { size: number; pages: number; created_at: string; conversation_id: string | null; /** By Jarvis, not attached. */ made: boolean; version: number };
+export type StoredFile = FileRef & { size: number; pages: number; created_at: string; conversation_id: string | null; /** By Jarvis, not attached. */ made: boolean; /** Jarvis opened it in an email. */ from_email?: boolean; version: number };
 /** on = this server keeps files. Sizes are in bytes; space null = no limit. */
 export type FilesInfo = { on: boolean; largest: number; space: number | null; used: number; files: StoredFile[] };
 
@@ -400,7 +400,9 @@ export const HAND_OVER = "browser_hand_over";
 export const REPLY = "email_reply";
 
 /** These ask every time; the server refuses to change that. */
-export const canAlwaysAllow = (toolName: string): boolean => !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", HAND_OVER, REPLY].includes(toolName);
+/** Whether "stop asking" can be offered. An email with files always asks. */
+export const canAlwaysAllow = ({ tool_name, arguments: args }: Pick<PendingAction, "tool_name" | "arguments">): boolean =>
+  !(Array.isArray(args.files) && args.files.length) && !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", HAND_OVER, REPLY].includes(tool_name);
 
 export const askTitle = (a: Pick<PendingAction, "tool_name" | "words">): string => a.words?.title ?? `${toolLabel(a.tool_name)}?`;
 

@@ -110,7 +110,7 @@ class EmailSource:
             raise TriggerError(str(exc)) from exc
         lines = [f"{name}: {mail[name.lower()]}" for name in ("From", "To", "Subject", "Date")]
         if mail["attachments"]:
-            lines.append(f"Attachments, which you can’t open: {', '.join(mail['attachments'])}")
+            lines.append(f"Attachments: {', '.join(mail['attachments'])}")
         body = (mail["body"] or "(no text)") + ("\n(The rest is cut off.)" if mail["cut"] else "")
         return Event(
             title=" ".join(mail["subject"].split()) or "(no subject)",
