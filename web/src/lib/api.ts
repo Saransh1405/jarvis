@@ -175,7 +175,7 @@ async function renewSignIn(): Promise<void> {
     const { iat } = JSON.parse(atob(old.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { iat: number };
     if (Date.now() - iat * 1000 < RENEW_AFTER) return;
     triedAt = Date.now();
-    const res = await callApi("/api/v1/auth/renew", { method: "POST", headers: headers() });
+    const res = await callApi("/api/v1/auth/renew", { method: "POST", headers: headers(true) });
     const data = (await parse(res)) as { access_token?: string } | null;
     // Signing out or in while this ran wins.
     if (res.ok && data?.access_token && getToken() === old) setToken(data.access_token);
