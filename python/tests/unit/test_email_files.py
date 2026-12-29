@@ -99,6 +99,10 @@ async def test_open_a_pdf(google, fake, files) -> None:  # noqa: F811
     fake.attached = [("Invoice.pdf", pdf(words=INVOICE.replace("4500", "9900")))]  # the same name and size, other contents
     assert "9900" in await open_it(ctx)
     assert len((await files.overview(USER))["files"]) == 2
+    assert "other files" not in out
+    fake.attached.append(("Privacy.pdf", pdf(words="Private")))
+    out = await open_it(ctx)
+    assert "never describe one you haven’t opened" in out and "Other files in the email: Privacy.pdf" in out
 
 
 @pytest.mark.asyncio
