@@ -28,9 +28,10 @@ from jarvis_ai.observability.tool_log import log_agent_tools_summary
 from jarvis_ai.observability.usage_meter import UsageMeter
 from jarvis_ai.llm.agent_types import ToolCall
 from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider, ModelKeyError
-from jarvis_ai.llm.errors import explain_model_error
+from jarvis_ai.llm.errors import BUSY, explain_model_error
 from jarvis_ai.llm.files import files_open
 from jarvis_ai.llm.factory import create_llm_provider
+from jarvis_ai.llm.patience import is_busy
 from jarvis_ai.llm.usage import bind_usage, usage_scope
 from jarvis_ai.model_keys import llm_for
 from jarvis_ai.orchestrator.agent_loop import (
@@ -666,6 +667,8 @@ class Orchestrator:
         explained = explain_model_error(exc, llm)
         if explained is not None:
             return {"error": explained, "status_code": 400}
+        if is_busy(exc):
+            return {"error": BUSY, "status_code": 503}
 
         try:
             from anthropic import APIError as AnthropicAPIError

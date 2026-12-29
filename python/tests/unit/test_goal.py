@@ -11,7 +11,7 @@ from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.bots import Bot
 from jarvis_ai.findings import InMemoryFindings
 from jarvis_ai.llm.agent_types import AgentTurn, ToolCall
-from jarvis_ai.llm.patience import patiently
+from jarvis_ai.llm.patience import CHAT_WAITS, patiently
 from jarvis_ai.llm.stub import StubLLMProvider
 from jarvis_ai.llm.usage import TokenUsage
 from jarvis_ai.notes.memory import InMemoryNotesStore
@@ -300,6 +300,47 @@ async def test_waits_when_the_model_is_busy_but_not_when_credit_is_gone() -> Non
     with pytest.raises(openai.RateLimitError):
         await patiently(broke, sleep)
     assert len(waited) == 2
+
+
+def _down() -> openai.InternalServerError:
+    return openai.InternalServerError("Error code: 503", response=httpx.Response(503, request=httpx.Request("POST", "https://x")), body=None)
+
+
+@pytest.mark.asyncio
+async def test_waits_when_the_provider_is_down() -> None:
+    waited = []
+
+    async def sleep(seconds):
+        waited.append(seconds)
+
+    async def down():
+        raise _down()
+
+    with pytest.raises(openai.InternalServerError):
+        await patiently(down, sleep)
+    assert waited == [15, 30, 45]
+
+    # Every call of one chat answer shares the same few short waits.
+    waited.clear()
+    waits = iter(CHAT_WAITS)
+    for _ in range(2):
+        with pytest.raises(openai.InternalServerError):
+            await patiently(down, sleep, waits)
+    assert waited == list(CHAT_WAITS)
+
+    async def next_minute():
+        raise _busy("Please retry in 47.14s.")
+
+    with pytest.raises(openai.RateLimitError):  # too long for someone watching
+        await patiently(next_minute, sleep, iter(CHAT_WAITS))
+    assert waited == list(CHAT_WAITS)
+
+    async def slow():
+        raise openai.APITimeoutError(httpx.Request("POST", "https://x"))
+
+    with pytest.raises(openai.APITimeoutError):
+        await patiently(slow, sleep)
+    assert waited == list(CHAT_WAITS)
 
 
 def test_plans_names_and_links() -> None:

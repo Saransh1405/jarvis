@@ -5,6 +5,8 @@ import openai
 
 from jarvis_ai.llm.base import LLMProvider, ModelKeyError
 
+BUSY = "The AI model isn’t answering right now, probably because it’s busy. Wait a minute, then send your message again."
+
 _NAMES = {"openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Gemini", "openrouter": "OpenRouter"}
 
 

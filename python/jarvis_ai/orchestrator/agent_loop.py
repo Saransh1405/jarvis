@@ -8,6 +8,7 @@ from typing import Any
 
 from jarvis_ai.llm.agent_types import CUT_OFF, AgentTurn, ToolCall
 from jarvis_ai.llm.base import LLMProvider
+from jarvis_ai.llm import patience
 from jarvis_ai.llm.messages import append_assistant_turn, append_tool_results, initial_messages
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
@@ -201,8 +202,11 @@ async def _agent_loop(
     hidden = turned_off | ctx.hidden
     override = policy_override or set()
 
+    waits = iter(patience.CHAT_WAITS)
     for _ in range(max_turns + bool(ctx.apps_to_open)):  # one more, since opening an app takes a turn
-        turn: AgentTurn = await llm.agent_turn(messages, registry.schemas_for_llm(hidden | waiting(ctx, messages)))
+        schemas = registry.schemas_for_llm(hidden | waiting(ctx, messages))
+        # Only the model is asked again. Tools that already ran don't run twice.
+        turn: AgentTurn = await patience.patiently(lambda: llm.agent_turn(messages, schemas), chat_waits=waits)
 
         if turn.wants_tools:
             append_assistant_turn(messages, turn)
