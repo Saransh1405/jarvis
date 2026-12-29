@@ -106,6 +106,9 @@ def _memory_search_terms(user_message: str) -> list[str]:
     return terms
 
 
+_ACTION_ID = re.compile(r"\(action `([0-9a-f-]{36})`\)")  # as _needs_confirm_message writes it
+
+
 class ConversationsStore(Protocol):
     async def create_conversation(self, user_id: str) -> str: ...
 
@@ -912,7 +915,7 @@ class Orchestrator:
         if conv is None:
             return None
         rows = await self._conversations.list_messages(user_id, conversation_id, limit=limit)
-        return [
+        out = [
             {
                 "id": m.id,
                 "role": m.role,
@@ -922,3 +925,18 @@ class Orchestrator:
             }
             for m in rows
         ]
+        if out:
+            out[-1]["metadata"] = await self._as_asked(user_id, out[-1])
+        return out
+
+    async def _as_asked(self, user_id: str, message: dict) -> dict:
+        """A question still open shows what a yes will do: the exact files, not the names the model wrote."""
+        metadata = message["metadata"] or {}
+        calls = metadata.get("tool_calls")
+        found = _ACTION_ID.search(message["content"] or "") if calls else None
+        if found is None or self._pending_actions is None:
+            return metadata
+        record = await self._pending_actions.get_for_user(found[1], user_id)
+        if record is None or record.tool_call_id != calls[0].get("id"):
+            return metadata
+        return {**metadata, "tool_calls": tool_calls_metadata_for_pending(record.tool_call_id, record.tool_name, record.arguments)}
