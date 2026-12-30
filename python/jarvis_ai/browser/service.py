@@ -26,8 +26,8 @@ from jarvis_ai.vault.store import Item
 
 logger = logging.getLogger(__name__)
 
-SESSION_SECONDS = 15 * 60  # the shortest limit of any Steel plan, which refuses longer ones; a task can open another
-IDLE_SECONDS = 10 * 60  # how long it stays open while waiting for the user's OK
+SESSION_SECONDS = 5 * 60  # one session at most, chosen by the owner; Steel refuses ones longer than its plan allows. A task can open another
+IDLE_SECONDS = SESSION_SECONDS  # it waits for the user's OK until the session ends
 MIN_SECONDS = 60
 VIEW_CHARS = 6000
 MAX_FRAMES = 6

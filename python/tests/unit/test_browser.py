@@ -309,13 +309,13 @@ async def test_hours_run_out() -> None:
     row = await store.reserve("u", "t1", now, now + timedelta(minutes=20))
     with pytest.raises(BrowserError, match="busy"):
         await w.browsers._begin(work)
-    # Four hours 50 used: the next one may only last what is left, so the cap holds even if we crash.
+    # Four hours 57 used: the next one may only last what is left, so the cap holds even if we crash.
     start = w.billing.month_start()
-    store.rows[row.id] = replace(row, started_at=start, ends_by=start + timedelta(minutes=290), ended_at=start + timedelta(minutes=290))
-    if start + timedelta(minutes=290) > now:
+    store.rows[row.id] = replace(row, started_at=start, ends_by=start + timedelta(minutes=297), ended_at=start + timedelta(minutes=297))
+    if start + timedelta(minutes=297) > now:
         pytest.skip("first hours of the month")
     await w.browsers._begin(work)
-    assert 590 <= w.browsers._provider.started[-1] <= 600
+    assert 170 <= w.browsers._provider.started[-1] <= 180
     await w.browsers.close("t9")
     store.rows[row.id] = replace(store.rows[row.id], ends_by=start + timedelta(hours=5), ended_at=start + timedelta(hours=5))
     with pytest.raises(BrowserError, match="all 5 browser hours"):
@@ -389,7 +389,7 @@ async def test_steel_profiles_never_lock_the_user_out(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_a_session_longer_than_the_steel_plan_says_the_limit_in_the_log(caplog) -> None:
-    assert IDLE_SECONDS < SESSION_SECONDS <= 15 * 60
+    assert IDLE_SECONDS <= SESSION_SECONDS <= 15 * 60
     refused = httpx.MockTransport(lambda _r: httpx.Response(400, json={"code": "session_timeout_exceeded", "message": "At most 5 minutes"}))
     with pytest.raises(BrowserError, match="couldn’t start"):
         await SteelProvider("k", transport=refused).start(600, 60)
