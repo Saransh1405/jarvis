@@ -20,6 +20,7 @@ from jarvis_ai.billing.store import Subscription
 from jarvis_ai.browser import Browsers, InMemoryBrowserStore, Work
 from jarvis_ai.browser.guard import check_address, looks_like_card, needs_ok
 from jarvis_ai.browser.providers import BrowserError, LocalProvider, Remote, SteelProvider
+from jarvis_ai.browser.service import IDLE_SECONDS, SESSION_SECONDS
 from jarvis_ai.jobs.memory import InMemoryJobQueue
 from jarvis_ai.jobs.worker import TaskLane, run_once
 from jarvis_ai.llm.agent_types import AgentTurn
@@ -308,13 +309,13 @@ async def test_hours_run_out() -> None:
     row = await store.reserve("u", "t1", now, now + timedelta(minutes=20))
     with pytest.raises(BrowserError, match="busy"):
         await w.browsers._begin(work)
-    # Four hours 50 used: the next one may only last what is left, so the cap holds even if we crash.
+    # Four hours 57 used: the next one may only last what is left, so the cap holds even if we crash.
     start = w.billing.month_start()
-    store.rows[row.id] = replace(row, started_at=start, ends_by=start + timedelta(minutes=290), ended_at=start + timedelta(minutes=290))
-    if start + timedelta(minutes=290) > now:
+    store.rows[row.id] = replace(row, started_at=start, ends_by=start + timedelta(minutes=297), ended_at=start + timedelta(minutes=297))
+    if start + timedelta(minutes=297) > now:
         pytest.skip("first hours of the month")
     await w.browsers._begin(work)
-    assert 590 <= w.browsers._provider.started[-1] <= 600
+    assert 170 <= w.browsers._provider.started[-1] <= 180
     await w.browsers.close("t9")
     store.rows[row.id] = replace(store.rows[row.id], ends_by=start + timedelta(hours=5), ended_at=start + timedelta(hours=5))
     with pytest.raises(BrowserError, match="all 5 browser hours"):
@@ -384,6 +385,15 @@ async def test_steel_profiles_never_lock_the_user_out(monkeypatch) -> None:
 
         remote = await SteelProvider("k", transport=httpx.MockTransport(answer)).start(600, 60, "old")
         assert seen == ["old"] * tries + [None] and remote.profile_id == "new"
+
+
+@pytest.mark.asyncio
+async def test_a_session_longer_than_the_steel_plan_says_the_limit_in_the_log(caplog) -> None:
+    assert IDLE_SECONDS <= SESSION_SECONDS <= 15 * 60
+    refused = httpx.MockTransport(lambda _r: httpx.Response(400, json={"code": "session_timeout_exceeded", "message": "At most 5 minutes"}))
+    with pytest.raises(BrowserError, match="couldn’t start"):
+        await SteelProvider("k", transport=refused).start(600, 60)
+    assert "session_timeout_exceeded At most 5 minutes" in caplog.text
 
 
 # ---------- taking control ----------
