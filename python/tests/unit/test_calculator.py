@@ -1,6 +1,6 @@
 import pytest
 
-from jarvis_ai.tools.calculator import CalculatorError, evaluate_expression
+from jarvis_ai.tools.calculator import CalculatorError, evaluate_expression, calculator_tool
 
 
 @pytest.mark.parametrize(
@@ -29,3 +29,11 @@ def test_evaluate_rejects_unsafe_syntax() -> None:
 
     with pytest.raises(CalculatorError):
         evaluate_expression("abs(-1)")
+
+
+def test_asks_for_the_basis_before_the_sum() -> None:
+    """A model that writes the sum first puts in a discount and only then sees that it doesn't apply."""
+    tool = calculator_tool()
+    assert list(tool.parameters["properties"]) == ["basis", "expression"]
+    assert "basis" in tool.parameters["required"]
+    assert tool.run({"expression": "2+2"}, None) == "4"  # a sum the user typed runs without a model
