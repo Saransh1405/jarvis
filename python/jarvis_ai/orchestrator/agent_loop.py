@@ -257,7 +257,8 @@ async def _agent_loop(
 
                 if decision == PolicyDecision.ALLOW and needs_look(tool):
                     checker = await ctx.llm() if ctx.llm is not None else llm
-                    reason = await second_look(checker, tool, arguments, ctx, messages)
+                    earlier = [said for before, said in zip(turn.tool_calls, results) if before.name == call.name]
+                    reason = await second_look(checker, tool, arguments, ctx, messages, earlier=earlier)
                     if reason:
                         decision = PolicyDecision.NEEDS_CONFIRM
 
