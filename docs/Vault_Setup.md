@@ -4,7 +4,7 @@ Users save these on the **Logins** page. Bots use them and never see them.
 
 ## Turn it on
 
-It needs `VAULT_ENCRYPTION_KEY`. The live server makes its own the next time `deploy.sh` deploys or restarts, if it has none. Elsewhere:
+It needs `VAULT_ENCRYPTION_KEY`. The live server makes its own the next time `deploy.sh` deploys or restarts, if it has none. The deploy that first brings in this version still runs the old script, so the key comes with the one after it. Until then the Logins page says that saving logins isn't set up. Elsewhere:
 
 ```bash
 openssl rand -base64 32 | tr '+/' '-_'
