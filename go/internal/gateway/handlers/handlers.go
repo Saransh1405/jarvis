@@ -212,6 +212,21 @@ func RegisterRoutes(
 		api.DELETE("/browser/logins", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/browser/logins")
 		})
+		api.GET("/vault", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/vault")
+		})
+		api.POST("/vault", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/vault")
+		})
+		api.POST("/vault/import", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/vault/import")
+		})
+		api.POST("/vault/delete", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/vault/delete")
+		})
+		api.PUT("/vault/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/vault/"+url.PathEscape(c.Param("id")))
+		})
 		api.GET("/findings", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/findings")
 		})

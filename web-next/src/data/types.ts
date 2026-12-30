@@ -67,12 +67,12 @@ export type Settings = {
 };
 
 /** Each of these is one answer from the gateway, loaded when a screen needs it. */
-export type Resource = "settings" | "bots" | "tasks" | "routines" | "chats" | "memories" | "reminders" | "notices" | "connections" | "models" | "billing" | "usage" | "browser" | "suggestions" | "files" | "reports";
+export type Resource = "settings" | "bots" | "tasks" | "routines" | "chats" | "memories" | "reminders" | "notices" | "connections" | "models" | "billing" | "usage" | "browser" | "suggestions" | "files" | "reports" | "vault";
 export type Load = { ready: boolean; error: string };
 
 export type State = {
   loads: Partial<Record<Resource, Load>>;
   settings: Settings; flags: Record<string, unknown>; bots: Bot[]; tasks: Task[]; routines: Routine[]; chats: Chat[]; memories: Memory[];
   findings: Record<string, api.Finding[]>; reminders: Reminder[]; notices: Notice[]; notices_seen: string; connections: Connection[];
-  suggestions: Suggestion[]; models: api.ModelKeys; billing: api.Billing | null; usage: api.UsageSummary | null; browser: api.BrowserStatus | null; library: Library | null; reports: ReportHead[];
+  suggestions: Suggestion[]; models: api.ModelKeys; billing: api.Billing | null; usage: api.UsageSummary | null; browser: api.BrowserStatus | null; library: Library | null; reports: ReportHead[]; vault: api.VaultList | null;
 };

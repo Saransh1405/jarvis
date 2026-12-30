@@ -1,4 +1,4 @@
-import { Blocks, Bot, BrainCircuit, ChartLine, ChartNoAxesColumn, FileText, Globe, House, ListChecks, MessageSquare, Repeat, Settings, type LucideIcon } from "lucide-react";
+import { Blocks, Bot, BrainCircuit, ChartLine, ChartNoAxesColumn, FileText, Globe, House, KeyRound, ListChecks, MessageSquare, Repeat, Settings, type LucideIcon } from "lucide-react";
 
 export type NavItem = { to: string; label: string; icon: LucideIcon; key: string; about: string };
 /** What people do every day. */
@@ -15,6 +15,7 @@ export const LIBRARY: NavItem[] = [
   { to: "/files", label: "Files", icon: FileText, key: "f", about: "What you attached and what Jarvis made" },
   { to: "/reports", label: "Reports", icon: ChartLine, key: "p", about: "Pages with charts that your bots keep up to date" },
   { to: "/browser", label: "Browser", icon: Globe, key: "w", about: "Watch or take over the bots’ browser" },
+  { to: "/logins", label: "Logins", icon: KeyRound, key: "l", about: "Passwords and API keys your bots can use without seeing them" },
   { to: "/apps", label: "Apps", icon: Blocks, key: "a", about: "Google, GitHub, Telegram and other connections" },
 ];
 export const ACCOUNT: NavItem[] = [

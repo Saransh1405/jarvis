@@ -113,7 +113,7 @@ NOT_OPENED = (
     "You have not opened any website yet, so nothing there has been read, filled in or sent. If this step needs the "
     "website, do it now, starting with browser_open. If it doesn't, give your answer again without claiming otherwise."
 )
-BROWSER_TOOLS = ("browser_open", "browser_look", "browser_click", "browser_fill", "browser_submit", "browser_hand_over")
+BROWSER_TOOLS = ("browser_open", "browser_look", "browser_click", "browser_fill", "browser_submit", "browser_hand_over", "browser_sign_in")
 FILE_TOOLS = ("create_document", "create_spreadsheet", "create_presentation", "create_image", "create_video", "open_made_file", "search_file", "add_up_sheet")
 FILES_LABEL = "Your files"
 REPORTS_LABEL = "Your reports"
@@ -139,6 +139,7 @@ _SOURCE_LABELS = {
     **dict.fromkeys(FILE_TOOLS, FILES_LABEL),
     **dict.fromkeys(("save_report", "add_to_report", "open_report"), REPORTS_LABEL),
     **dict.fromkeys(BROWSER_TOOLS, "Its browser"),
+    **dict.fromkeys(("api_get", "api_send"), "Services you gave an API key for"),
 }
 _CUT_OFF = "Error: this was interrupted, so it may or may not have happened. Check before doing it again."
 _INTERRUPTED = (
@@ -244,6 +245,7 @@ class TaskRunner:
         browsers=None,
         files=None,
         reports=None,
+        vault=None,
         max_turns: int = DEFAULT_MAX_TURNS,
         usd_inr: float = 88,
     ) -> None:
@@ -270,6 +272,7 @@ class TaskRunner:
         self._browsers = browsers
         self._files = files
         self._reports = reports
+        self._vault = vault
         self._max_turns = max_turns
         self._goals = GoalRun(self, Decimal(str(usd_inr)))
 
@@ -730,6 +733,8 @@ class TaskRunner:
             sections.append(BROWSER_PROMPT)
         elif self._browsers is not None:
             sections.append(NO_BROWSER)
+        if ctx.vault_prompt:
+            sections.append(ctx.vault_prompt)
         if self._skills is not None and task.skill_id is None:
             skills = await self._skills.prompt(task.user_id, bot.scope)
             sections.extend(filter(None, [skills]))
@@ -813,6 +818,7 @@ class TaskRunner:
             except Exception:
                 logger.warning("could not load settings for task user %s", user_id)
         mine = await self._apps.for_bot(user_id, bot.rules) if self._apps is not None else None
+        saved = await self._vault.for_bot(user_id, bot.scope, browser=browser is not None) if self._vault is not None else None
         return ToolContext(
             user_id=user_id,
             timezone=timezone_name,
@@ -834,8 +840,10 @@ class TaskRunner:
             bot_scope=bot.scope,
             rules=bot.rules,
             job=bot.job,
-            hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task) | (mine.hidden if mine else frozenset()),
+            hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task) | (mine.hidden if mine else frozenset()) | (saved.hidden if saved else frozenset()),
             browser=browser,
+            vault=self._vault,
+            vault_prompt=saved.prompt if saved else "",
             task_id=task.id,
             task_text=task.words,
             task_asked=task.asked,

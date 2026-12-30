@@ -17,7 +17,7 @@ BROWSER_PROMPT = (
     "Numbers change every time the page is shown, so always use the latest. "
     "For buttons that send, buy, book or agree to something, use browser_submit, which asks the user first. "
     "Fill in the whole form with one browser_fill, then compare every value on the page with the request before asking. "
-    "Never enter passwords, codes, card, bank or ID numbers. When a site needs a login, a payment or a check that "
+    "Never enter passwords, codes, card, bank or ID numbers. When a site needs a login you have no saved one for, a payment or a check that "
     "you are human, use browser_hand_over: the user does that part, then you carry on. "
     "If a site blocks you, say so and stop; do not try to get around it. "
     "In your answer, say only what the pages showed. If something was sent wrong or not at all, say that plainly. "

@@ -119,6 +119,8 @@ class ToolContext:
     said: str = ""  # the user's own message in this turn, since a model may leave part of it out
     bot_id: str | None = None  # set by create_bot and change_bot: the bot to link to
     browser: Any | None = None  # Browsers, when set up; background tasks only
+    vault: Any | None = None  # Vault, when set up: saved logins and API keys
+    vault_prompt: str = ""  # which of them this bot may use
     follow_links: bool = False  # read_page also lists the page's links, and they may be opened
     task_id: str | None = None
     task_text: str = ""

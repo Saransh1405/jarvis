@@ -15,6 +15,7 @@ if [ ! -f "$ROOT/.env" ]; then
   put JWT_SECRET "$(openssl rand -hex 48)"
   put INTERNAL_API_TOKEN "$(openssl rand -hex 32)"
   put TOKEN_ENCRYPTION_KEY "$(openssl rand -base64 32 | tr '+/' '-_')"
+  put VAULT_ENCRYPTION_KEY "$(openssl rand -base64 32 | tr '+/' '-_')"
   put SEARXNG_SECRET "$(openssl rand -hex 32)"
   put TELEGRAM_WEBHOOK_SECRET "$(openssl rand -hex 32)"
   umask 022

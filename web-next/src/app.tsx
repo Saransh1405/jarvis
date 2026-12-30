@@ -28,6 +28,7 @@ const Reports = lazy(() => import("@/pages/reports"));
 const ReportPage = lazy(() => import("@/pages/report"));
 const SharedReport = lazy(() => import("@/pages/shared-report"));
 const Browser = lazy(() => import("@/pages/browser"));
+const Logins = lazy(() => import("@/pages/logins"));
 const Apps = lazy(() => import("@/pages/apps"));
 const Usage = lazy(() => import("@/pages/usage"));
 const Settings = lazy(() => import("@/pages/settings"));
@@ -67,6 +68,7 @@ export default function App() {
             <Route path="/reports" element={<Reports />} />
             <Route path="/reports/:id" element={<ReportPage />} />
             <Route path="/browser" element={<Browser />} />
+            <Route path="/logins" element={<Logins />} />
             <Route path="/apps" element={<Apps />} />
             <Route path="/usage" element={<Usage />} />
             <Route path="/settings/:section?" element={<Settings />} />

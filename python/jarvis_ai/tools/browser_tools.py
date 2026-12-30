@@ -9,6 +9,7 @@ from jarvis_ai.policy.policy import Tier
 from jarvis_ai.tools.base import Tool
 from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.outside import outside_text
+from jarvis_ai.vault.service import VaultError
 
 VIEW = "Page view\n"
 _OLD = f"{VIEW}[An earlier view, removed to save space. Its numbers no longer work.]"
@@ -45,9 +46,10 @@ def _viewing(action: Callable[[Any, Work, dict[str, Any]], Awaitable[str]]):
         if ctx.check is not None:
             await ctx.check()  # stops here if the user stopped the task or paused the bot
         try:
-            return VIEW + outside_text(await action(ctx.browser, _work(ctx), args))
+            said = VIEW + outside_text(await action(ctx.browser, _work(ctx), args))
         except BrowserError as exc:
-            return f"Error: {exc}"
+            said = f"Error: {exc}"
+        return said if ctx.vault is None else await ctx.vault.hide(ctx.user_id, ctx.task_id, said)
 
     return run
 
@@ -82,6 +84,34 @@ async def _hand_over(browser, work: Work, args) -> str:
 
 async def _prepare_hand_over(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return {**await ctx.browser.describe_hand_over(_work(ctx)), "bot_says": str(args.get("why") or "").strip()[:500]}
+
+
+async def _login(args: dict[str, Any], ctx: ToolContext):
+    said = str(args.get("login") or "").strip()
+    if ctx.vault is None or not ctx.user_id or not said:
+        raise BrowserError("login must be the name of a saved login.")
+    try:
+        item = await ctx.vault.find(ctx.user_id, ctx.bot_scope, "login", said)
+    except VaultError as exc:
+        raise BrowserError(str(exc)) from None
+    if args.get("website") and args["website"] != item.host:  # what the user said yes to
+        raise BrowserError("That login was changed after the user said yes, so nothing was filled in. Ask again.")
+    return item
+
+
+async def _prepare_sign_in(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+    """The website is the one saved with the login, whatever the bot says."""
+    item = await _login({"login": args.get("login")}, ctx)
+    return {"login": item.name, "website": item.host, "bot_says": str(args.get("why") or "").strip()[:500]}
+
+
+async def _sign_in(args: dict[str, Any], ctx: ToolContext) -> str:
+    if ctx.check is not None:
+        await ctx.check()
+    try:
+        return VIEW + outside_text(await ctx.browser.sign_in(_work(ctx), await _login(args, ctx)))
+    except BrowserError as exc:
+        return f"Error: {exc}"
 
 
 async def _submit(browser, work: Work, args) -> str:
@@ -158,6 +188,22 @@ def browser_tools() -> list[Tool]:
             ["ref", "name", "why"],
             tier=Tier.ALWAYS_CONFIRM,
             prepare=_prepare_submit,
+        ),
+        Tool(
+            name="browser_sign_in",
+            description="Sign in to a website with one of the user's saved logins. Opens the sign-in page if needed, fills it in and sends it. You never see the password.",
+            tier=Tier.CONFIRM_REQUIRED,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "login": {"type": "string", "description": "The saved login's name, exactly as listed."},
+                    "why": {"type": "string", "description": "One sentence for the user: what you need to do there."},
+                },
+                "required": ["login", "why"],
+            },
+            async_run=_sign_in,
+            interactive=True,
+            prepare=_prepare_sign_in,
         ),
         _tool(
             "browser_hand_over",

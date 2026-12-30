@@ -57,6 +57,9 @@ const RULES: BotRule[] = [
   ["web", "Search the web and read pages", "allow"],
   ["browser", "Use its browser", "allow", false, "A website could trick it into typing something private. Before it sends or books, it asks."],
   ["browser_submit", "Send, buy or book on websites", "ask", true],
+    ["sign_in", "Sign in with your saved logins", "ask", false, "Only with the logins you let this bot use, and only on their own websites."],
+    ["api_get", "Read from services with your API keys", "allow"],
+    ["api_send", "Change things with your API keys", "ask", true],
   ["github_read", "See your GitHub", "allow"],
   ["github_review", "Comment and review on GitHub", "ask", false, "Something it reads on GitHub could trick it into posting under your name."],
   ["github_issues", "Create and change GitHub issues", "ask", false, "Something it reads on GitHub could trick it into changing an issue."],
@@ -453,6 +456,11 @@ const SCREEN = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.
 let logins = true;
 let own: { url: string; at: string } | null = null;
 let held = true;
+type SavedItem = { id: string; host: string; last_used_at: string | null; [more: string]: unknown };
+let vaultItems: SavedItem[] = [
+  { id: "v1", kind: "login", name: "City Power", host: "power.example.in", url: "https://power.example.in/login", username: "asha@example.com", send: "", field: "", bots: ["main"], broken: false, last_used_at: ago(130) },
+  { id: "v2", kind: "key", name: "Weather", host: "api.weather.example.com", url: "https://api.weather.example.com/v1", username: "", send: "header", field: "X-API-Key", bots: [], broken: false, last_used_at: null },
+];
 let browserLog = [
   { at: ago(6 * MIN), text: "Asked you to take over" },
   { at: ago(6 * MIN), text: "Pressed “Pay this bill”" },
@@ -741,6 +749,18 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       return json(reminders);
     case "usage":
       return json(usage(Number(url.searchParams.get("days")) || 14));
+    case "vault": {
+      const saved = (one: Record<string, unknown>) => ({ id: crypto.randomUUID(), kind: "login", send: "", field: "", bots: [], broken: false, last_used_at: null, ...one, host: String(one.url).replace(/^https?:\/\/(www\.)?/, "").split("/")[0]! });
+      const fromForm = () => { const { secret: _, address, ...rest } = body; return saved({ ...rest, url: address }); };
+      if (id === "delete") vaultItems = vaultItems.filter((i) => !(body.ids as string[]).includes(i.id));
+      else if (id === "import") {
+        const logins = (JSON.parse(String(body.logins)) as Record<string, unknown>[]).map(({ password: _, ...l }) => saved({ ...l, bots: body.bots }));
+        vaultItems = [...vaultItems, ...logins];
+        return json({ set_up: true, items: vaultItems, added: logins.length, updated: 0, skipped: 0 });
+      } else if (method === "PUT") vaultItems = vaultItems.map((i) => (i.id === id ? { ...fromForm(), id: i.id, last_used_at: i.last_used_at } : i));
+      else if (method === "POST") vaultItems = [...vaultItems, fromForm()];
+      return json({ set_up: true, items: vaultItems });
+    }
     case "browser": {
       if (method === "GET") return json(browserStatus());
       if (id === "logins") logins = false;

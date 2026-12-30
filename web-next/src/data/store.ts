@@ -19,7 +19,7 @@ const DEFAULT_BUDGET_INR = 50;
 
 const blank = (): State => ({
   loads: {}, flags: {}, bots: [], tasks: [], routines: [], chats: [], memories: [], findings: {}, reminders: [], suggestions: [], notices: [], notices_seen: localStorage.getItem(SEEN) ?? "",
-  connections: [], models: { configured: false, default: { provider: "", model: "" }, keys: [] }, billing: null, usage: null, browser: null, library: null, reports: [],
+  connections: [], models: { configured: false, default: { provider: "", model: "" }, keys: [] }, billing: null, usage: null, browser: null, library: null, reports: [], vault: null,
   settings: {
     name: "", email: savedEmail(), timezone: api.browserTimezone(), preferred_channel: "web", brief_enabled: false, brief_time: "08:00",
     brief_sections: { reminders: true, calendar: true, email: true, weather: false }, check_ins: true, quiet_enabled: false, quiet_start: "23:00", quiet_end: "07:00",
@@ -148,6 +148,7 @@ const LOADERS: Record<Resource, () => Promise<Partial<State> | (() => Partial<St
   files: async () => { const f = await api.fetchFiles(); return { library: { ...f, files: f.files.map((x) => ({ ...x, bot_id: viewBot(x.bot_id ?? null) })) } }; },
   reports: async () => ({ reports: (await api.fetchReports()).map((r) => ({ ...r, bot_id: viewBot(r.bot_id) })) }),
   browser: async () => ({ browser: await api.fetchBrowser() }),
+  vault: async () => ({ vault: toVault(await api.fetchVault()) }),
 };
 /** The list has the newest 200. Keep an older task someone opened from a link. */
 const withOlder = (fresh: Task[]) => [...fresh, ...state.tasks.filter((t) => pinned.has(t.id) && !fresh.some((f) => f.id === t.id))];
@@ -709,6 +710,31 @@ export async function handBack() {
 export async function clearLogins() {
   const r = await change("You’re still signed in", () => api.clearLogins());
   await refresh("browser");
+  return r.ok;
+}
+
+// ---------- saved logins and API keys ----------
+
+const VAULT_MAIN = "main"; // the main bot's name there, see python/jarvis_ai/vault/service.py
+const toVault = ({ set_up, items }: api.VaultList): api.VaultList => ({ set_up, items: items.map((i) => ({ ...i, bots: i.bots.map((b) => (b === VAULT_MAIN ? MAIN : b)) })) });
+const vaultBots = (bots: string[]) => bots.map((b) => (b === MAIN ? VAULT_MAIN : b));
+/** These two throw, so the form can show the reason. */
+export async function saveVault(id: string | null, body: api.VaultChange) {
+  setState({ vault: toVault(await api.saveVault(id, { ...body, bots: vaultBots(body.bots) })) });
+}
+const AT_ONCE = 300;
+export async function importLogins(logins: { name: string; url: string; username: string; password: string }[], bots: string[]) {
+  const sum = { added: 0, updated: 0, skipped: 0 };
+  for (let i = 0; i < logins.length; i += AT_ONCE) {
+    const r = await api.importVault(logins.slice(i, i + AT_ONCE).map(({ name, url, username, password }) => ({ name, url, username, password })), vaultBots(bots));
+    setState({ vault: toVault(r) });
+    for (const k of ["added", "updated", "skipped"] as const) sum[k] += r[k];
+  }
+  return sum;
+}
+export async function deleteVault(ids: string[]) {
+  const r = await change("It wasn’t deleted", () => api.deleteVault(ids));
+  if (r.ok) setState({ vault: toVault(r.value) });
   return r.ok;
 }
 

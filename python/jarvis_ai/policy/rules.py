@@ -29,6 +29,10 @@ ACTIONS = (
                                                "browser_hand_over"), ALLOW,
            warning="A website could trick it into typing something private. Before it sends or books, it asks."),
     Action("browser_submit", "Send, buy or book on websites", ("browser_submit",), ASK, locked=True),
+    Action("sign_in", "Sign in with your saved logins", ("browser_sign_in",), ASK,
+           warning="Only with the logins you let this bot use, and only on their own websites."),
+    Action("api_get", "Read from services with your API keys", ("api_get",), ALLOW),
+    Action("api_send", "Change things with your API keys", ("api_send",), ASK, locked=True),
     # One set for each app that can be connected, from apps/catalog.py.
     *(Action(a.id, a.label, tuple(t.name for t in app.tools if t.action == a.id), a.default, warning=a.warning)
       for app in APPS for a in app.actions),
