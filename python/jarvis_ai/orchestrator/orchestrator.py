@@ -160,6 +160,7 @@ class Orchestrator:
         findings=None,
         skills=None,
         browsers=None,
+        vault=None,
         bot_chat=None,
         apps=None,
         files=None,
@@ -169,7 +170,7 @@ class Orchestrator:
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry(
             google=google is not None, web=web is not None, bots=bot_chat is not None, files=files is not None,
-            images=files is not None and files.images is not None, videos=files is not None and files.videos is not None, reports=reports is not None,
+            images=files is not None and files.images is not None, videos=files is not None and files.videos is not None, reports=reports is not None, vault=vault is not None,
             apps=apps.apps if apps is not None else (),
         )
         self._policy = policy or PolicyEngine()
@@ -189,6 +190,7 @@ class Orchestrator:
         self._skills = skills
         self._findings = findings
         self._browsers = browsers
+        self._vault = vault
         self._bot_chat = bot_chat
         self._apps = apps
         self._files = files
@@ -278,6 +280,10 @@ class Orchestrator:
         )
 
     async def _with_apps(self, ctx: ToolContext) -> ToolContext:
+        """Adds the bot's connected apps, and the saved logins and keys it may use."""
+        if self._vault is not None:
+            saved = await self._vault.for_bot(ctx.user_id, ctx.bot_scope, browser=False)
+            ctx.vault, ctx.vault_prompt, ctx.hidden = self._vault, saved.prompt, ctx.hidden | saved.hidden
         if self._apps is not None:
             mine = await self._apps.for_bot(ctx.user_id, ctx.rules)
             ctx.apps, ctx.hidden = self._apps, ctx.hidden | mine.hidden
@@ -297,6 +303,7 @@ class Orchestrator:
         conversation_summary: str = "",
         bot: Bot = MAIN,
         apps_prompt: str = "",
+        vault_prompt: str = "",
     ) -> str:
         sections = [DEFAULT_SYSTEM_PROMPT]
         persona = bot_prompt(bot)
@@ -315,6 +322,8 @@ class Orchestrator:
             sections.append(f"{google_prompt(self._files is not None and bool(user_id))} {NO_WAITING}")
         if apps_prompt:
             sections.append(apps_prompt)
+        if vault_prompt:
+            sections.append(vault_prompt)
         if self._web is not None:
             sections.append(WEB_PROMPT)
         if self._files is not None and user_id:
@@ -525,7 +534,8 @@ class Orchestrator:
         if not self._uses_persistence():
             conv_id = conversation_id or (f"{STUB_CONVERSATION}:{bot.scope}" if bot.scope else STUB_CONVERSATION)
             system_prompt = await self._build_system_prompt(
-                user_id, message, user_cfg, channel=channel, bot=bot, apps_prompt=apps_prompt(tool_ctx, [{"role": "user", "content": message}])
+                user_id, message, user_cfg, channel=channel, bot=bot, apps_prompt=apps_prompt(tool_ctx, [{"role": "user", "content": message}]),
+                vault_prompt=tool_ctx.vault_prompt,
             )
             tool_ctx.conversation_id = conv_id
             if files:
@@ -586,6 +596,7 @@ class Orchestrator:
             conversation_summary=summary,
             bot=bot,
             apps_prompt=apps_prompt(tool_ctx, [*stored_messages_to_llm(history, ""), {"role": "user", "content": message}]),
+            vault_prompt=tool_ctx.vault_prompt,
         )
         llm_messages = stored_messages_to_llm(history, system_prompt)
         await self._conversations.append_message(

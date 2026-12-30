@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # Encrypts saved Google and app access and users' own AI keys. Changing it makes them unreadable.
     token_encryption_key: str = ""
 
+    # Encrypts saved logins and API keys (docs/Vault_Setup.md). Off without it. To change it, put the new one first and
+    # keep the old one after a comma.
+    vault_encryption_key: str = ""
+
     # Web search. Off until a provider is chosen: searxng (your own server) or serper (serper.dev).
     search_provider: Literal["", "searxng", "serper"] = ""
     searxng_url: str = ""

@@ -157,7 +157,7 @@ class FakeBrowsers(Browsers):
     async def _find(self, page, ref, name=""):
         return None, {}
 
-    async def _press(self, page, target):
+    async def _press(self, work, page, target):
         self.did.append(("press", self.button))
         return "Booked. PNR 42"
 

@@ -71,6 +71,8 @@ from jarvis_ai.orchestrator.orchestrator import Orchestrator
 from jarvis_ai.reminders.memory import InMemoryRemindersStore
 from jarvis_ai.reminders.repository import RemindersRepository
 from jarvis_ai.user_settings import InMemoryUserSettingsStore, UserSettingsRepository
+from jarvis_ai.vault import build_vault
+from jarvis_ai.vault.routes import router as vault_router
 from jarvis_ai.web import build_web
 
 settings = Settings()
@@ -108,6 +110,7 @@ async def lifespan(app: FastAPI):
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
     browsers = build_browsers(settings, pool, billing)
+    vault = build_vault(settings, pool, browsers)
     embedder = build_embedder(settings, meter)
     files = build_files(settings, pool, billing, embedder)
     build_images(settings, billing, meter, files)
@@ -163,6 +166,7 @@ async def lifespan(app: FastAPI):
     app.state.model_keys = model_keys
     app.state.billing = billing
     app.state.browsers = browsers
+    app.state.vault = vault
     app.state.memory = memory
     app.state.reminders = reminders
     app.state.jobs = jobs
@@ -186,6 +190,7 @@ async def lifespan(app: FastAPI):
         skills=skills,
         findings=findings,
         browsers=browsers,
+        vault=vault,
         bot_chat=BotChat(
             bots, skills, user_settings=user_settings, google=google, browsers=browsers, web=web, billing=billing,
             apps=apps,
@@ -214,6 +219,7 @@ async def lifespan(app: FastAPI):
         skills=skills,
         findings=findings,
         browsers=browsers,
+        vault=vault,
         apps=apps,
         files=files,
         reports=reports,
@@ -278,6 +284,7 @@ app.include_router(skills_router)
 app.include_router(findings_router)
 app.include_router(suggestions_router)
 app.include_router(browser_router)
+app.include_router(vault_router)
 app.include_router(files_router)
 app.include_router(reports_router)
 

@@ -172,5 +172,80 @@
       filled: filled.map((f) => [`${groupOf(f) ? `${groupOf(f)}, ` : ""}${labelOf(f) || "Unnamed field"}`, secret(f) ? "(hidden)" : valueOf(f)]),
     };
   };
-  return { read, facts, pick };
+  // ---------- signing in with a saved login (service.py, sign_in) ----------
+
+  const SIGN_IN = /\b(sign ?in|log ?in|log ?on|continue|next|submit|go|enter)\b/i;
+  const OTHER = /sign ?up|register|create|join|forgot|reset|google|apple|facebook|microsoft|github|sso|passkey|show|subscribe|search/i;
+  const site = () => location.host.replace(/^www\./, "").replace(/:443$/, "");
+  const buttonFor = (el, form) => {
+    let box = form;
+    for (let up = el.parentElement; !box && up; up = up.parentElement) if (up.querySelector("button,input[type=submit],[role=button]")) box = up;
+    const all = [];
+    each(box || document, (b) => b.matches("button,input[type=submit],input[type=image],[role=button]") && visible(b) && all.push(b));
+    const fits = all.filter((b) => !OTHER.test(labelOf(b)));
+    return fits.find((b) => SIGN_IN.test(labelOf(b))) || fits.find((b) => form && b.type === "submit") || null;
+  };
+  /** Where a login goes on this page. step: password, username, new (a form for a new password) or none. */
+  const signIn = () => {
+    const open = fields(document).filter((f) => f.tagName === "INPUT" && visible(f) && !f.disabled && !f.readOnly);
+    const auto = (f) => (f.autocomplete || "").toLowerCase();
+    const texts = open.filter((f) => ["text", "email", "tel", ""].includes(f.type) && !searchy(f) && !/one-time|cc-/.test(auto(f)));
+    const passwords = open.filter((f) => f.type === "password" && !/one-time|cc-/.test(auto(f)));
+    for (const password of passwords) {
+      const form = password.form;
+      const near = (f) => f.form === form;
+      if (/new-password/.test(auto(password)) || passwords.filter(near).length > 1) continue;
+      const go = buttonFor(password, form);
+      if (!go && form && [...form.querySelectorAll("button,input[type=submit]")].some((b) => visible(b) && /sign ?up|register|create|join/i.test(labelOf(b)))) continue;
+      const before = texts.filter((f) => near(f) && f.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const user = before.find((f) => /username|email/.test(auto(f))) || before[before.length - 1] || null;
+      return { step: "password", form, user, password, go };
+    }
+    if (passwords.length) return { step: "new" };
+    const names = (f) => `${labelOf(f)} ${f.name || ""} ${f.id || ""}`;
+    const user = texts.find((f) => /username/.test(auto(f))) ||
+      texts.find((f) => /user|e-?mail|log ?in|phone|mobile|account/i.test(names(f)) && SIGN_IN.test(labelOf(buttonFor(f, f.form) || f.ownerDocument.createElement("i"))));
+    return user ? { step: "username", form: user.form, user, password: null, go: buttonFor(user, user.form) } : { step: "none" };
+  };
+  /** The password would go somewhere else than this website, or its own parts. */
+  const strays = ({ form, go }) => {
+    if (!form) return false;
+    const to = go?.getAttribute("formaction") || form.getAttribute("action");
+    if (!to || /^\s*javascript:/i.test(to)) return false;
+    try {
+      const url = new URL(to, document.baseURI);
+      const [there, here] = [url.host.replace(/^www\./, ""), site()];
+      return url.protocol !== location.protocol || !(there === here || there.endsWith(`.${here}`) || here.endsWith(`.${there}`));
+    } catch {
+      return true;
+    }
+  };
+  // The page makes a lock, and only what was locked with it is sent here. So nothing between us and the page,
+  // such as the logs of the company that runs the browser, holds the password.
+  const lock = () => crypto.subtle.generateKey({ name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, false, ["encrypt", "decrypt"]);
+  const publicPart = async (pair) => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey))));
+  const put = (el, value) => {
+    el.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, value);
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertText" }));
+    el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+  };
+  const enter = async ({ pair, host, username, password }) => {
+    const unlock = async (text) => new TextDecoder().decode(await crypto.subtle.decrypt({ name: "RSA-OAEP" }, pair.privateKey, Uint8Array.from(atob(text), (c) => c.charCodeAt(0))));
+    const [name, word] = [await unlock(username), await unlock(password)];
+    // Looked at last, with nothing to wait for before the values go in.
+    if (site() !== host) return { problem: "moved" };
+    const found = signIn();
+    if (!["password", "username"].includes(found.step)) return { problem: found.step };
+    if (strays(found)) return { problem: "strays" };
+    if (found.step === "username" && !name) return { problem: "no username" };
+    each(document, (el) => { el.removeAttribute("data-jarvis-go"); el.removeAttribute("data-jarvis-in"); });
+    if (found.user && name) put(found.user, name);
+    if (found.password) put(found.password, word);
+    found.go?.setAttribute("data-jarvis-go", "");
+    (found.password || found.user).setAttribute("data-jarvis-in", "");
+    return { step: found.step, button: !!found.go };
+  };
+  const wipe = () => each(document, (el) => el.type === "password" && el.value && put(el, ""));
+  return { read, facts, pick, signIn: () => signIn().step, lock, publicPart, enter, wipe };
 })()

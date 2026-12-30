@@ -40,6 +40,7 @@ from jarvis_ai.tasks import TASK_JOB_KIND, JobDispatcher, ReplyWatcher, TaskRunH
 from jarvis_ai.tasks.repository import TasksRepository
 from jarvis_ai.triggers.watcher import TriggerWatcher
 from jarvis_ai.user_settings.repository import UserSettingsRepository
+from jarvis_ai.vault import build_vault
 from jarvis_ai.web import build_web
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ async def _loop() -> None:
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
     browsers = build_browsers(settings, pool, billing)
+    vault = build_vault(settings, pool, browsers)
     embedder = build_embedder(settings, meter)
     files = build_files(settings, pool, billing, embedder)
     build_images(settings, billing, meter, files)
@@ -85,7 +87,7 @@ async def _loop() -> None:
         files.skills = skills
     task_handlers = _task_handlers(
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-        bots, skills, browsers, apps, files, reports,
+        bots, skills, browsers, apps, files, reports, vault,
     )
     if videos is not None:
         task_handlers[VIDEO_JOB_KIND] = videos.handle
@@ -179,7 +181,7 @@ async def _loop() -> None:
 
 def _task_handlers(
     settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-    bots, skills, browsers, apps, files, reports,
+    bots, skills, browsers, apps, files, reports, vault,
 ) -> dict:
     planner = stack.briefs._llm
     if planner is None:
@@ -206,6 +208,7 @@ def _task_handlers(
         skills=skills,
         findings=findings_store(pool),
         browsers=browsers,
+        vault=vault,
         apps=apps,
         files=files,
         reports=reports,

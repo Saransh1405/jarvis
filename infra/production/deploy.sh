@@ -27,9 +27,17 @@ search_settings() {
   compose "$1" up -d --wait --wait-timeout 60 --force-recreate --no-deps searxng
 }
 
+# Made here because servers set up before the login vault have none. An existing key is never touched.
+vault_key() {
+  grep -q '^VAULT_ENCRYPTION_KEY=.' "$ROOT/.env" && return
+  sed -i '/^VAULT_ENCRYPTION_KEY=$/d' "$ROOT/.env" &&
+  printf '\nVAULT_ENCRYPTION_KEY=%s\n' "$(openssl rand -base64 32 | tr '+/' '-_')" >> "$ROOT/.env"
+}
+
 # Joined with && because set -e does nothing inside "if start".
 start() {
   local tag=$1
+  vault_key &&
   compose "$tag" up -d --wait --wait-timeout 120 postgres redis &&
   cat "$REPO"/go/migrations/*.sql | compose "$tag" exec -T postgres psql -qX -U jarvis -d jarvis -v ON_ERROR_STOP=1 >/dev/null &&
   compose "$tag" up -d --wait --wait-timeout 180 --remove-orphans &&

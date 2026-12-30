@@ -21,6 +21,8 @@ const KNOWN: Record<string, AskWords> = {
   [REPLY]: { title: "The reply is here", yes: "Mark as done", no: "", done: "Marked as done", declined: "" },
   create_bot: { title: "Create this bot?", yes: "Create bot", no: "Don’t create", done: "Bot created", declined: "No bot was created" },
   change_bot: { title: "Save these changes?", yes: "Save changes", no: "Don’t save", done: "Changes saved", declined: "Nothing was changed" },
+  browser_sign_in: { title: "Sign in with your saved login?", yes: "Sign in", no: "Don’t sign in", done: "Approved. Signing in", declined: "It didn’t sign in" },
+  api_send: { title: "Send this to the service?", yes: "Send it", no: "Don’t send", done: "Approved. Sending", declined: "Nothing was sent" },
   browser_submit: { title: "Press this button on the website?", yes: "Press it", no: "Don’t press it", done: "Approved. Carrying on", declined: "Nothing was pressed" },
 };
 /** The words for a request. The button always says what will happen. A connected app brings its own. */
@@ -83,6 +85,8 @@ export function AskPreview({ action: { tool_name: tool, arguments: a } }: { acti
         <p className="mt-4 flex items-center gap-2 text-muted-foreground"><ShieldCheck className="size-4 shrink-0" aria-hidden="true" />What you type goes straight to the website, not to the bot.</p>
       </div>
     );
+  if (tool === "api_send") // everything that goes out, exactly as it is
+    return <div><Details className="text-base" rows={argRows(a, ["body", "params"])} />{(["params", "body"] as const).filter((k) => a[k] != null).map((k) => <div key={k} className="mt-4"><p className="mb-1.5 font-medium">{k === "body" ? "What is sent" : "Added to the address"}</p><pre className="max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{JSON.stringify(a[k], null, 2)}</pre></div>)}</div>;
   const rows = argRows(a);
   if (tool === "create_bot" || tool === "change_bot")
     return (
@@ -90,6 +94,7 @@ export function AskPreview({ action: { tool_name: tool, arguments: a } }: { acti
         {rows.map(([k, v]) => <div key={k}><dt className="font-medium">{k}</dt><dd className="mt-0.5 max-w-[62ch] whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{v}</dd></div>)}
       </dl>
     );
+  if (tool === "browser_sign_in") return <div><Details className="text-base" rows={rows} /><p className="mt-4 flex items-center gap-2 text-muted-foreground"><ShieldCheck className="size-4 shrink-0" aria-hidden="true" />The bot never sees the password.</p></div>;
   return rows.length ? <Details className="text-base" rows={rows} /> : <p className="text-base text-muted-foreground">There are no other details.</p>;
 }
 

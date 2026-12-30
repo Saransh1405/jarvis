@@ -319,6 +319,11 @@ def describe(name: str, args: dict[str, Any]) -> str:
     if name in ("read_page", "browser_open"):
         parts = urlsplit(str(args.get("url") or ""))
         return f"{'Read' if name == 'read_page' else 'Open'} {short(parts.netloc.removeprefix('www.') + parts.path.rstrip('/')) or 'a page'}"
+    if name == "browser_sign_in":
+        return f"Sign in with “{short(args.get('login'))}”"
+    if name in ("api_get", "api_send"):
+        parts = urlsplit(str(args.get("url") or ""))
+        return f"{'Read from' if name == 'api_get' else 'Send to'} {short(parts.netloc + parts.path.rstrip('/')) or 'a service'}"
     if name in _MAKES:
         return f"{_MAKES[name]} “{short(args.get('name'))}”"
     if name == "past_findings":
@@ -1312,6 +1317,7 @@ class GoalRun:
             ctx.apps_prompt,
             WEB_PROMPT if r._web is not None else "",
             BROWSER_PROMPT if ctx.browser is not None else "",
+            ctx.vault_prompt,
             files_prompt(ctx.files) if ctx.files is not None else "",
             REPORTS_PROMPT if ctx.reports is not None else "",
             f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}\n- coming days: {coming_days(ctx.timezone)}",

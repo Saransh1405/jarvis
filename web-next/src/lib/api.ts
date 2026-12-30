@@ -500,6 +500,9 @@ export function toolLabel(toolName: string): string {
     browser_fill: "Fill this in on the website",
     browser_hand_over: "Your turn on the website",
     browser_submit: "Press this button on the website",
+    browser_sign_in: "Sign in to this website",
+    api_get: "Read from this service",
+    api_send: "Send this to the service",
     web_search: "Search the web",
     read_page: "Read this page",
     search_email: "Search your email",
@@ -519,7 +522,7 @@ export const REPLY = "email_reply";
 /** These ask every time; the server refuses to change that. */
 /** Whether "stop asking" can be offered. An email with files always asks, and so does something that didn’t look like what was asked for. */
 export const canAlwaysAllow = ({ tool_name, arguments: args, reason }: Pick<PendingAction, "tool_name" | "arguments" | "reason">): boolean =>
-  !reason && !(Array.isArray(args.files) && args.files.length) && !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", HAND_OVER, REPLY].includes(tool_name);
+  !reason && !(Array.isArray(args.files) && args.files.length) && !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", "api_send", HAND_OVER, REPLY].includes(tool_name);
 
 export const askTitle = (a: Pick<PendingAction, "tool_name" | "words">): string => a.words?.title ?? `${toolLabel(a.tool_name)}?`;
 
@@ -907,4 +910,16 @@ export type BrowserStatus = {
 export const fetchBrowser = () => request<BrowserStatus>("GET", "/api/v1/browser", "Couldn’t load the computer.");
 export const controlBrowser = (held: boolean) => request<BrowserStatus>("POST", "/api/v1/browser/control", "Couldn’t switch control.", { held });
 export const openBrowser = (url: string) => request<BrowserStatus>("POST", "/api/v1/browser/open", "Couldn’t open that site.", { url });
+/** A saved login or API key. The password or key itself is never sent back. */
+export type VaultKind = "login" | "key";
+export type KeySend = "bearer" | "basic" | "header" | "query";
+export type VaultItem = { id: string; kind: VaultKind; name: string; host: string; url: string; username: string; send: KeySend | ""; field: string; bots: string[]; broken: boolean; last_used_at: string | null };
+export type VaultList = { set_up: boolean; items: VaultItem[] };
+export type VaultChange = { kind: VaultKind; name: string; address: string; username: string; secret: string; send: string; field: string; bots: string[] };
+export const fetchVault = () => request<VaultList>("GET", "/api/v1/vault", "Couldn’t load your logins.");
+/** An empty secret keeps the saved one. */
+export const saveVault = (id: string | null, body: VaultChange) => request<VaultList>(id ? "PUT" : "POST", id ? `/api/v1/vault/${encodeURIComponent(id)}` : "/api/v1/vault", "Couldn’t save that.", body);
+export const importVault = (logins: { name: string; url: string; username: string; password: string }[], bots: string[]) =>
+  request<VaultList & { added: number; updated: number; skipped: number }>("POST", "/api/v1/vault/import", "Couldn’t import those logins.", { logins: JSON.stringify(logins), bots });
+export const deleteVault = (ids: string[]) => request<VaultList>("POST", "/api/v1/vault/delete", "Couldn’t delete that.", { ids });
 export const clearLogins = () => request<null>("DELETE", "/api/v1/browser/logins", "Couldn’t clear the logins.");
