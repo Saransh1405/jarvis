@@ -20,6 +20,7 @@ from jarvis_ai.billing.store import Subscription
 from jarvis_ai.browser import Browsers, InMemoryBrowserStore, Work
 from jarvis_ai.browser.guard import check_address, looks_like_card, needs_ok
 from jarvis_ai.browser.providers import BrowserError, LocalProvider, Remote, SteelProvider
+from jarvis_ai.browser.service import IDLE_SECONDS, SESSION_SECONDS
 from jarvis_ai.jobs.memory import InMemoryJobQueue
 from jarvis_ai.jobs.worker import TaskLane, run_once
 from jarvis_ai.llm.agent_types import AgentTurn
@@ -384,6 +385,15 @@ async def test_steel_profiles_never_lock_the_user_out(monkeypatch) -> None:
 
         remote = await SteelProvider("k", transport=httpx.MockTransport(answer)).start(600, 60, "old")
         assert seen == ["old"] * tries + [None] and remote.profile_id == "new"
+
+
+@pytest.mark.asyncio
+async def test_a_session_longer_than_the_steel_plan_says_the_limit_in_the_log(caplog) -> None:
+    assert IDLE_SECONDS < SESSION_SECONDS <= 15 * 60
+    refused = httpx.MockTransport(lambda _r: httpx.Response(400, json={"code": "session_timeout_exceeded", "message": "At most 5 minutes"}))
+    with pytest.raises(BrowserError, match="couldn’t start"):
+        await SteelProvider("k", transport=refused).start(600, 60)
+    assert "session_timeout_exceeded At most 5 minutes" in caplog.text
 
 
 # ---------- taking control ----------

@@ -29,7 +29,7 @@ Never use `local` on a real server: every user would share that one browser, and
 ## Cost and limits
 
 - Hours per plan are `browser_hours` in `python/jarvis_ai/billing/plans.py` (Pro: 5 a month).
-- One browser per user at a time, 30 minutes at most per session. Time the user spends in control counts too.
+- One browser per user at a time, 15 minutes at most per session, because Steel refuses sessions longer than the plan allows. A task that needs longer opens another, still signed in. Time the user spends in control counts too.
 - It closes when the task ends. While waiting for the user's OK it stays open for up to 10 minutes, which counts.
 - Steel is given the time that is left as a hard limit, so a crash can't run past the plan's hours.
 

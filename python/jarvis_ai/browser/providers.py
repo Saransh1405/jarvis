@@ -92,12 +92,15 @@ class SteelProvider:
         except (httpx.HTTPError, ValueError) as exc:
             logger.error("steel %s failed error=%s", method, type(exc).__name__)
             raise BrowserError("The browser service isn’t answering. Try again in a few minutes.") from None
-        code = ""
+        code = limit = ""
         try:
-            code = str(response.json().get("code") or "")
+            answer = response.json()
+            code = str(answer.get("code") or "")
+            if code == "session_timeout_exceeded":  # its message names the plan's limit
+                limit = str(answer.get("message") or "")[:200]
         except (ValueError, AttributeError):
             pass
-        logger.error("steel %s failed status=%s code=%s", method, response.status_code, code or "-")
+        logger.error("steel %s failed status=%s code=%s %s", method, response.status_code, code or "-", limit)
         if code.startswith("profile_"):
             raise _ProfileProblem(code)
         if response.status_code == 429:
