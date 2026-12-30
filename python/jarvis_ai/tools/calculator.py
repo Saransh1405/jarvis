@@ -100,12 +100,21 @@ def calculator_tool() -> Tool:
         parameters={
             "type": "object",
             "properties": {
+                # Asked for first, so that it checks amounts and conditions before the sum is written and not after.
+                "basis": {
+                    "type": "string",
+                    "description": (
+                        "Write this first. Where each amount comes from, in the words of the user or the source, such as '4 tickets: the user asked for 4'. "
+                        "An amount nobody gave can't be used: don't calculate, say it is missing. Then each rate, discount or fee with its condition "
+                        "compared with the real number, such as '8% off from 20 tickets, 4 asked for: not met, leave it out'."
+                    ),
+                },
                 "expression": {
                     "type": "string",
                     "description": "Math expression, e.g. '2+2', '15*0.2', '(10+5)/3'",
-                }
+                },
             },
-            "required": ["expression"],
+            "required": ["basis", "expression"],
         },
         run=_run_calculator,
     )

@@ -26,6 +26,7 @@ from jarvis_ai.reports.store import InMemoryReports
 from jarvis_ai.skills import InMemorySkillsStore, SkillError, SkillsRepository
 from jarvis_ai.tasks.goal import GoalRun, new_goal
 from jarvis_ai.tasks.models import Task
+from jarvis_ai.tasks.runner import NOT_GIVEN
 
 PRICES = b"Item,Rate\nOak chair,4200\nPine desk,9100\n"
 
@@ -309,3 +310,12 @@ def test_over_http(tmp_path) -> None:
             assert (changed["files"], changed["shared"]) == ([], False)
         finally:
             state.skills._files = before
+
+
+@pytest.mark.asyncio
+async def test_a_run_is_told_not_to_make_up_what_the_user_left_out(tmp_path) -> None:
+    w = FilesWorld(tmp_path, AgentTurn(text="You didn’t say which items."), plan='{"title": "Quote", "steps": [{"name": "Write it"}]}')
+    skill = await w.skill(files=[await w.upload()])
+    await w.skills.run("u", skill.id)
+    await w.dispatch.drain()
+    assert w.llm.read[0].rstrip().endswith(NOT_GIVEN.strip())  # last, where small models still follow it

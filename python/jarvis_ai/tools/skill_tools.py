@@ -13,7 +13,7 @@ _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _NO_SKILLS = "Error: skills are not set up."
 FILES_COME = (
     "These files come with the skill. Use them as its instructions say: follow a template’s wording and order, and take facts such as prices only from "
-    "them. You can also name them in tools that take a file."
+    "them. Before you use a price, discount or rule from them, check its condition, such as a smallest amount, for each item. You can also name them in tools that take a file."
 )
 
 

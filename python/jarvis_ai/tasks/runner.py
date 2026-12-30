@@ -85,8 +85,15 @@ NO_BROWSER = (
 
 STEP_SYSTEM = (
     "You are doing one step of a background task for the user. They are not watching, "
-    "so do not ask them questions: make sensible assumptions and say what you assumed. "
+    "so do not ask them questions: decide yourself how to do it, such as the length, the style or where to look. "
     "Use tools when they help. Reply with the result of this step only."
+)
+
+# Goes last, in the step itself: from the system prompt, small models read past it.
+NOT_GIVEN = (
+    "\nFirst check that you have what only the user can tell you. If the task speaks of something they give, such as items, amounts, names or dates, and "
+    "it isn't there and no tool can find it, never fill it in, assume it or show an example. Then the whole answer is one or two sentences: what is "
+    "missing, and that they can start this again with it. Otherwise don't mention this check."
 )
 
 # The planner doesn't see the text itself: it was written by someone else, and planning is where it could do the most harm.
@@ -752,7 +759,7 @@ class TaskRunner:
                 "\nThis is the last step, so write the final answer for the user. They see only this answer, so put in everything "
                 "they asked for, including what earlier steps wrote."
             )
-        return text
+        return text + NOT_GIVEN
 
     async def _save_step(self, task: Task, step: TaskStep, outcome: StepOutcome, tally: UsageTally) -> None:
         cost = step.cost_usd
