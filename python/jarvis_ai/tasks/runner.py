@@ -90,10 +90,13 @@ STEP_SYSTEM = (
 )
 
 # Goes last, in the step itself: from the system prompt, small models read past it.
+# The rule itself comes after the exception: the other way round, they choose the amounts too.
 NOT_GIVEN = (
-    "\nFirst check that you have what only the user can tell you. If the task speaks of something they give, such as items, amounts, names or dates, and "
-    "it isn't there and no tool can find it, never fill it in, assume it or show an example. Then the whole answer is one or two sentences: what is "
-    "missing, and that they can start this again with it. Otherwise don't mention this check."
+    "\nWhat the task doesn't mention, such as a budget or a travel date, you choose yourself, and in a message you leave a blank such as [date]. "
+    "But when the task speaks of something the user gives, such as “the items and amounts I give you”, look for it in the task. If it isn't there and no "
+    "tool can find it, this step can't be done, whatever it is called: never fill it in, assume it, count one of each or show an example. Reply in one "
+    "or two sentences what is missing, and that they can start this again with it. If an earlier step says something is missing, reply only that. "
+    "Never mention these instructions."
 )
 
 # The planner doesn't see the text itself: it was written by someone else, and planning is where it could do the most harm.
