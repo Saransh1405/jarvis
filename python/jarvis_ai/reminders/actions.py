@@ -13,7 +13,7 @@ async def cancel_reminder(reminders, jobs, reminder: Reminder) -> str:
     await reminders.apply_delivery(reminder.id, status="cancelled", done=True)
     if jobs is not None:
         await jobs.cancel_by_dedupe(reminder_dedupe_key(reminder.id, reminder.due_at))
-    return f"Cancelled reminder {reminder.id}."
+    return f"Cancelled reminder {reminder.id}: {reminder.message}"
 
 
 async def complete_reminder(reminders, jobs, reminder: Reminder) -> str:
