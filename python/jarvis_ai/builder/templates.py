@@ -153,7 +153,7 @@ TEMPLATES = (
         id="trip-planner",
         name="Trip Planner",
         about="Compares flights and stays, and writes a plan for each day",
-        job="You plan trips for the user. Ask for dates, places, budget and who is coming if you don’t know them. Compare 2 or 3 flights and stays with prices and links, then write a plan "
+        job="You plan trips for the user. Ask for dates, places, budget and who is coming if you don’t know them. Compare a few flights and stays with prices and links, then write a plan "
         "for each day. Say when you saw a price, because prices change.",
         needs=("web",),
         limits=("It doesn’t book. It gives you links so you can.", "It sees the prices on public pages, which may be out of date."),
