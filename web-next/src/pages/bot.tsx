@@ -79,7 +79,7 @@ function Overview({ bot, now }: { bot: Bot; now: string }) {
         </Section>
         <Section title="Tasks" action={tasks.length > 5 && <Button asChild variant="link" className="px-0"><Link to={`/tasks?bot=${bot.id}`}>All {tasks.length}</Link></Button>}>
           {tasks.length === 0 ? <EmptyState icon={Sparkle} title={`${bot.name} hasn’t done anything yet`} action={!bot.paused && <Button variant="outline" onClick={() => newTask({ bot: bot.id })}>Give it a task</Button>}>Its tasks and their results will show up here.</EmptyState> : (
-            <Rows>{tasks.slice(0, 5).map((t) => <li key={t.id}><Link to={`/tasks/${t.id}`} className="flex items-center gap-4 p-4 -outline-offset-2 hover:bg-muted"><span className="min-w-0 flex-1"><span className="block truncate font-medium">{t.title}</span><span className="text-muted-foreground">{ago(t.updated_at)}</span></span><TaskBadge status={t.status} /></Link></li>)}</Rows>
+            <Rows>{tasks.slice(0, 5).map((t) => <li key={t.id}><Link to={`/tasks/${t.id}`} className="flex items-center gap-4 p-4 -outline-offset-2 hover:bg-muted"><span className="min-w-0 flex-1"><span className="block truncate font-medium">{t.title}</span><span className="text-muted-foreground">{ago(t.updated_at)}</span></span><TaskBadge status={t.status} watching={t.watching} /></Link></li>)}</Rows>
           )}
         </Section>
         {findings.length > 0 && (

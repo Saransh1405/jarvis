@@ -46,11 +46,11 @@ export default function Tasks() {
       cell: (t) => (
         <>
           <Link to={`/tasks/${t.id}`} className="block truncate font-medium after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring">{t.title}</Link>
-          <span className="mt-1 flex items-center gap-2 text-muted-foreground md:hidden"><TaskBadge status={t.status} /><span className="truncate">{ago(t.updated_at)}</span></span>
+          <span className="mt-1 flex items-center gap-2 text-muted-foreground md:hidden"><TaskBadge status={t.status} watching={t.watching} /><span className="truncate">{ago(t.updated_at)}</span></span>
         </>
       ),
     },
-    { id: "status", header: "Status", value: (t) => URGENCY[t.status], cell: (t) => <TaskBadge status={t.status} />, className: "max-md:hidden" },
+    { id: "status", header: "Status", value: (t) => URGENCY[t.status], cell: (t) => <TaskBadge status={t.status} watching={t.watching} />, className: "max-md:hidden" },
     { id: "bot", header: "Bot", value: (t) => botOf(bots, t.bot_id).name, cell: (t) => <span className="flex items-center gap-2"><BotAvatar bot={botOf(bots, t.bot_id)} size="sm" />{botOf(bots, t.bot_id).name}</span>, className: "max-xl:hidden" },
     { id: "updated", header: "Updated", value: (t) => t.updated_at, cell: (t) => <span className="text-muted-foreground">{ago(t.updated_at)}</span>, className: "max-md:hidden" },
     { id: "cost", header: "Cost", value: (t) => t.cost_inr, cell: (t) => <span className="tnum">{inr(t.cost_inr)}</span>, className: "text-right max-md:hidden" },
