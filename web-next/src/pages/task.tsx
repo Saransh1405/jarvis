@@ -66,7 +66,7 @@ export default function TaskPage() {
         <header className="mb-8 flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
           <div className="min-w-0 flex-1 basis-80">
             <h1 className="text-2xl font-semibold tracking-[-0.022em]">{t.title}</h1>
-            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground"><TaskBadge status={t.status} /><Link to={`/bots/${bot.id}`} className="flex items-center gap-2 hover:text-foreground"><BotAvatar bot={bot} size="sm" />{bot.name}</Link><span>Started {agoInline(t.created_at)}</span></div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-muted-foreground"><TaskBadge status={t.status} watching={t.watching} /><Link to={`/bots/${bot.id}`} className="flex items-center gap-2 hover:text-foreground"><BotAvatar bot={bot} size="sm" />{bot.name}</Link><span>Started {agoInline(t.created_at)}</span></div>
           </div>
           <div className="flex gap-2">
             {active ? <Button variant="outline" onClick={stop}><Square />Stop</Button> : t.input && t.status !== "failed" ? null : t.status === "done" ? <Button variant="outline" onClick={again}><RotateCcw />Run again</Button> : t.status === "failed" ? <Button onClick={() => void retryTask(t.id).then((ok) => ok && toast.success("Trying again from where it stopped"))}><RotateCcw />Try again</Button> : <Button variant="outline" onClick={again}><RotateCcw />Start again</Button>}

@@ -1,6 +1,6 @@
 import { Check, CircleDashed, Clock, Hand, Loader, Square, TriangleAlert, type LucideIcon } from "lucide-react";
 import { BOT_COLORS } from "@/data/constants";
-import type { Bot, StepStatus, TaskStatus } from "@/data/types";
+import type { Bot, StepStatus, Task, TaskStatus } from "@/data/types";
 import { cn } from "@/lib/utils";
 
 type Look = { label: string; icon: LucideIcon; tone: string };
@@ -17,8 +17,9 @@ export const TASK_LOOK: Record<TaskStatus, Look> = {
 export function Badge({ className, ...props }: React.ComponentProps<"span">) {
   return <span className={cn("inline-flex w-fit shrink-0 items-center gap-1.5 rounded-sm px-2 py-0.5 text-xs font-medium whitespace-nowrap [&_svg]:size-3.5", className)} {...props} />;
 }
-export function TaskBadge({ status }: { status: TaskStatus }) {
-  const { label, icon: Icon, tone } = TASK_LOOK[status];
+/** A task that sleeps without an email to wait for has handed work to another bot. */
+export function TaskBadge({ status, watching }: { status: TaskStatus; watching?: Task["watching"] }) {
+  const { label, icon: Icon, tone } = status === "watching" && watching === null ? { ...TASK_LOOK.watching, label: "Waiting on a bot" } : TASK_LOOK[status];
   return <Badge className={tone}><Icon aria-hidden="true" className={cn((status === "running" || status === "queued") && "animate-spin [animation-duration:2.4s]")} />{label}</Badge>;
 }
 

@@ -80,7 +80,7 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 
 | # | Feature | What the user gets | How we build it | Size | Running cost |
 |---|---|---|---|---|---|
-| 4.1 | Hand work over | One bot asks another for help | **Built, not live yet.** `python/jarvis_ai/tasks/handover.py`: a `give_to_bot` tool starts a task linked to the first one, which sleeps until the answer is there. The other bot keeps its own memory and permissions, and can't pass work on. At most 3 handovers for one request, all inside the first bot's limit for one task | M | Low |
+| 4.1 | Hand work over | One bot asks another for help | **Live, tested 31 Dec.** `python/jarvis_ai/tasks/handover.py`: a `give_to_bot` tool starts a task linked to the first one, which sleeps until the answer is there. The other bot keeps its own memory and permissions, and can't pass work on. At most 3 handovers for one request, all inside the first bot's limit for one task | M | Low |
 | 4.2 | Group chat | 2 to 6 bots and the user in one chat | Add members to conversations. Named bots answer; otherwise one is picked. Private memory stays out of the group | M | Low |
 | 4.3 | Bot email address | The bot has its own address | A mail provider on our own domain sends incoming mail to a webhook. Only allowed senders can start work. New contacts need approval, and sending is limited | L | Low |
 | 4.4 | Bot templates | Start from a ready-made bot | Templates are saved bot builder drafts, so they need no code. Start with a marketing bot and a pull request reviewer | S | None |
