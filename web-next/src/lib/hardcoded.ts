@@ -73,7 +73,7 @@ const RULES: BotRule[] = [
 ].map(([id, label, choice, locked, warning]) => ({ id, label, choice, locked: !!locked, warning: warning ?? "" }) as BotRule);
 const TEMPLATES = [
   { id: "pull-request-reviewer", name: "Pull Request Reviewer", about: "Reads each new pull request and writes a review for you to approve", needs: ["github_read", "github_review"], questions: [] },
-  { id: "marketing", name: "Marketing Bot", about: "Writes three posts a week from what’s new in your field", needs: ["web"], questions: [{ text: "What do you sell, and to whom?", example: "Handmade office chairs, to small companies in Pune" }] },
+  { id: "marketing", name: "Marketing Bot", about: "Writes three posts a week for your business, ready to publish", needs: ["web"], questions: [{ text: "What do you sell, and to whom?", example: "Handmade office chairs, to small companies in Pune" }] },
   { id: "inbox-helper", name: "Inbox Helper", about: "Sorts your new email each morning and writes replies for you to check", needs: ["read_email", "send_email"], questions: [] },
 ];
 const RULE_FOR: Record<string, string> = { send_email: "send_email", create_calendar_event: "add_events", github_comment: "github_review", github_review: "github_review", github_create_issue: "github_issues", github_change_issue: "github_issues" };
@@ -733,7 +733,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
         return json({
           name: t.name, job: [`${t.about}.`, ...answers.filter(Boolean)].join(" "), daily_limit_inr: 50, run_limit_inr: 10, rules: withRules(RULES, on),
           routines: [{ name: "Every Monday", instructions: `${t.about}.`, schedule: { days: [0], time: "09:00", skip: [] }, trigger: null, holidays: "" }],
-          limits: [], setup: t.questions.filter((_, i) => !answers[i]).map((q) => `You skipped this, so add it to the job below: ${q.text}`),
+          limits: [], setup: t.questions.filter((_, i) => !answers[i]).map((q) => `You skipped a question. Put your answer in the job below: ${q.text}`),
         });
       }
       if (method === "GET") return json(bots);

@@ -81,7 +81,7 @@ export default function BotNew() {
             <p className="text-muted-foreground">{picked.template.about}</p>
             <div className="mt-6 space-y-5">
               {picked.template.questions.map((q, i) => <Field key={q.text} label={q.text}>{(p) => <Input {...p} autoFocus={i === 0} maxLength={150} disabled={busy} placeholder={q.example} value={picked.answers[i]} onChange={(e) => setPicked({ ...picked, answers: picked.answers.map((a, n) => (n === i ? e.target.value : a)) })} />}</Field>)}
-              <p className="text-muted-foreground">Not sure? Leave it empty. You can add it to the job later.</p>
+              <p className="text-muted-foreground">Not sure? Leave it empty. You can fill it in on the next screen.</p>
             </div>
             <div className="mt-6 flex gap-2"><Button type="submit" disabled={busy}>{busy && <Loader className="animate-spin" />}Continue<ArrowRight /></Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setPicked(null)}>Back</Button></div>
           </motion.form>

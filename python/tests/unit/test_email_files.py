@@ -201,13 +201,16 @@ async def test_nothing_is_promised_that_is_not_attached(files) -> None:  # noqa:
         assert (await prepare({**SEND, "body": body}, ctx))["body"] == body
 
 
-def test_a_table_in_a_pdf_keeps_its_columns() -> None:
+def test_a_table_in_a_pdf_keeps_its_columns(monkeypatch) -> None:
     from io import BytesIO
 
     from pypdf import PdfReader
 
+    from jarvis_ai.files import pdf
     from jarvis_ai.files.pdf import read_page, with_columns
     from jarvis_ai.office import make
+
+    monkeypatch.setattr(pdf, "LAYOUT_SECONDS", float("inf"))  # the time counted is that of all tests so far
 
     def said(markdown: str) -> str:
         return read_page(PdfReader(BytesIO(make("pdf", "Bill", {"markdown": markdown}))).pages[0])

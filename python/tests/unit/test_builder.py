@@ -13,7 +13,7 @@ from jarvis_ai.apps.catalog import APPS
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.builder import Can, DraftError, build, draft_bot, improve, what_it_can
 from jarvis_ai.builder.draft import read_draft
-from jarvis_ai.builder.templates import BY_ID, MAX_ANSWER, TEMPLATES, fill
+from jarvis_ai.builder.templates import BY_ID, MAX_ANSWER, TEMPLATES, TO_WRITE, fill
 from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.skills import SkillError
 
@@ -332,6 +332,8 @@ def test_every_template_opens(template) -> None:
     plain = fill(template, [], everything)
     assert plain.job == template.job and plain.limits == list(template.limits)
     assert len(plain.setup) == sum("(optional)" not in q.text for q in template.questions)
+    assert (TO_WRITE in "".join(r.instructions for r in plain.routines)) == bool(plain.setup and template.routine)
+    assert TO_WRITE not in "".join(r.instructions for r in longest.routines)
     assert not any(r.unfinished for r in plain.routines) and len(plain.routines) == (template.routine is not None)
     policy_rules.check(plain.rules)
     assert "allow" not in {c for a, c in plain.rules.items() if a not in ("github_read",)}  # sending and posting always ask first

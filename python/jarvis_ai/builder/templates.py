@@ -14,7 +14,7 @@ WEEKDAYS = ["mon", "tue", "wed", "thu", "fri"]
 
 @dataclass(frozen=True)
 class Question:
-    """A fact only the user knows. What they say goes into the job, after the label."""
+    """A fact only the user knows. What they say goes after the label, into the job and into what the routine does."""
 
     text: str
     label: str
@@ -63,7 +63,7 @@ TEMPLATES = (
     Template(
         id="marketing",
         name="Marketing Bot",
-        about="Writes three posts a week from what’s new in your field",
+        about="Writes three posts a week for your business, ready to publish",
         job="You help the user market their business. Write plainly and warmly, without hype. Never invent facts, numbers or customers.",
         needs=("web",),
         questions=(
@@ -72,10 +72,10 @@ TEMPLATES = (
         ),
         routine={
             "name": "Posts for the week",
-            "instructions": "If your job doesn't say what the user sells, ask for it in one line and stop.\n"
-            "Read the user's website if you know it. Then search for what is new in their field from the last 7 days, and what similar businesses posted or launched.\n"
-            "Write 3 posts ready to publish, each on a different idea and under 100 words. For each, give the text, the idea behind it in one line, a suggestion for a picture, "
-            "and a link to the source of any fact. Don't repeat ideas from earlier weeks.",
+            "instructions": "Write 3 social media posts for the user's business, ready to publish, each on a different idea and under 100 words. To find ideas, read the user's website if you know it, "
+            "and search for what their customers ask and care about and what similar businesses post. A page of any age is fine for an idea.\n"
+            "For each post, give the text, the idea behind it in one line, a suggestion for a picture, and a link to the source if the post states a fact. Don't mention dates or other companies in a post. "
+            "Don't repeat ideas from earlier weeks.",
             "days": ["mon"], "time": "09:00",
         },
         limits=("It writes the posts and you publish them. It can’t post to Instagram, X or LinkedIn.", "It only sees the public posts that a web search finds."),
@@ -125,8 +125,7 @@ TEMPLATES = (
         ),
         routine={
             "name": "What rivals changed",
-            "instructions": "If your job doesn't name any rivals, ask for them in one line and stop.\n"
-            "For each rival, check their website, prices, news or blog, and job openings. Compare with what you reported before, and report only what is new or different: "
+            "instructions": "For each rival, check their website, prices, news or blog, and job openings. Compare with what you reported before, and report only what is new or different: "
             "what changed, when, the link, and in one line what it may mean for the user. The first time, report how things stand now. If nothing changed for a rival, say so in one line.",
             "days": ["mon"], "time": "09:00",
         },
@@ -144,8 +143,7 @@ TEMPLATES = (
         ),
         routine={
             "name": "New customers",
-            "instructions": "If your job doesn't say what the user sells or who their ideal customer is, ask for it in one line and stop.\n"
-            "Find up to 10 companies that fit and that you haven't reported before. For each, give its name, website, why it fits, whom to write to and the business address they publish, if any, "
+            "instructions": "Find up to 10 companies that fit and that you haven't reported before. For each, give its name, website, why it fits, whom to write to and the business address they publish, if any, "
             "with a link that shows it. Then write a first message of at most 80 words that mentions something true about them. Send nothing. The user will say in the chat which ones to send.",
             "days": ["tue"], "time": "09:00",
         },
@@ -161,6 +159,7 @@ TEMPLATES = (
         limits=("It doesn’t book. It gives you links so you can.", "It sees the prices on public pages, which may be out of date."),
     ),
 )
+TO_WRITE = "(write it here)"
 BY_ID = {t.id: t for t in TEMPLATES}
 
 
@@ -173,12 +172,19 @@ def offered(apps: tuple) -> list[Template]:
 def fill(template: Template, answers: list[str], can: Can) -> Draft:
     """The setup to check. An answer left out is said, so the user can add it."""
     said = [" ".join(a.split())[:MAX_ANSWER].rstrip(" .") for a in answers] + [""] * len(template.questions)
-    facts = [f"{q.label}: {a}." for q, a in zip(template.questions, said, strict=False) if a]
+    asked = list(zip(template.questions, said, strict=False))
+    skipped = [q for q, a in asked if not a and "(optional)" not in q.text]
+    routine = template.routine
+    if routine:  # small models overlook what only the job says
+        lines = [f"{q.label}: {a or TO_WRITE}" for q, a in asked if a or q in skipped]
+        if skipped:
+            lines.append(f"If a line above still says {TO_WRITE}, ask the user for it in one line and stop.")
+        routine = routine | {"instructions": "\n".join([*lines, routine["instructions"]])}
     data = {
-        "name": template.name, "job": " ".join([template.job, *facts]), "needs": list(template.needs),
-        "routines": [template.routine] if template.routine else [], "limits": list(template.limits),
+        "name": template.name, "job": " ".join([template.job, *(f"{q.label}: {a}." for q, a in asked if a)]), "needs": list(template.needs),
+        "routines": [routine] if routine else [], "limits": list(template.limits),
     }
     draft = read_draft(json.dumps(data), "", can, may_ask=False)
     assert draft is not None  # tests open every template
-    skipped = [f"You skipped this, so add it to the job below: {q.text}" for q, a in zip(template.questions, said, strict=False) if not a and "(optional)" not in q.text]
-    return replace(draft, setup=draft.setup + skipped, rules=draft.rules | {a: policy_rules.NEVER for a in template.off})
+    notes = [f"You skipped a question. Put your answer where it says “{TO_WRITE}” below: {q.text}" for q in skipped]
+    return replace(draft, setup=draft.setup + notes, rules=draft.rules | {a: policy_rules.NEVER for a in template.off})
