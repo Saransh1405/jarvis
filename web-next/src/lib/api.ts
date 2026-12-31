@@ -575,6 +575,13 @@ export const deleteMemory = (id: string) => request<null>("DELETE", `/api/v1/mem
 /** One bot's memories, or everything saved about you by any bot. */
 export const forgetAllMemories = (botId = "") =>
   request<{ deleted?: number }>("DELETE", withBot("/api/v1/memories", botId), "Couldn’t forget everything.").then((d) => Number(d?.deleted ?? 0));
+/** One fact another assistant knew. like: a saved memory that is close to it. */
+export type FoundFact = { content: string; kind: string; private: boolean; known: boolean; like_id: string; like: string };
+/** The facts in a pasted answer. Saves nothing. Counts as one message. */
+export const readImport = (text: string) =>
+  request<{ facts: FoundFact[]; left_out: number }>("POST", "/api/v1/memories/import/read", "Couldn’t read that.", { text });
+export const saveImport = (facts: { content: string; kind: string; replaces: string | null }[]) =>
+  request<{ saved: number; known: number; refused: number }>("POST", "/api/v1/memories/import", "Couldn’t save those facts.", { facts });
 export const exportMemories = () =>
   request<{ memories: MemoryItem[] }>("GET", "/api/v1/memories/export", "Couldn’t export your memory.");
 
@@ -765,6 +772,12 @@ export type BotDraft = { questions: string[]; cannot: string; instead: string; b
 /** Saves nothing. Counts as one message. An empty answer means "you choose". */
 export const draftBot = (description: string, answers: { question: string; answer: string }[]) =>
   request<BotDraft>("POST", "/api/v1/bots/draft", "Couldn’t set up that bot.", { description, answers });
+/** A ready-made bot. An answer goes into its job. */
+export type BotTemplate = { id: string; name: string; about: string; questions: { text: string; example: string }[] };
+export const fetchTemplates = () => request<BotTemplate[]>("GET", "/api/v1/bots/templates", "Couldn’t load the ready-made bots.");
+/** Its setup to check. Saves nothing and uses no message. */
+export const openTemplate = (id: string, answers: string[]) =>
+  request<BotSetup>("POST", `/api/v1/bots/templates/${encodeURIComponent(id)}`, "Couldn’t open that one.", { answers });
 /** Creates the bot. Its routines start switched off. */
 export const buildBot = (bot: BotFields & { rules: Record<string, RuleChoice>; routines: Omit<RoutineSetup, "holidays">[] }) =>
   request<Bot>("POST", "/api/v1/bots/build", "Couldn’t create that bot.", bot);

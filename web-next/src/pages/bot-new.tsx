@@ -1,6 +1,6 @@
 import { ArrowRight, Loader, Pencil, Plus, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { BotFieldset, RuleList } from "@/components/app/bot-form";
@@ -12,20 +12,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { BOT_COLORS, RULES } from "@/data/constants";
-import { buildBot, draftBot, useNeed, useStore, type BotFields } from "@/data/store";
+import { buildBot, draftBot, openTemplate, useNeed, useStore, type BotFields } from "@/data/store";
 import type { BotRule, BotSetup, Resource } from "@/data/types";
+import { fetchTemplates, type BotTemplate } from "@/lib/api";
 import { startText } from "@/lib/format";
-
-const IDEAS = [
-  ["Watch prices", "Check the price of the Nimbus 13 laptop every morning and tell me when it drops below ₹65,000."],
-  ["Market brief", "Every weekday at 9:30, sum up what moved the Indian markets, with a source for each point."],
-  ["Bill tracker", "Track my bills from my email and tell me every Monday what’s due. Always ask before emailing anyone."],
-] as const;
 
 const MAX_ROUTINES = 3;
 
 type RoutineDraft = BotSetup["routines"][number] & { key: number };
-type Draft = Pick<BotSetup, "limits" | "setup"> & { fields: BotFields; rules: BotRule[]; routines: RoutineDraft[]; byHand: boolean };
+type Draft = Pick<BotSetup, "limits" | "setup"> & { fields: BotFields; rules: BotRule[]; routines: RoutineDraft[]; from: "words" | "hand" | "template" };
 const blankRoutine = (key: number): RoutineDraft => ({ key, name: "", instructions: "", schedule: { days: [0, 1, 2, 3, 4], time: "09:00", skip: [] }, trigger: null, holidays: "" });
 
 const NEED: Resource[] = ["bots"];
@@ -39,6 +34,9 @@ export default function BotNew() {
   const [error, setError] = useState("");
   const [d, setD] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  const [templates, setTemplates] = useState<BotTemplate[]>([]);
+  const [picked, setPicked] = useState<{ template: BotTemplate; answers: string[] } | null>(null);
+  useEffect(() => { fetchTemplates().then(setTemplates, () => {}); }, []); // without them the page still works
   const color = BOT_COLORS[count % BOT_COLORS.length]![0];
 
   function write(words: string) {
@@ -46,6 +44,16 @@ export default function BotNew() {
     setAsked([]); // they were about the old words
     setRefusal(null);
     setError("");
+  }
+  function review({ rules, routines, limits, setup, ...fields }: BotSetup, from: Draft["from"]) {
+    setD({ fields: { ...fields, color }, rules, routines: routines.map((r, key) => ({ ...r, key })), limits, setup, from });
+  }
+  async function use(template: BotTemplate, answers: string[]) {
+    if (busy) return;
+    setBusy(true);
+    const setup = await openTemplate(template.id, answers.map((a) => a.trim()));
+    setBusy(false);
+    if (setup) review(setup, "template");
   }
   async function describe(e: FormEvent) {
     e.preventDefault();
@@ -56,20 +64,28 @@ export default function BotNew() {
     const got = await draftBot(text.trim(), asked.map((a) => ({ ...a, answer: a.answer.trim() })));
     setBusy(false);
     if (!got) return;
-    if (got.bot) {
-      const { rules, routines, limits, setup, ...fields } = got.bot;
-      setD({ fields: { ...fields, color }, rules, routines: routines.map((r, key) => ({ ...r, key })), limits, setup, byHand: false });
-    } else if (got.questions.length) setAsked(got.questions.map((question) => ({ question, answer: "" })));
+    if (got.bot) review(got.bot, "words");
+    else if (got.questions.length) setAsked(got.questions.map((question) => ({ question, answer: "" })));
     else setRefusal(got);
   }
   useNeed(APPS);
   const apps = useStore((s) => s.connections);
-  const byHand = () => setD({ fields: { name: "", job: text.trim().slice(0, 500), color, daily_limit_inr: 50, run_limit_inr: 10 }, rules: [...RULES, ...apps.flatMap((c) => (c.available && c.rules) || [])], routines: [], limits: [], setup: [], byHand: true });
+  const byHand = () => setD({ fields: { name: "", job: text.trim().slice(0, 500), color, daily_limit_inr: 50, run_limit_inr: 10 }, rules: [...RULES, ...apps.flatMap((c) => (c.available && c.rules) || [])], routines: [], limits: [], setup: [], from: "hand" });
 
   return (
-    <Page title="New bot" width="narrow" need={NEED} back={{ to: "/bots", label: "Bots" }} description={d ? (d.byHand ? "Give it one job. Nothing is created until you say so." : "A first draft from your words. Change anything that isn’t right.") : "Describe the job in your own words. You’ll check everything before it starts."} skeleton={<></>}>
+    <Page title="New bot" width="narrow" need={NEED} back={{ to: "/bots", label: "Bots" }} description={d ? { hand: "Give it one job. Nothing is created until you say so.", words: "A first draft from your words. Change anything that isn’t right.", template: "Ready-made for you to check. Change anything that isn’t right." }[d.from] : picked ? "A few words from you make it useful from the first day." : "Describe the job in your own words. You’ll check everything before it starts."} skeleton={<></>}>
       <AnimatePresence mode="wait" initial={false}>
-        {!d ? (
+        {!d && picked ? (
+          <motion.form key="template" onSubmit={(e) => { e.preventDefault(); void use(picked.template, picked.answers); }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.18 }}>
+            <h2 className="text-lg font-semibold">{picked.template.name}</h2>
+            <p className="text-muted-foreground">{picked.template.about}</p>
+            <div className="mt-6 space-y-5">
+              {picked.template.questions.map((q, i) => <Field key={q.text} label={q.text}>{(p) => <Input {...p} autoFocus={i === 0} maxLength={150} disabled={busy} placeholder={q.example} value={picked.answers[i]} onChange={(e) => setPicked({ ...picked, answers: picked.answers.map((a, n) => (n === i ? e.target.value : a)) })} />}</Field>)}
+              <p className="text-muted-foreground">Not sure? Leave it empty. You can add it to the job later.</p>
+            </div>
+            <div className="mt-6 flex gap-2"><Button type="submit" disabled={busy}>{busy && <Loader className="animate-spin" />}Continue<ArrowRight /></Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setPicked(null)}>Back</Button></div>
+          </motion.form>
+        ) : !d ? (
           <motion.form key="describe" onSubmit={(e) => void describe(e)} noValidate exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.18 }}>
             <Field label="What should this bot do?" error={error}>{(p) => <Textarea {...p} autoFocus rows={5} maxLength={2000} disabled={busy} className="min-h-36 p-4 text-base md:text-base" value={text} onChange={(e) => write(e.target.value)} placeholder="Say what to look for, how often, and what it must never do" />}</Field>
             {asked.length > 0 && (
@@ -89,15 +105,15 @@ export default function BotNew() {
               <Button type="button" variant="ghost" disabled={busy} onClick={byHand}>Set up by hand</Button>
               <p className="ml-auto text-xs text-muted-foreground">Uses one message from your plan</p>
             </div>
-            {!text && (
-              <Section title="Or start from one of these" className="mt-12">
-                <ul className="grid gap-3 sm:grid-cols-3">{IDEAS.map(([title, body]) => <li key={title}><button type="button" onClick={() => write(body)} className="h-full w-full rounded-lg border p-4 text-left hover:border-input/60 hover:bg-muted"><span className="block font-medium">{title}</span><span className="mt-1 block text-muted-foreground">{body}</span></button></li>)}</ul>
+            {!text && templates.length > 0 && (
+              <Section title="Or start from a ready-made bot" note="Opening one doesn’t use a message." className="mt-12">
+                <ul className="grid gap-3 sm:grid-cols-2">{templates.map((t) => <li key={t.id}><button type="button" disabled={busy} onClick={() => (t.questions.length ? setPicked({ template: t, answers: t.questions.map(() => "") }) : void use(t, []))} className="h-full w-full rounded-lg border p-4 text-left hover:border-input/60 hover:bg-muted"><span className="block font-medium">{t.name}</span><span className="mt-1 block text-muted-foreground">{t.about}</span></button></li>)}</ul>
               </Section>
             )}
           </motion.form>
         ) : (
           <motion.div key="review" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.24 }}>
-            <Review d={d} setD={setD} back={() => setD(null)} done={(id) => navigate(`/bots/${id}`)} />
+            <Review d={d} setD={setD} back={() => { setD(null); setPicked(null); }} done={(id) => navigate(`/bots/${id}`)} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -156,7 +172,7 @@ function Review({ d, setD, back, done }: { d: Draft; setD: (d: Draft) => void; b
           {d.routines.length < MAX_ROUTINES && <Button type="button" variant="outline" onClick={() => setD({ ...d, routines: [...d.routines, blankRoutine(Math.max(-1, ...d.routines.map((r) => r.key)) + 1)] })}><Plus />{d.routines.length ? "Add another" : "Add a routine"}</Button>}
         </div>
       </Section>
-      <Section title="What it may do" note={d.byHand ? "Connected apps start off. Turn on the ones its job needs." : "Email, calendar, browser and connected apps start off unless the job needs them."}><RuleList name="new" rules={d.rules} onChange={(id, choice) => setD({ ...d, rules: d.rules.map((r) => (r.id === id ? { ...r, choice } : r)) })} /></Section>
+      <Section title="What it may do" note={d.from === "hand" ? "Connected apps start off. Turn on the ones its job needs." : "Email, calendar, browser and connected apps start off unless the job needs them."}><RuleList name="new" rules={d.rules} onChange={(id, choice) => setD({ ...d, rules: d.rules.map((r) => (r.id === id ? { ...r, choice } : r)) })} /></Section>
       <div className="flex justify-end gap-2 border-t pt-5"><Button type="button" variant="outline" onClick={() => navigate("/bots")}>Cancel</Button><Button type="submit" disabled={busy}>{busy && <Loader className="animate-spin" />}Create bot</Button></div>
     </form>
   );
