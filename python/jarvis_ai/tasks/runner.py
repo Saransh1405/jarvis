@@ -581,7 +581,7 @@ class TaskRunner:
             if child is not None:  # the user stopped the first task just now
                 await self._store.transition(child.id, ACTIVE_STATUSES, "cancelled", result="Stopped. You cancelled it.", finished_at=_now())
             return False
-        if child is not None:
+        if child is not None and child.status == "queued" and child.started_at is None:  # a run that starts again finds it going already
             await self.dispatch(child)
         return True
 
