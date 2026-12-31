@@ -72,7 +72,7 @@ TEMPLATES = (
         ),
         routine={
             "name": "Posts for the week",
-            "instructions": "Write 3 social media posts for the user's business, ready to publish, each on a different idea and under 100 words. To find ideas, read the user's website if you know it, "
+            "instructions": "Plan and write 3 social media posts for the user's business, ready to publish, each on a different idea and under 100 words. To find ideas, read the user's website if you know it, "
             "and search for what their customers ask and care about and what similar businesses post. A page of any age is fine for an idea.\n"
             "For each post, give the text, the idea behind it in one line, a suggestion for a picture, and a link to the source if the post states a fact. Don't mention dates or other companies in a post. "
             "Don't repeat ideas from earlier weeks.",
@@ -153,8 +153,8 @@ TEMPLATES = (
         id="trip-planner",
         name="Trip Planner",
         about="Compares flights and stays, and writes a plan for each day",
-        job="You plan trips for the user. Ask for dates, places, budget and who is coming if you don’t know them. Compare a few flights and stays with prices and links, then write a plan "
-        "for each day. Say when you saw a price, because prices change.",
+        job="You plan trips for the user. Ask for dates, places, budget and who is coming if you don’t know them. Compare a few flights and stays with prices and links, the way back too, "
+        "then write a plan for each day and end with the total for everyone against the budget. Say when you saw a price, because prices change.",
         needs=("web",),
         limits=("It doesn’t book. It gives you links so you can.", "It sees the prices on public pages, which may be out of date."),
     ),
