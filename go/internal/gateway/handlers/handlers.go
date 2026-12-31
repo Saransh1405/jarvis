@@ -86,6 +86,20 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/conversations/"+c.Param("id")+"/messages")
 		})
 
+		// Group chats. What is said in them goes through /chat/stream and /conversations/:id/messages.
+		api.GET("/groups", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/groups")
+		})
+		api.POST("/groups", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/groups")
+		})
+		api.PATCH("/groups/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/groups/"+url.PathEscape(c.Param("id")))
+		})
+		api.DELETE("/groups/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/groups/"+url.PathEscape(c.Param("id")))
+		})
+
 		// Only the records, and what is said into the message box. Other contents go straight between the browser and storage.
 		api.GET("/files", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/files")

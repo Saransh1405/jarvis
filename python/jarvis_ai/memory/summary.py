@@ -11,16 +11,21 @@ def estimate_tokens(messages) -> int:
     return sum(len(getattr(message, "content", "") or "") for message in messages) // 4
 
 
-async def maybe_roll_summary(conversations, llm, memory, user_id: str, conversation_id: str) -> None:
+def _line(message) -> str:
+    return f"{message.role}: {message.content}" if message.content else ""
+
+
+async def maybe_roll_summary(conversations, llm, memory, user_id: str, conversation_id: str, *, keep: int = SUMMARY_KEEP, line=_line) -> None:
+    """keep = how many of the last messages stay out of it. line = how a message is written down, or "" to leave it out."""
     if llm is None or getattr(llm, "name", "") == "stub":
         return
     if conversations is None or not hasattr(conversations, "set_summary"):
         return
     messages = await conversations.list_messages(user_id, conversation_id, limit=200)
-    if estimate_tokens(messages) < SUMMARY_TOKEN_THRESHOLD or len(messages) <= SUMMARY_KEEP:
+    if estimate_tokens(messages) < SUMMARY_TOKEN_THRESHOLD or len(messages) <= keep:
         return
-    older = messages[:-SUMMARY_KEEP]
-    transcript = "\n".join(f"{message.role}: {message.content}" for message in older if message.content)
+    older = messages[:-keep]
+    transcript = "\n".join(filter(None, map(line, older)))
     if not transcript.strip():
         return
     summary = (

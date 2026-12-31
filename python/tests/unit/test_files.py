@@ -407,7 +407,7 @@ class Pending:
 
     async def create(self, **fields):
         fields["messages"] = json.loads(json.dumps(fields["messages"]))  # saved as JSON
-        self.row = SimpleNamespace(id="a", status="pending", created_at=datetime.now(timezone.utc), task_id=None, **fields)
+        self.row = SimpleNamespace(id="a", status="pending", created_at=datetime.now(timezone.utc), task_id=None, bot_id=None, **fields)
         return "a"
 
     async def get_for_user(self, action_id, user_id):

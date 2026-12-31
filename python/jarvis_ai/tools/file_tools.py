@@ -175,7 +175,7 @@ async def _search(args: dict[str, Any], ctx: ToolContext) -> str:
     if not words:
         return "Error: say what to look for."
     try:
-        found = await ctx.files.search(ctx.user_id, ctx.bot_scope, str(args.get("name") or ""), words[:500])
+        found = await ctx.files.search(ctx.user_id, ctx.bot_scope, str(args.get("name") or ""), words[:500], ctx.conversation_id)
     except (LookupError, FileError, StorageError) as exc:
         return f"Error: {exc}"
     if not found:
@@ -192,7 +192,7 @@ async def _add_up(args: dict[str, Any], ctx: ToolContext) -> str:
     if ask["equals"] and not ask["where"]:
         return "Error: say in “where” which column must hold that."
     try:
-        found = await ctx.files.add_up(ctx.user_id, ctx.bot_scope, str(args.get("name") or ""), ask)
+        found = await ctx.files.add_up(ctx.user_id, ctx.bot_scope, str(args.get("name") or ""), ask, ctx.conversation_id)
     except (LookupError, FileError, StorageError) as exc:
         return f"Error: {exc}"
     if "error" in found:

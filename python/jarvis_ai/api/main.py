@@ -31,6 +31,8 @@ from jarvis_ai.reports import build_reports
 from jarvis_ai.reports.routes import router as reports_router
 from jarvis_ai.findings import findings_store
 from jarvis_ai.findings.routes import router as findings_router
+from jarvis_ai.groups import Groups
+from jarvis_ai.groups.routes import router as groups_router
 from jarvis_ai.skills import Skills, skills_store
 from jarvis_ai.skills.routes import router as skills_router
 from jarvis_ai.suggestions import suggestions_store
@@ -150,6 +152,7 @@ async def lifespan(app: FastAPI):
     )
     skills = Skills(saved_skills, bots=bots, billing=billing, user_settings=user_settings, google=google, web=web, apps=apps, files=files)
     app.state.bots = bots
+    app.state.groups = Groups(conversations, bots) if conversations is not None else None
     app.state.files = files
     app.state.reports = reports
     reports.skills = skills
@@ -279,6 +282,7 @@ app.include_router(apps_router)
 app.include_router(model_keys_router)
 app.include_router(billing_router)
 app.include_router(bots_router)
+app.include_router(groups_router)
 app.include_router(builder_router)
 app.include_router(skills_router)
 app.include_router(findings_router)
@@ -464,8 +468,10 @@ async def list_conversation_messages(
     if rows is None:
         raise HTTPException(status_code=404, detail="conversation not found")
     items = [MessageItem(**row) for row in rows]
-    calls = (items[-1].metadata or {}).get("tool_calls") if items else None
-    if calls:  # a question still open at the end
+    for item in items:
+        calls = (item.metadata or {}).get("tool_calls")
+        if not calls or not (item is items[-1] or item.metadata.get("open")):  # only a question still open
+            continue
         call = calls[0].get("function", {})
         name = call.get("name", "")
         try:
@@ -473,7 +479,7 @@ async def list_conversation_messages(
         except ValueError:
             arguments = {}
         extra = {"words": ask_words(name), "editable": editable(name, arguments)}
-        items[-1].metadata = {**items[-1].metadata, **{k: v for k, v in extra.items() if v}}
+        item.metadata = {**item.metadata, **{k: v for k, v in extra.items() if v}}
     return items
 
 

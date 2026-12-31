@@ -17,11 +17,13 @@ import (
 const (
 	requestIDHeader = "X-Request-ID"
 	forwardTimeout  = 5 * time.Minute
+	streamTimeout   = 30 * time.Minute // up to six bots answer one after another in a group chat
 )
 
 type Client struct {
-	baseURL    string
-	httpClient *http.Client
+	baseURL      string
+	httpClient   *http.Client
+	streamClient *http.Client
 }
 
 func NewClient(baseURL string) *Client {
@@ -30,6 +32,7 @@ func NewClient(baseURL string) *Client {
 		httpClient: &http.Client{
 			Timeout: forwardTimeout,
 		},
+		streamClient: &http.Client{Timeout: streamTimeout},
 	}
 }
 
@@ -71,7 +74,13 @@ func (p *Client) doForward(c *gin.Context, backendPath string, stream bool, head
 		req.ContentLength = int64(len(body))
 	}
 
-	resp, err := p.httpClient.Do(req)
+	client := p.httpClient
+	if stream {
+		client = p.streamClient
+		// The server's own limit is for whole answers. Not every writer can change it, and then that limit stays.
+		_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(streamTimeout))
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		response.Error(c, http.StatusBadGateway, "upstream_error", "python api unavailable")
 		return

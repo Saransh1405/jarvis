@@ -90,13 +90,16 @@ function openQuestion(m: api.ChatMessage): PendingAction | null {
     return null;
   }
 }
+/** Groups name the main bot by its own id. */
+const groupBot = (id: string) => (id === mainId ? MAIN : id);
+const toGroup = (g: api.Group): Chat => ({ id: g.id, title: g.title, bot_id: "", group: g.bot_ids.map(groupBot), updated_at: g.updated_at, messages: null });
 export const NEEDS_OK = "Before I do this, I need your OK.";
 const isAsk = (text: string) => /action `[^`]+`/i.test(text);
 const toMessages = (rows: api.ChatMessage[]): Message[] =>
   rows.map((m, i) => {
     const asks = m.role === "assistant" && isAsk(m.content);
-    const pending = asks && i === rows.length - 1 ? openQuestion(m) : null;
-    return { id: m.id, role: m.role === "user" ? "user" : "assistant", content: asks ? NEEDS_OK : m.content, at: m.created_at ?? "", ...(pending ? { pending } : {}), ...(m.metadata?.files ? { files: m.metadata.files } : {}), ...(m.metadata?.reports ? { reports: m.metadata.reports } : {}) };
+    const pending = asks && (m.metadata?.open ?? i === rows.length - 1) ? openQuestion(m) : null;
+    return { id: m.id, role: m.role === "user" ? "user" : "assistant", content: asks ? NEEDS_OK : m.content, at: m.created_at ?? "", ...(pending ? { pending } : {}), ...(m.metadata?.files ? { files: m.metadata.files } : {}), ...(m.metadata?.reports ? { reports: m.metadata.reports } : {}), ...(m.metadata?.bot_id ? { by: { id: groupBot(m.metadata.bot_id), name: m.metadata.bot_name ?? "A bot" } } : {}) };
   });
 
 // ---------- loading ----------
@@ -124,7 +127,10 @@ const LOADERS: Record<Resource, () => Promise<Partial<State> | (() => Partial<St
   tasks: async () => { const t = (await api.fetchTasks()).map(toTask); return () => ({ tasks: withOlder(t) }); },
   routines: async () => { const r = (await api.fetchSkills()).map(toRoutine); return () => ({ routines: staying(r) }); },
   chats: async () => {
-    const found = await everyBot(async (id) => (await api.fetchConversations(apiBot(id))).map((c): Chat => ({ id: c.id, title: c.title, bot_id: id, updated_at: c.updatedAt, messages: null })));
+    const chats = await everyBot(async (id) => (await api.fetchConversations(apiBot(id))).map((c): Chat => ({ id: c.id, title: c.title, bot_id: id, updated_at: c.updatedAt, messages: null })));
+    // A server from before group chats, or one without a database, has none.
+    const groups = await api.fetchGroups().catch((e: unknown) => { if (e instanceof api.ApiError && (e.status === 404 || e.status === 503)) return []; throw e; });
+    const found = [...chats, ...groups.map(toGroup)];
     return () => ({ chats: [...state.chats.filter((c) => c.id.startsWith(NEW)), ...found.map((c) => { const old = state.chats.find((x) => x.id === c.id); return { ...c, messages: old?.messages ?? null, key: old?.key }; })] });
   },
   memories: async () => { const m = await everyBot(async (id) => (await api.fetchMemories("", "", apiBot(id))).map(toMemory)); return () => ({ memories: staying(m) }); },
@@ -445,7 +451,7 @@ export async function deleteBot(id: string): Promise<boolean> {
   if (!r.ok) return false;
   const others = <T extends { bot_id: string }>(list: T[]) => list.filter((x) => x.bot_id !== id);
   if (state.routines.some((r) => r.bot_id === id && r.shared)) void refresh("routines"); // those stay, with the main bot
-  setState((s) => ({ bots: s.bots.filter((b) => b.id !== id), tasks: others(s.tasks), routines: others(s.routines), chats: others(s.chats), memories: others(s.memories), reports: others(s.reports) }));
+  setState((s) => ({ bots: s.bots.filter((b) => b.id !== id), tasks: others(s.tasks), routines: others(s.routines), chats: others(s.chats).map((c) => (c.group ? { ...c, group: c.group.filter((b) => b !== id) } : c)), memories: others(s.memories), reports: others(s.reports) }));
   return true;
 }
 export async function loadFindings(botId: string) {
@@ -502,9 +508,10 @@ const editChat = (id: string, f: (c: Chat) => Chat) => setState((s) => ({ chats:
 const addMessage = (id: string, m: Message) => editChat(id, (c) => ({ ...c, updated_at: now(), messages: [...(c.messages ?? []), m] }));
 const now = () => new Date().toISOString();
 
-type Stream = { stop: AbortController; phase: "thinking" | "writing" };
+type Stream = { stop: AbortController; phase: "thinking" | "writing"; /** Whose turn it is in a group chat. */ bot?: string };
 const streams = new Map<string, Stream>();
 export const useAnswering = (chatId: string | undefined) => useSyncExternalStore(subscribe, () => (chatId ? streams.get(chatId)?.phase : undefined));
+export const useAnsweringBot = (chatId: string | undefined) => useSyncExternalStore(subscribe, () => (chatId ? streams.get(chatId)?.bot : undefined));
 export const stopAnswer = (chatId: string) => streams.get(chatId)?.stop.abort();
 
 /** A new chat gets its real id with the first answer. Screens showing the old id move to this one. */
@@ -528,15 +535,69 @@ export function sendMessage(text: string, chatId: string | null, botId: string, 
   const mine: Message = { id: newId("m"), role: "user", content: text, at: now(), files };
   if (chatId) addMessage(id, mine);
   else setState((s) => ({ chats: [{ id, title: text.length > 60 ? `${text.slice(0, 57)}…` : text, bot_id: botId, updated_at: now(), messages: [mine] }, ...s.chats] }));
-  void answer(id, text, botId, files);
+  if (state.chats.find((c) => c.id === id)?.group) void answerGroup(id, text, files);
+  else void answer(id, text, botId, files);
   return id;
 }
 export function retryMessage(chatId: string, failedId: string) {
   const c = state.chats.find((x) => x.id === chatId);
   if (!c?.messages) return;
+  const failed = c.messages.find((m) => m.id === failedId);
   const question = c.messages.slice(0, c.messages.findIndex((m) => m.id === failedId)).reverse().find((m) => m.role === "user");
   editChat(chatId, (x) => ({ ...x, messages: x.messages!.filter((m) => m.id !== failedId) }));
-  if (question) void answer(chatId, question.content, c.bot_id, question.files);
+  if (question && c.group) void answerGroup(chatId, question.content, question.files, failed?.by?.id);
+  else if (question) void answer(chatId, question.content, c.bot_id, question.files);
+}
+
+/** Several bots may answer, one after another, each in a message of its own. only = just this one, again. */
+async function answerGroup(chatId: string, text: string, files: api.FileRef[] = [], only?: string) {
+  const mine = session;
+  const stream: Stream = { stop: new AbortController(), phase: "thinking" };
+  streams.set(chatId, stream);
+  setState({});
+  let id = "";
+  const write = (m: Partial<Message> & { content: string }) =>
+    editChat(chatId, (c) => ({ ...c, updated_at: now(), messages: [...(c.messages ?? []).filter((x) => x.id !== id), { id, role: "assistant", at: now(), ...m }] }));
+  try {
+    await api.streamGroup(text, chatId, (r, phase) => {
+      if (mine !== session) return;
+      const by = { id: groupBot(r.bot.id), name: r.bot.name };
+      if (phase === "thinking") id = newId("m");
+      stream.phase = phase === "writing" ? "writing" : "thinking";
+      stream.bot = phase === "done" ? undefined : by.id;
+      if (phase === "writing") write({ content: r.text, by });
+      else if (phase === "thinking") setState({});
+      else if (r.error) write({ content: r.error, by, error: true, limit: r.limit });
+      else {
+        const pending = r.pendingAction as PendingAction | null;
+        write({ content: pending ? NEEDS_OK : r.text || "I don’t have anything to add.", by, files: r.files, reports: r.reports, ...(pending ? { pending } : {}) });
+      }
+    }, only === MAIN ? mainId : only, stream.stop.signal, files);
+  } catch (e) {
+    if (mine !== session || e instanceof api.UnauthorizedError) return;
+    if (!stream.stop.signal.aborted) { id = newId("m"); write({ content: words(e), error: true, limit: e instanceof api.PlanLimitError }); }
+  } finally {
+    streams.delete(chatId);
+    if (mine === session) setState({});
+  }
+  changes++;
+  void refresh("chats", "tasks", "bots");
+}
+
+/** Raises what the server says, so the form can show it. */
+export async function saveGroup(id: string | null, name: string, bots: string[]): Promise<string> {
+  const ids = bots.map((b) => (b === MAIN ? mainId : b));
+  changes++;
+  const g = toGroup(await (id ? api.updateGroup(id, { name, bot_ids: ids }) : api.createGroup(ids, name)));
+  changes++;
+  setState((s) => ({ chats: id ? s.chats.map((c) => (c.id === id ? { ...c, title: g.title, group: g.group } : c)) : [{ ...g, messages: [] }, ...s.chats] }));
+  return g.id;
+}
+export async function deleteGroup(id: string): Promise<boolean> {
+  stopAnswer(id);
+  const r = await change("The group chat wasn’t deleted", () => api.deleteGroup(id));
+  if (r.ok) setState((s) => ({ chats: s.chats.filter((c) => c.id !== id) }));
+  return r.ok;
 }
 
 async function answer(chatId: string, text: string, botId: string, files: api.FileRef[] = []) {
@@ -585,7 +646,7 @@ export async function answerInChat(chatId: string, m: Message, yes: boolean, alw
   }
   const reply = r.value.message || (yes ? "Done." : "Okay, I won’t do that.");
   const next = api.withActionId(r.value.pending_action ?? null, reply) as PendingAction | null;
-  addMessage(chatId, { id: newId("m"), role: "assistant", content: next ? NEEDS_OK : reply, at: now(), files: r.value.files, reports: r.value.reports, ...(next ? { pending: next } : {}), ...(r.value.bot_id ? { made_bot: r.value.bot_id } : {}) });
+  addMessage(chatId, { id: newId("m"), role: "assistant", ...(m.by ? { by: m.by } : {}), content: next ? NEEDS_OK : reply, at: now(), files: r.value.files, reports: r.value.reports, ...(next ? { pending: next } : {}), ...(r.value.bot_id ? { made_bot: r.value.bot_id } : {}) });
   void refresh("bots", "tasks", "reminders", "routines");
   return true;
 }

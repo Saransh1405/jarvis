@@ -32,7 +32,7 @@ export type AuthMode = "signup" | "login";
 export type Conversation = { id: string; title: string; updatedAt: string };
 export type ChatMessage = {
   id: string; role: "user" | "assistant" | string; content: string; created_at?: string;
-  metadata?: { tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[]; words?: AskWords; editable?: string[]; reason?: string; files?: FileRef[]; reports?: ReportRef[] };
+  metadata?: { /** Whether its question can still be answered. */ open?: boolean; /** Who said it, in a group chat. */ bot_id?: string; bot_name?: string; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[]; words?: AskWords; editable?: string[]; reason?: string; files?: FileRef[]; reports?: ReportRef[] };
 };
 
 export type PendingAction = {
@@ -393,6 +393,13 @@ export async function fetchMessages(conversationId: string): Promise<ChatMessage
   return (rows ?? []).filter((r) => r.role !== "tool" && r.content);
 }
 
+/** A chat with several bots. bot_ids has the main bot's own id, not an empty one. */
+export type Group = { id: string; title: string; bot_ids: string[]; created_at: string; updated_at: string };
+export const fetchGroups = async () => (await request<Group[]>("GET", "/api/v1/groups", "Couldn’t load your group chats.")) ?? [];
+export const createGroup = (bot_ids: string[], name: string) => request<Group>("POST", "/api/v1/groups", "Couldn’t make that group chat.", { bot_ids, name });
+export const updateGroup = (id: string, patch: { bot_ids?: string[]; name?: string }) => request<Group>("PATCH", `/api/v1/groups/${encodeURIComponent(id)}`, "Couldn’t change that group chat.", patch);
+export const deleteGroup = (id: string) => request<null>("DELETE", `/api/v1/groups/${encodeURIComponent(id)}`, "Couldn’t delete that group chat.");
+
 function asPending(raw: unknown): PendingAction | null {
   if (!raw || typeof raw !== "object") return null;
   const p = raw as PendingAction;
@@ -408,14 +415,10 @@ export function withActionId(pending: PendingAction | null, reply: string): Pend
   return m?.[1] ? { ...pending, action_id: m[1] } : null;
 }
 
-export async function streamChat(
-  message: string,
-  conversationId: string | null,
-  onText: (text: string) => void,
-  botId = "",
-  signal?: AbortSignal,
-  files: FileRef[] = [],
-): Promise<StreamResult> {
+type ChatEvent = { type: string; content?: string; conversation_id?: string; error?: string; status_code?: number; pending_action?: unknown; files?: FileRef[]; reports?: ReportRef[]; bot_id?: string; bot_name?: string };
+
+/** Sends a message and gives what the server says about it, piece by piece. */
+async function* chatEvents(message: string, conversationId: string | null, botId: string, signal: AbortSignal | undefined, files: FileRef[]): AsyncGenerator<ChatEvent> {
   const res = await callApi("/api/v1/chat/stream", {
     method: "POST",
     headers: headers(true),
@@ -429,13 +432,6 @@ export async function streamChat(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  let full = "";
-  let convId = conversationId;
-  let pendingAction: PendingAction | null = null;
-  let made: FileRef[] = [];
-  let reports: ReportRef[] = [];
-  let finished = false;
-
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -445,29 +441,65 @@ export async function streamChat(
     for (const block of blocks) {
       const line = block.split("\n").find((l) => l.startsWith("data: "));
       if (!line) continue;
-      let ev: { type: string; content?: string; conversation_id?: string; error?: string; status_code?: number; pending_action?: unknown; files?: FileRef[]; reports?: ReportRef[] };
+      let ev: ChatEvent;
       try {
         ev = JSON.parse(line.slice(6));
       } catch {
         continue;
       }
-      if (ev.type === "token" && ev.content) {
-        full += ev.content;
-        onText(full);
-      } else if (ev.type === "done" || ev.type === "confirm_required") {
-        finished = true;
-        if (ev.conversation_id) convId = ev.conversation_id;
-        pendingAction = asPending(ev.pending_action) ?? pendingAction;
-        made = ev.files ?? made;
-        reports = ev.reports ?? reports;
-      } else if (ev.type === "error") {
+      if (ev.type === "error") {
         const text = ev.error ?? "Jarvis hit an error.";
         throw ev.status_code === 402 ? new PlanLimitError(text) : new Error(text);
       }
+      yield ev;
+    }
+  }
+}
+
+export async function streamChat(
+  message: string,
+  conversationId: string | null,
+  onText: (text: string) => void,
+  botId = "",
+  signal?: AbortSignal,
+  files: FileRef[] = [],
+): Promise<StreamResult> {
+  let full = "";
+  let convId = conversationId;
+  let pendingAction: PendingAction | null = null;
+  let made: FileRef[] = [];
+  let reports: ReportRef[] = [];
+  let finished = false;
+  for await (const ev of chatEvents(message, conversationId, botId, signal, files)) {
+    if (ev.type === "token" && ev.content) {
+      full += ev.content;
+      onText(full);
+    } else if (ev.type === "done" || ev.type === "confirm_required") {
+      finished = true;
+      if (ev.conversation_id) convId = ev.conversation_id;
+      pendingAction = asPending(ev.pending_action) ?? pendingAction;
+      made = ev.files ?? made;
+      reports = ev.reports ?? reports;
     }
   }
   if (!finished) throw new Error("The reply was cut off. Try again.");
   return { conversationId: convId, message: full, pendingAction, files: made, reports };
+}
+
+export type GroupReply = { bot: { id: string; name: string }; text: string; pendingAction: PendingAction | null; files: FileRef[]; reports: ReportRef[]; error: string; /** The plan has run out. */ limit: boolean };
+/** In a group chat, bots answer one after another. onReply is called when one starts, as it writes, and when it is done.
+ *  onlyBot = the one to ask again after its answer failed. */
+export async function streamGroup(message: string, groupId: string, onReply: (r: GroupReply, state: "thinking" | "writing" | "done") => void, onlyBot = "", signal?: AbortSignal, files: FileRef[] = []): Promise<void> {
+  let now: GroupReply = { bot: { id: "", name: "" }, text: "", pendingAction: null, files: [], reports: [], error: "", limit: false };
+  let finished = false;
+  for await (const ev of chatEvents(message, groupId, onlyBot, signal, files)) {
+    if (ev.type === "reply_start") onReply((now = { ...now, text: "", bot: { id: ev.bot_id ?? "", name: ev.bot_name ?? "" } }), "thinking");
+    else if (ev.type === "token" && ev.content) onReply((now = { ...now, text: now.text + ev.content }), "writing");
+    else if (ev.type === "reply") onReply({ ...now, pendingAction: asPending(ev.pending_action), files: ev.files ?? [], reports: ev.reports ?? [] }, "done");
+    else if (ev.type === "reply_error") onReply({ ...now, error: ev.error || "This bot couldn’t answer.", limit: ev.status_code === 402 }, "done");
+    else if (ev.type === "done") finished = true;
+  }
+  if (!finished) throw new Error("The reply was cut off. Try again.");
 }
 
 /** always = also stop asking about this kind of action, for the bot that asked. */

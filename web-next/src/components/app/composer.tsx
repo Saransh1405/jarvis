@@ -1,20 +1,21 @@
 import { ArrowUp, Check, LoaderCircle, Mic, Paperclip, Square, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import type { FileRef } from "@/lib/api";
 import { aboutFiles, useAttachments } from "@/lib/attachments";
 import { canDictate, LONGEST, useDictation } from "@/lib/dictation";
 import { cn } from "@/lib/utils";
 
-type Props = { onSend: (text: string, files?: FileRef[]) => void; /** Whether files can come with it. */ attach?: boolean; examples: string[]; label: string; autoFocus?: boolean; busy?: boolean; onStop?: () => void; disabled?: boolean; className?: string };
+type Props = { onSend: (text: string, files?: FileRef[]) => void; /** Whether files can come with it. */ attach?: boolean; examples: string[]; label: string; autoFocus?: boolean; busy?: boolean; onStop?: () => void; disabled?: boolean; className?: string; /** Names to put in with a tap, as @Name. */ mentions?: string[] };
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 /**
  * The box for talking to Jarvis. It cycles through things you can ask, so nobody faces a blank field.
  * The cycling idea comes from Aceternity UI's "placeholders and vanish input", without the vanish effect.
  */
-export function Composer({ onSend, examples, label, autoFocus, busy, onStop, disabled, className, attach = false }: Props) {
+export function Composer({ onSend, examples, label, autoFocus, busy, onStop, disabled, className, attach = false, mentions = [] }: Props) {
   const [text, setText] = useState("");
   const [i, setI] = useState(0);
   const still = useReducedMotion();
@@ -39,6 +40,15 @@ export function Composer({ onSend, examples, label, autoFocus, busy, onStop, dis
     setText("");
     box.current?.focus();
   };
+  const mention = (name: string) => {
+    const b = box.current;
+    const [from, to] = b ? [b.selectionStart, b.selectionEnd] : [text.length, text.length];
+    const before = text.slice(0, from);
+    const put = `${before && !/\s$/.test(before) ? " " : ""}@${name} `;
+    flushSync(() => setText(before + put + text.slice(to).trimStart())); // at once, so the cursor is after the name before the next key
+    b?.focus();
+    b?.setSelectionRange(from + put.length, from + put.length);
+  };
   return (
     <form onSubmit={(e) => { e.preventDefault(); send(); }} className={cn("relative rounded-xl border border-input/70 bg-card shadow-md transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/25", files.over && "border-ring bg-selected", className)}>
       {files.items.length > 0 && (
@@ -50,6 +60,11 @@ export function Composer({ onSend, examples, label, autoFocus, busy, onStop, dis
             </li>
           ))}
         </ul>
+      )}
+      {mentions.length > 0 && (
+        <div role="group" aria-label="Who should answer" className="flex flex-wrap items-center gap-1.5 px-3 pt-3">
+          {mentions.map((n) => <button key={n} type="button" disabled={disabled} onClick={() => mention(n)} className="min-h-7 max-w-48 truncate rounded-md bg-secondary px-2.5 py-0.5 text-xs font-medium hover:brightness-[0.97] disabled:opacity-50 dark:hover:brightness-110">@{n}</button>)}
+        </div>
       )}
       {(speaking || voice.problem) && (
         <div className="flex items-center gap-2.5 pt-2.5 pr-2 pl-4 text-sm">

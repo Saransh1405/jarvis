@@ -403,7 +403,7 @@ class Files:
 
         pdfs = the model opens PDFs itself. Otherwise it gets their text. question = what to look for in long ones, if not the last message.
         """
-        question = question or next((str(m.get("content") or "") for m in reversed(messages) if m.get("role") == "user"), "")
+        question = question or next((str(m.get("content") or "") for m in reversed(messages) if m.get("role") == "user" and not m.get("from_bot")), "")
         wanted = [ref for m in reversed(messages) for ref in m.get("files") or ()]
         if not wanted or not user_id:
             return {}
@@ -477,10 +477,10 @@ class Files:
                 told.append(f"“{row.name}”:\n{file.text}" + (f"\n({file.note})" if file.note else ""))
         return "\n\n".join(told)
 
-    async def _for_bot(self, user_id: str, bot_id: str | None) -> list[File]:
-        """What this bot may use, newest first: its own, and the ones in the skills it can use."""
+    async def _for_bot(self, user_id: str, bot_id: str | None, conversation_id: str | None = None) -> list[File]:
+        """What this bot may use, newest first: its own, the ones in the skills it can use, and all in the chat it is in, which may be a group."""
         also = await self.skills.file_ids(user_id, bot_id) if self.skills is not None else set()
-        return [f for f in await self._store.list(user_id) if f.bot_id == bot_id or f.id in also]
+        return [f for f in await self._store.list(user_id) if f.bot_id == bot_id or f.id in also or (conversation_id and f.conversation_id == conversation_id)]
 
     async def existing(self, user_id: str) -> set[str]:
         return {f.id for f in await self._store.list(user_id)}
@@ -493,7 +493,7 @@ class Files:
     async def to_send(self, user_id: str, bot_id: str | None, names: list[str], *, conversation_id: str | None, task_id: str | None) -> list[File]:
         """The files with these names, to send to someone. The name must be the whole name, so that no other file goes out.
         Of several, one from this chat or task comes first, then the newest. Raises LookupError, worded for the model."""
-        mine = await self._for_bot(user_id, bot_id)
+        mine = await self._for_bot(user_id, bot_id, conversation_id)
         here = [f for f in mine if (conversation_id and f.conversation_id == conversation_id) or (task_id and f.task_id == task_id)]
         found: dict[str, File] = {}
         for name in names:
@@ -539,12 +539,12 @@ class Files:
                 logger.warning("searching a file by its words only: %s", exc)
         return together(near, (await asyncio.to_thread(by_words, question, parts))[:12])
 
-    async def _named(self, user_id: str, bot_id: str | None, name: str, kinds: tuple[str, ...], words: str) -> File:
+    async def _named(self, user_id: str, bot_id: str | None, name: str, kinds: tuple[str, ...], words: str, conversation_id: str | None) -> File:
         """The newest one with this name. Raises LookupError, worded for the model."""
         def fits(f: File) -> bool:
             return "recording" in kinds and f.source != "made" if f.mime in RECORDINGS else OFFICE.get(f.mime) in kinds
 
-        mine = [f for f in await self._for_bot(user_id, bot_id) if fits(f)]
+        mine = [f for f in await self._for_bot(user_id, bot_id, conversation_id) if fits(f)]
         wanted = name.strip().casefold()
         row = next((f for f in mine if f.name.casefold() == wanted), None) or next((f for f in mine if wanted and wanted in f.name.casefold()), None)
         if row is None:
@@ -552,15 +552,15 @@ class Files:
             raise LookupError(f"there is no such file. {f'There are: {names}.' if names else f'There are no {words} files.'}")
         return row
 
-    async def add_up(self, user_id: str, bot_id: str | None, name: str, ask: dict[str, str]) -> dict:
+    async def add_up(self, user_id: str, bot_id: str | None, name: str, ask: dict[str, str], conversation_id: str | None = None) -> dict:
         """Sums and counts of a sheet, from every row. Raises LookupError, worded for the model."""
-        row = await self._named(user_id, bot_id, name, ("xlsx", "csv"), "Excel or CSV")
+        row = await self._named(user_id, bot_id, name, ("xlsx", "csv"), "Excel or CSV", conversation_id)
         async with self._looking:
             return await add_up(await self.storage.read(row.id), row.mime, ask)
 
-    async def search(self, user_id: str, bot_id: str | None, name: str, question: str) -> str:
+    async def search(self, user_id: str, bot_id: str | None, name: str, question: str, conversation_id: str | None = None) -> str:
         """What a file says about something, for the model. Raises LookupError, worded for it."""
-        row = await self._named(user_id, bot_id, name, (*OFFICE.values(), "recording"), "Word, Excel, PowerPoint, CSV or recorded")
+        row = await self._named(user_id, bot_id, name, (*OFFICE.values(), "recording"), "Word, Excel, PowerPoint, CSV or recorded", conversation_id)
         async with self._looking:
             parts = await (self._store.parts(row.id) if row.mime in RECORDINGS else self._parts(row))
         found = fill(await self._best(row, parts[1:], question), parts[1:], WHOLE_CHARS // 2)

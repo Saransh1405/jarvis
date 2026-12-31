@@ -16,6 +16,7 @@ class Conversation:
     channel: str = "web"
     channel_chat_id: str | None = None
     bot_id: str | None = None  # None = the main bot
+    members: tuple[str, ...] | None = None  # the bots of a group chat, by id. None = an ordinary chat
 
 
 @dataclass(frozen=True)

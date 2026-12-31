@@ -56,7 +56,7 @@ class _Settings:
 
 class _Messages:
     async def get_conversation(self, user_id, conversation_id):
-        return SimpleNamespace(bot_id=None)
+        return SimpleNamespace(bot_id=None, members=None)
 
     def __init__(self, turns: list[str]) -> None:
         self._turns = turns

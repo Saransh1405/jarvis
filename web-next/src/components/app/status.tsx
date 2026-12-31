@@ -34,6 +34,15 @@ export function StepIcon({ status }: { status: StepStatus }) {
 
 /** Bots keep one stored colour. Dark mode shows its brighter partner. */
 export const botColor = (c: string) => ({ "--bot": c, "--bot-dark": BOT_COLORS.find(([x]) => x === c)?.[2] ?? c }) as React.CSSProperties;
+/** A group chat's bots: the first two, one over the other. */
+export function GroupAvatar({ bots }: { bots: Pick<Bot, "name" | "color" | "paused">[] }) {
+  if (!bots.length) return <BotAvatar bot={{ name: "?", color: "#475069", paused: true }} size="sm" />;
+  return (
+    <span aria-hidden="true" className="relative block size-6 shrink-0">
+      {bots.slice(0, 2).map((b, i) => <span key={i} style={botColor(b.color)} className={cn("absolute grid size-4 place-items-center rounded-xs bg-(--bot) text-[0.625rem] leading-none font-semibold text-white ring-2 ring-background dark:bg-(--bot-dark) dark:text-[#141211]", i ? "right-0 bottom-0" : "top-0 left-0")}>{b.name.trim()[0]?.toUpperCase() ?? "?"}</span>)}
+    </span>
+  );
+}
 export function BotAvatar({ bot, size = "md" }: { bot: Pick<Bot, "name" | "color" | "paused">; size?: "sm" | "md" | "lg" }) {
   return (
     <span

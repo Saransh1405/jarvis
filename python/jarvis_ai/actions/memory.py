@@ -22,6 +22,7 @@ class InMemoryPendingActionsStore:
         conversation_id: str | None = None,
         task_id: str | None = None,
         reason: str = "",
+        bot_id: str | None = None,
     ) -> str:
         action_id = str(uuid4())
         self._items[action_id] = PendingActionRecord(
@@ -36,6 +37,7 @@ class InMemoryPendingActionsStore:
             created_at=datetime.now(timezone.utc),
             task_id=task_id,
             reason=reason,
+            bot_id=bot_id,
         )
         return action_id
 
