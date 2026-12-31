@@ -11,6 +11,7 @@ from test_skills import SkillWorld
 from jarvis_ai.api.main import app
 from jarvis_ai.apps.catalog import APPS
 from jarvis_ai.billing.plans import PlanLimitError
+from jarvis_ai.tasks.planner import is_news
 from jarvis_ai.builder import Can, DraftError, build, draft_bot, improve, what_it_can
 from jarvis_ai.builder.draft import read_draft
 from jarvis_ai.builder.templates import BY_ID, MAX_ANSWER, TEMPLATES, TO_WRITE, fill
@@ -361,3 +362,9 @@ def test_the_templates_api() -> None:
             assert built.status_code == 201, built.text
         assert all(s["paused"] for s in client.get("/api/v1/skills", headers=me).json())
         assert client.get("/api/v1/billing", headers=me).json()["today"]["messages"]["used"] == 0
+
+
+def test_writing_posts_is_not_a_news_report() -> None:
+    """A news report gets a line about too few dated findings, which makes no sense on top of posts."""
+    draft = fill(BY_ID["marketing"], ["Office chairs", ""], Can(apps=APPS))
+    assert not is_news(draft.routines[0].instructions)
