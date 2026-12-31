@@ -224,7 +224,7 @@ export default function Chat() {
             </div>
           )}
           <div className="sticky bottom-15 z-10 bg-background pb-4 max-lg:mb-15 lg:bottom-0">
-            <Composer attach key={chat?.key ?? id ?? "new"} autoFocus={window.matchMedia("(pointer: fine)").matches} label={`Message ${chat?.group ? chat.title : bot.name}`} mentions={members.map((b) => b.name)} examples={[chat?.group ? "Message the group" : chat ? "Reply, or ask for something else" : `Message ${bot.name}`]} onSend={send} busy={Boolean(answering)} onStop={() => id && stopAnswer(id)} disabled={(chat?.group ? !members.length : bot.paused) || status !== "ready"} />
+            <Composer attach key={chat?.key ?? id ?? "new"} autoFocus={window.matchMedia("(pointer: fine)").matches} label={`Message ${chat?.group ? chat.title : bot.name}`} mentions={members} examples={[chat?.group ? "Message the group" : chat ? "Reply, or ask for something else" : `Message ${bot.name}`]} onSend={send} busy={Boolean(answering)} onStop={() => id && stopAnswer(id)} disabled={(chat?.group ? !members.length : bot.paused) || status !== "ready"} />
           </div>
           <div ref={bottom} className="scroll-mb-40" />
         </div>
