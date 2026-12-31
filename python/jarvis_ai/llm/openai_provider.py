@@ -23,7 +23,8 @@ def _without_vendor_fields(messages: list[dict[str, Any]]) -> list[dict[str, Any
 
 
 def add_files(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Put in the files each message names, the way Chat Completions takes them."""
+    """Put in the files each message names, the way Chat Completions takes them. from_bot is only for us, see groups/talk.py."""
+    messages = [{k: v for k, v in m.items() if k != "from_bot"} if "from_bot" in m else m for m in messages]
     return [{**{k: v for k, v in m.items() if k != "files"}, "content": _content(m)} if m.get("files") else m for m in messages]
 
 

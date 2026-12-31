@@ -103,6 +103,7 @@ class ToolContext:
     apps_to_open: dict[str, Any] = field(default_factory=dict)  # the main chat's connected apps, a Brief by id: their tools wait for open_app
     files: Any | None = None  # Files, when set up
     conversation_id: str | None = None  # the chat this is in
+    group: str = ""  # the name of the bot that acts, when that chat is a group
     made: list[dict[str, Any]] = field(default_factory=list)  # filled by the file tools: what to show beside the answer
     reports: Any | None = None  # Reports, when set up
     wrote: list[dict[str, Any]] = field(default_factory=list)  # filled by the report tools: {id, name, url}

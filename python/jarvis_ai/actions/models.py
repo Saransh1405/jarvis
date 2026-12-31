@@ -16,3 +16,4 @@ class PendingActionRecord:
     created_at: datetime
     task_id: str | None = None
     reason: str = ""  # why the user is asked although the bot may do this by itself, see orchestrator/second_look.py
+    bot_id: str | None = None  # the bot of a group chat that asked, by its id in bots

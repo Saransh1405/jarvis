@@ -50,8 +50,8 @@ class MemoryExtractHandler:
         if not conversation_id or self._conversations is None:
             return
         conversation = await self._conversations.get_conversation(job.user_id, conversation_id)
-        if conversation is None:
-            return  # deleted since
+        if conversation is None or conversation.members is not None:
+            return  # deleted since, or a group, which no bot remembers
         memory = self._memory
         if conversation.bot_id:
             memory = memory.for_bot(conversation.bot_id)

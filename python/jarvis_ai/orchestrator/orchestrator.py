@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from collections.abc import AsyncIterator
 from contextvars import ContextVar
@@ -7,6 +8,7 @@ from functools import partial
 from typing import Any, Protocol
 
 from jarvis_ai.actions.edit import EditError, editable, with_edits
+from jarvis_ai.actions.pending import action_id_in
 from jarvis_ai.apps.catalog import ask_words, title as app_title
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import MAIN, Bot, BotUnavailable, bot_prompt
@@ -18,6 +20,7 @@ from jarvis_ai.conversations.history import (
     tool_calls_metadata_for_pending,
 )
 from jarvis_ai.google import NO_WAITING, google_prompt
+from jarvis_ai.groups import talk as group_talk
 from jarvis_ai.memory.extraction import extract_chat_facts
 from jarvis_ai.memory.helpers import store_extracted_facts
 from jarvis_ai.memory.rank import render_memory_block
@@ -63,6 +66,8 @@ from jarvis_ai.user_settings.repository import UserSettingsStore
 from jarvis_ai.browser import BROWSER_IN_CHAT
 from jarvis_ai.web import WEB_PROMPT
 
+logger = logging.getLogger(__name__)
+
 HISTORY_MESSAGE_LIMIT = 40
 SUMMARY_VERBATIM = 8
 PENDING_ACTION_TTL = timedelta(hours=24)
@@ -106,9 +111,6 @@ def _memory_search_terms(user_message: str) -> list[str]:
         if len(word) >= 4 and lower not in _MEMORY_STOP_WORDS:
             terms.append(word)
     return terms
-
-
-_ACTION_ID = re.compile(r"\(action `([0-9a-f-]{36})`\)")  # as _needs_confirm_message writes it
 
 
 class ConversationsStore(Protocol):
@@ -228,6 +230,8 @@ class Orchestrator:
             conv = await self._conversations.get_conversation(user_id, conversation_id)
             if conv is None:
                 raise LookupError("conversation not found")
+            if conv.members is not None:
+                raise BotUnavailable("This is a group chat. Open it in the web app to write in it.")
             bot_id = conv.bot_id
         elif conversation_id and conversation_id.startswith(STUB_CONVERSATION):
             bot_id = conversation_id.removeprefix(STUB_CONVERSATION).lstrip(":") or None
@@ -256,13 +260,14 @@ class Orchestrator:
         instead = {"pause_routine"} if choice(bot.rules, "change_bot") != NEVER else set()
         return frozenset(instead | ({"create_bot"} if bot.scope else set()))
 
-    def _tool_context(self, user_id: str | None, timezone: str = "UTC", bot: Bot = MAIN) -> ToolContext:
+    def _tool_context(self, user_id: str | None, timezone: str = "UTC", bot: Bot = MAIN, group: bool = False) -> ToolContext:
+        """group = in a group chat, where a bot has nothing of what it remembers."""
         return ToolContext(
             user_id=user_id,
             timezone=timezone,
             notes=self._notes,
             reminders=self._reminders,
-            memory=self._memory_for(bot),
+            memory=None if group else self._memory_for(bot),
             jobs=self._jobs,
             google=self._google,
             web=self._web,
@@ -270,11 +275,12 @@ class Orchestrator:
             reports=self._reports if user_id else None,
             billing=self._billing,
             skills=self._skills,
-            findings=self._findings,
+            findings=None if group else self._findings,
             bot_scope=bot.scope,
             rules=bot.rules,
             job=bot.job,
-            hidden=self._hidden(bot),
+            hidden=self._hidden(bot) | (group_talk.PRIVATE_TOOLS if group else frozenset()),
+            group=bot.name if group else "",
             bot_chat=self._bot_chat,
             llm=partial(self._llm_for, user_id),
         )
@@ -304,12 +310,16 @@ class Orchestrator:
         bot: Bot = MAIN,
         apps_prompt: str = "",
         vault_prompt: str = "",
+        group: str = "",
     ) -> str:
+        """group = what the bot must know about the group chat it is in. There it remembers nothing of its own."""
         sections = [DEFAULT_SYSTEM_PROMPT]
-        persona = bot_prompt(bot)
+        persona = bot_prompt(bot, group=bool(group))
         if persona:
             sections.append(persona)
-        memory = self._memory_for(bot)
+        if group:
+            sections.append(group)
+        memory = None if group else self._memory_for(bot)
         cfg = user_cfg if user_cfg is not None else await self._user_settings_for(user_id)
         active_channel = channel or cfg.preferred_channel or "web"
         sections.append(
@@ -407,8 +417,9 @@ class Orchestrator:
         start_index: int,
         files: list[dict[str, Any]] | None = None,
         reports: list[dict[str, Any]] | None = None,
+        group_bot: Bot | None = None,
     ) -> None:
-        """files and reports = what was made on the way. The last answer keeps them."""
+        """files and reports = what was made on the way. The last answer keeps them. group_bot = who says this in a group chat."""
         if self._conversations is None:
             return
         new = messages[start_index:]
@@ -421,6 +432,8 @@ class Orchestrator:
                 metadata["reports"] = reports
             if role not in ("user", "assistant", "tool"):
                 continue
+            if group_bot is not None:
+                metadata |= {"bot_id": group_bot.id, "bot_name": group_bot.name}
             await self._conversations.append_message(
                 user_id, conversation_id, role, content, metadata
             )
@@ -753,6 +766,12 @@ class Orchestrator:
     ) -> AsyncIterator[str]:
         yield json.dumps({"type": "status", "phase": "thinking"})
 
+        group = await self._group_for(user_id, conversation_id)
+        if group is not None:
+            async for event in self._stream_group(group, message, user_id or "", bot_id, file_ids or []):
+                yield json.dumps(event)
+            return
+
         token = _accessed_ids.set([])
         try:
             llm: LLMProvider | None = None
@@ -800,6 +819,148 @@ class Orchestrator:
             }
         )
 
+    async def _group_for(self, user_id: str | None, conversation_id: str | None):
+        """The conversation, when it is a group chat."""
+        if not user_id or not conversation_id or self._bots is None or not self._uses_persistence():
+            return None
+        conv = await self._conversations.get_conversation(user_id, conversation_id)
+        return conv if conv is not None and conv.members is not None else None
+
+    async def _stream_group(
+        self, group, message: str, user_id: str, bot_id: str | None, file_ids: list[str]
+    ) -> AsyncIterator[dict[str, Any]]:
+        """The bots the message names answer one after another, or else the one that fits best. A bot never makes another one answer.
+        bot_id = only this one, such as after its answer failed. Every answer counts as a message, and toward that bot's daily limit."""
+        llm: LLMProvider | None = None
+        ticket = None
+        try:
+            files = await self._files.pick(user_id, file_ids) if file_ids and self._files is not None else []
+            members = await self._members(user_id, group)
+            if not members:
+                raise BotUnavailable("There are no bots left in this group chat. Add some to carry on.")
+            chosen = [b for b in members if b.id == bot_id]
+            if bot_id and not chosen:
+                raise LookupError("This bot isn’t in this group chat any more.")
+            ticket = await self._take_message(user_id)
+            llm = await self._llm_for(user_id)
+            rows = await self._conversations.list_messages(user_id, group.id, limit=group_talk.ROWS)
+            last = next((r for r in reversed(rows) if r.role == "user"), None)
+            if not (bot_id and last is not None and last.content == message):  # trying again doesn't say it twice
+                await self._conversations.append_message(
+                    user_id, group.id, "user", message, {"files": [f.ref for f in files]} if files else None
+                )
+                if files:
+                    await self._files.attach(user_id, files, group.id, None)
+            chosen = chosen or group_talk.named(message, members)
+            if not chosen:
+                with usage_scope("group_pick", user_id=user_id, conversation_id=group.id, bot_id=None):
+                    chosen = [await group_talk.pick(llm, message, await self._able(user_id, members) or members, rows)]
+        except Exception as exc:
+            await self._give_back(ticket)
+            err = self._chat_error_response(exc, llm)
+            yield {"type": "error", "error": err["error"], "status_code": err["status_code"]}
+            return
+
+        yield {"type": "answering", "bot_ids": [b.id for b in chosen]}
+        failed: dict[str, str] = {}
+        for bot in chosen:
+            who = {"bot_id": bot.id, "bot_name": bot.name}
+            yield {"type": "reply_start", **who}
+            try:
+                bot = await self._bots.ready(user_id, bot.id)
+                ticket = ticket or await self._take_message(user_id)
+                result = await self._group_reply(group, bot, members, message, user_id, llm, failed)
+            except Exception as exc:
+                await self._give_back(ticket)
+                ticket = None
+                try:
+                    err = self._chat_error_response(exc, llm)
+                except Exception:  # the others can still answer
+                    logger.exception("a bot's answer in a group chat failed")
+                    err = {"error": "Something went wrong. Try again.", "status_code": 500}
+                failed[bot.name] = err["error"]
+                yield {"type": "reply_error", **who, "error": err["error"], "status_code": err["status_code"]}
+                if err["status_code"] == 402:  # the user's plan has run out, for every bot
+                    break
+                continue
+            ticket = None
+            for chunk in re.findall(r"\S+\s*|\n", result.message) if result.pending_action is None else ():
+                yield {"type": "token", "bot_id": bot.id, "content": chunk}
+            yield {
+                "type": "reply", **who, "pending_action": self._pending_action_payload(result.pending_action),
+                "files": result.files, "reports": result.reports,
+            }
+        if len(failed) < len(chosen):
+            await self._sum_up_group(user_id, group, llm, chosen[-1])
+        yield {"type": "done", "conversation_id": group.id, "provider": llm.name, "model": llm.model}
+
+    async def _members(self, user_id: str, group) -> list[Bot]:
+        found = []
+        for bot_id in group.members:
+            try:
+                found.append(await self._bots.resolve(user_id, bot_id))
+            except LookupError:
+                continue
+        return found
+
+    async def _able(self, user_id: str, members: list[Bot]) -> list[Bot]:
+        """Those that aren't paused and have money left today."""
+        found = []
+        for bot in members:
+            try:
+                found.append(await self._bots.ready(user_id, bot.id))
+            except (BotUnavailable, LookupError):
+                continue
+        return found
+
+    async def _group_reply(
+        self, group, bot: Bot, members: list[Bot], message: str, user_id: str, llm: LLMProvider, failed: dict[str, str]
+    ) -> AgentResult:
+        """One bot's turn, with its own job, tools and rules. The shortcuts of a private chat are left out: every named bot would take them."""
+        with usage_scope("chat", user_id=user_id, conversation_id=group.id, bot_id=bot.scope):
+            rows = await self._conversations.list_messages(user_id, group.id, limit=group_talk.ROWS)  # with what the bots before it said
+            if self._web is not None:
+                self._web.allow(user_id, *(r.content for r in rows if r.role == "user"))
+            user_cfg = await self._user_settings_for(user_id)
+            ctx = await self._with_apps(self._tool_context(user_id, user_cfg.timezone, bot, group=True))
+            ctx.said, ctx.conversation_id = message, group.id
+            summary = await self._conversations.get_summary(user_id, group.id) or ""
+            talk = group_talk.history_for(bot, rows, group_talk.SHOWN_WITH_SUMMARY if summary else group_talk.SHOWN)
+            system_prompt = await self._build_system_prompt(
+                user_id, message, user_cfg, channel="web", conversation_summary=summary, bot=bot, apps_prompt=apps_prompt(ctx, talk),
+                vault_prompt=ctx.vault_prompt, group=group_talk.group_prompt(bot, members, failed),
+            )
+            messages = [{"role": "system", "content": system_prompt}, *talk]
+            start = len(messages)
+            with await self._open_files(user_id, messages, llm):
+                result = await run_agent_with_messages(
+                    llm,
+                    self._tools,
+                    messages,
+                    policy=self._policy,
+                    user_id=user_id,
+                    tool_ctx=ctx,
+                    conversation_id=group.id,
+                    pending_store=group_talk.GroupActions(self._pending_actions, bot) if self._pending_actions is not None else None,
+                    tool_logger=self._tool_logger,
+                )
+            if result.pending_action is not None:
+                apply_pending_confirm_to_messages(messages, result.message)
+            result.files, result.reports = ctx.made, ctx.wrote
+            await self._persist_llm_slice(user_id, group.id, messages, start, result.files, result.reports, bot)
+            log_agent_tools_summary(user_id, group.id, result.tools_used)
+            return result
+
+    async def _sum_up_group(self, user_id: str, group, llm: LLMProvider, bot: Bot) -> None:
+        """Keeps a long group chat short. Nothing from it goes to any bot's memory."""
+        try:
+            with usage_scope("summary", user_id=user_id, conversation_id=group.id, bot_id=bot.scope):
+                await maybe_roll_summary(
+                    self._conversations, llm, None, user_id, group.id, keep=group_talk.SHOWN_WITH_SUMMARY, line=group_talk.for_summary
+                )
+        except Exception:  # the answers are there already
+            logger.exception("could not sum up a group chat")
+
     async def approve_action(
         self, action_id: str, user_id: str | None, *, always: bool = False, edits: dict[str, str] | None = None
     ) -> dict:
@@ -825,7 +986,13 @@ class Orchestrator:
             return {"error": str(exc), "status_code": 422}
 
         try:
-            bot = await self._bot_for(user_id, record.conversation_id)
+            in_group = record.bot_id is not None
+            if in_group:  # only the bot that asked carries on
+                if await self._group_for(user_id, record.conversation_id) is None:
+                    raise LookupError("conversation not found")
+                bot = await self._bots.ready(user_id, record.bot_id)
+            else:
+                bot = await self._bot_for(user_id, record.conversation_id)
         except (BotUnavailable, LookupError) as exc:
             return self._chat_error_response(exc, None)
 
@@ -846,7 +1013,7 @@ class Orchestrator:
             if always and self._bots is not None:
                 await self._bots.always_allow(user_id, bot.scope, record.tool_name)
                 bot = await self._bots.resolve(user_id, bot.scope)
-            tool_ctx = await self._with_apps(self._tool_context(user_id, user_cfg.timezone, bot))
+            tool_ctx = await self._with_apps(self._tool_context(user_id, user_cfg.timezone, bot, group=in_group))
             tool_ctx.conversation_id = record.conversation_id
             with usage_scope(
                 "approval", user_id=user_id, conversation_id=record.conversation_id, bot_id=bot.scope
@@ -858,7 +1025,7 @@ class Orchestrator:
                     approved_call,
                     tool_ctx,
                     policy=self._policy,
-                    pending_store=self._pending_actions,
+                    pending_store=group_talk.GroupActions(self._pending_actions, bot) if in_group else self._pending_actions,
                     conversation_id=record.conversation_id,
                     tool_logger=self._tool_logger,
                     note=note,
@@ -878,7 +1045,7 @@ class Orchestrator:
             apply_pending_confirm_to_messages(messages, result.message)
         conv_id = record.conversation_id or "conv-stub"
         if self._conversations is not None and record.conversation_id:
-            await self._persist_llm_slice(user_id, record.conversation_id, messages, resume_start, tool_ctx.made, tool_ctx.wrote)
+            await self._persist_llm_slice(user_id, record.conversation_id, messages, resume_start, tool_ctx.made, tool_ctx.wrote, bot if in_group else None)
 
         return {
             "message": result.message,
@@ -954,19 +1121,19 @@ class Orchestrator:
             }
             for m in rows
         ]
-        if out:
-            out[-1]["metadata"] = await self._as_asked(user_id, out[-1])
+        for message in out if conv.members is not None else out[-1:]:  # in a group, bots go on talking below an open question
+            message["metadata"] = await self._as_asked(user_id, message)
         return out
 
     async def _as_asked(self, user_id: str, message: dict) -> dict:
-        """A question still open shows what a yes will do: the exact files, not the names the model wrote."""
+        """A question still open shows what a yes will do: the exact files, not the names the model wrote. open = whether it still is."""
         metadata = message["metadata"] or {}
         calls = metadata.get("tool_calls")
-        found = _ACTION_ID.search(message["content"] or "") if calls else None
+        found = action_id_in(message["content"]) if calls else None
         if found is None or self._pending_actions is None:
             return metadata
-        record = await self._pending_actions.get_for_user(found[1], user_id)
+        record = await self._pending_actions.get_for_user(found, user_id)
         if record is None or record.tool_call_id != calls[0].get("id"):
-            return metadata
-        return {**metadata, "tool_calls": tool_calls_metadata_for_pending(record.tool_call_id, record.tool_name, record.arguments),
+            return {**metadata, "open": False}
+        return {**metadata, "open": record.status == "pending" and not _action_expired(record.created_at), "tool_calls": tool_calls_metadata_for_pending(record.tool_call_id, record.tool_name, record.arguments),
                 **({"reason": record.reason} if record.reason else {})}

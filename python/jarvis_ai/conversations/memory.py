@@ -37,6 +37,33 @@ class InMemoryConversationsStore:
         self._messages[conv_id] = []
         return conv_id
 
+    async def create_group(self, user_id: str, title: str, members: list[str]) -> Conversation:
+        conv_id = await self.create_conversation(user_id)
+        self._conversations[conv_id] = replace(self._conversations[conv_id], title=title, members=tuple(members))
+        return self._conversations[conv_id]
+
+    async def update_group(
+        self, user_id: str, conversation_id: str, *, title: str | None = None, members: list[str] | None = None
+    ) -> Conversation | None:
+        conv = await self.get_conversation(user_id, conversation_id)
+        if conv is None or conv.members is None:
+            return None
+        conv = replace(conv, title=title or conv.title, members=conv.members if members is None else tuple(members))
+        self._conversations[conversation_id] = conv
+        return conv
+
+    async def list_groups(self, user_id: str, limit: int = 100) -> list[Conversation]:
+        groups = [c for c in self._conversations.values() if c.user_id == user_id and c.members is not None]
+        return sorted(groups, key=lambda c: c.updated_at, reverse=True)[:limit]
+
+    async def delete_group(self, user_id: str, conversation_id: str) -> bool:
+        conv = await self.get_conversation(user_id, conversation_id)
+        if conv is None or conv.members is None:
+            return False
+        for table in (self._conversations, self._messages, self._summaries):
+            table.pop(conversation_id, None)
+        return True
+
     async def latest_channel_conversation(
         self, user_id: str, channel: str, channel_chat_id: str
     ) -> str | None:
@@ -132,11 +159,13 @@ class InMemoryConversationsStore:
             if conv.user_id == user_id and conv.bot_id == bot_id:
                 for table in (self._conversations, self._messages, self._summaries):
                     table.pop(conv.id, None)
+            elif conv.user_id == user_id and conv.members is not None:
+                self._conversations[conv.id] = replace(conv, members=tuple(m for m in conv.members if m != bot_id))
 
     async def list_conversations(
         self, user_id: str, limit: int = 20, bot_id: str | None = None
     ) -> list[Conversation]:
-        """One bot's chats. None = the main bot's."""
-        convs = [c for c in self._conversations.values() if c.user_id == user_id and c.bot_id == bot_id]
+        """One bot's chats, without groups. None = the main bot's."""
+        convs = [c for c in self._conversations.values() if c.user_id == user_id and c.bot_id == bot_id and c.members is None]
         convs.sort(key=lambda c: c.updated_at, reverse=True)
         return convs[:limit]

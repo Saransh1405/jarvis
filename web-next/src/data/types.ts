@@ -28,9 +28,11 @@ export type Message = {
   reports?: api.ReportRef[];
   /** The bot this just made or changed. */
   made_bot?: string;
+  /** Who said it, in a group chat. */
+  by?: { id: string; name: string };
 };
 /** messages is null until the chat is opened. */
-export type Chat = { id: string; title: string; bot_id: string; updated_at: string; messages: Message[] | null; /** Stays the same when a new chat gets its real id. */ key?: string };
+export type Chat = { id: string; title: string; bot_id: string; updated_at: string; messages: Message[] | null; /** The bots of a group chat. Then bot_id is empty. */ group?: string[]; /** Stays the same when a new chat gets its real id. */ key?: string };
 
 export type Memory = Pick<api.MemoryItem, "id" | "kind" | "content" | "source" | "created_at"> & { bot_id: string };
 export type Reminder = Pick<api.ReminderItem, "id" | "message" | "due_at" | "recurring">;

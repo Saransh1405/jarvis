@@ -100,9 +100,9 @@ def open_app_tool(apps: tuple[App, ...]) -> Tool:
 
 def _open(ctx: ToolContext, messages: list[dict[str, Any]]) -> set[str]:
     """Apps the user named, or that were opened or used, in the last few messages."""
-    asked = [i for i, m in enumerate(messages) if m.get("role") == "user"]
+    asked = [i for i, m in enumerate(messages) if m.get("role") == "user" and not m.get("from_bot")]
     recent = messages[asked[-_RECENT] if len(asked) >= _RECENT else 0 :]
-    said = "\n".join(str(m.get("content") or "") for m in recent if m.get("role") == "user")
+    said = "\n".join(str(m.get("content") or "") for m in recent if m.get("role") == "user" and not m.get("from_bot"))
     calls = [c["function"] for m in recent for c in m.get("tool_calls") or ()]
     used = {c["name"] for c in calls}
     opened = " ".join(c["arguments"] for c in calls if c["name"] == OPEN_APP).lower()

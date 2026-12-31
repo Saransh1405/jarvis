@@ -104,7 +104,7 @@ let memories: MemoryItem[] = [
   importance: 0.7, confidence: 0.9, created_at: ago((days as number) * DAY), updated_at: null, bot_id: (bot as string | undefined) ?? null,
 }));
 
-type Chat = { id: string; title: string; updated_at: string; messages: ChatMessage[]; bot?: string | null };
+type Chat = { id: string; title: string; updated_at: string; messages: ChatMessage[]; bot?: string | null; /** The bots of a group chat. */ group?: string[] };
 const chat = (id: string, title: string, updated_at: string, ...said: string[]): Chat => ({
   id, title, updated_at, messages: said.map((content, i) => ({ id: `${id}-${i}`, role: i % 2 ? "assistant" : "user", content })),
 });
@@ -444,6 +444,29 @@ function streamReply(message: string, conversationId: string | null, botId: stri
   });
 }
 
+/** In a group, the bots that are named answer, or else the first one. */
+function streamGroupReplies(message: string, c: Chat, only: string): Response {
+  return events(async (send) => {
+    const text = message.toLowerCase();
+    const members = c.group!.flatMap((id) => bots.find((b) => b.id === id) ?? []);
+    const named = members.filter((b) => text.includes(b.name.toLowerCase())).sort((a, b) => text.indexOf(a.name.toLowerCase()) - text.indexOf(b.name.toLowerCase()));
+    if (!only) c.messages.push({ id: newId("m"), role: "user", content: message });
+    c.updated_at = ago(0);
+    for (const b of only ? members.filter((m) => m.id === only) : named.length ? named : members.slice(0, 1)) {
+      const who = { bot_id: b.id, bot_name: b.name };
+      send({ type: "reply_start", ...who });
+      await pause(700);
+      const problem = botProblem(b.is_main ? null : b.id);
+      if (problem) { send({ type: "reply_error", ...who, error: problem, status_code: 409 }); continue; }
+      const { text: said, pending } = replyTo(message);
+      if (!pending) for (const word of said.match(/\S+\s*/g) ?? []) { send({ type: "token", bot_id: b.id, content: word }); await pause(35); }
+      c.messages.push({ id: newId("m"), role: "assistant", content: said || "Before I do this, I need your OK.", metadata: who });
+      send({ type: "reply", ...who, pending_action: pending ?? null, files: [], reports: [] });
+    }
+    send({ type: "done", conversation_id: c.id });
+  });
+}
+
 // Stands in for Razorpay's window: the payment simply succeeds. Set up front so the Plans screen never loads the real one.
 window.Razorpay = class {
   constructor(private options: Record<string, unknown>) {}
@@ -566,10 +589,23 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
     case "me":
       if (method === "PATCH") settings = { ...settings, ...body };
       return json(settings);
+    case "groups": {
+      const view = (c: Chat) => ({ id: c.id, title: c.title, bot_ids: c.group!, created_at: c.updated_at, updated_at: c.updated_at });
+      if (method === "GET") return json(chats.filter((c) => c.group).map(view));
+      if (method === "DELETE") { chats = chats.filter((c) => c.id !== id); return nothing(); }
+      const ids = body.bot_ids as string[] | undefined;
+      const names = (ids ?? []).map((b) => bots.find((x) => x.id === b)?.name ?? "");
+      if (ids && (ids.length < 2 || ids.length > 6)) return json({ detail: "Pick 2 to 6 bots for a group chat." }, 422);
+      let c = chats.find((x) => x.id === id);
+      if (!c) chats = [(c = { ...chat(newId("group"), `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`, ago(0)), group: ids }), ...chats];
+      Object.assign(c, { title: String(body.name ?? "").trim() || c.title, group: ids ?? c.group });
+      return json(view(c), method === "POST" ? 201 : 200);
+    }
     case "conversations":
       if (id) return json(chats.find((c) => c.id === id)?.messages ?? []);
-      return json(chats.filter((c) => (c.bot ?? null) === scopeOf(url.searchParams.get("bot_id"))).map((c) => ({ id: c.id, title: c.title, created_at: c.updated_at, updated_at: c.updated_at })));
+      return json(chats.filter((c) => !c.group && (c.bot ?? null) === scopeOf(url.searchParams.get("bot_id"))).map((c) => ({ id: c.id, title: c.title, created_at: c.updated_at, updated_at: c.updated_at })));
     case "chat":
+      if (chats.some((c) => c.id === body.conversation_id && c.group)) return streamGroupReplies(String(body.message), chats.find((c) => c.id === body.conversation_id)!, String(body.bot_id ?? ""));
       return streamReply(String(body.message), body.conversation_id as string | null, scopeOf(body.bot_id), (body.file_ids as string[]) ?? []);
     case "actions": {
       const yes = action === "approve";
@@ -691,7 +727,7 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       }
       if (method === "DELETE") {
         bots = bots.filter((b) => b.id !== id);
-        chats = chats.filter((c) => c.bot !== id);
+        chats = chats.filter((c) => c.bot !== id).map((c) => (c.group ? { ...c, group: c.group.filter((b) => b !== id) } : c));
         tasks = tasks.filter((t) => t.bot_id !== id);
         memories = memories.filter((m) => m.bot_id !== id);
         skills = skills.filter((s) => s.bot_id !== id || s.shared).map((s) => (s.bot_id === id ? { ...s, bot_id: null, schedule: null, trigger: null, paused: false, next_run_at: null } : s));
