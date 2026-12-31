@@ -9,8 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots.models import BotUnavailable
 from jarvis_ai.bots.routes import BotCreate, BotOut, RuleOut
-from jarvis_ai.builder import DraftError, build, draft_bot, improve, what_it_can
+from jarvis_ai.builder import Draft, DraftError, build, draft_bot, fill, improve, offered, what_it_can
 from jarvis_ai.builder.draft import MAX_QUESTIONS, MAX_ROUTINES
+from jarvis_ai.builder.templates import MAX_ANSWER
 from jarvis_ai.llm.usage import usage_scope
 from jarvis_ai.model_keys import llm_for
 from jarvis_ai.policy import rules as policy_rules
@@ -80,7 +81,7 @@ def _user(x_user_id: str | None) -> str:
 
 
 @asynccontextmanager
-async def _one_message(state, user_id: str, bot_id: str | None):
+async def one_message(state, user_id: str, bot_id: str | None, what: str = "bot_builder"):
     """The user's model, for work that counts as one message of this bot. A failure gives the message back."""
     try:
         bot = await state.bots.ready(user_id, bot_id)
@@ -90,7 +91,7 @@ async def _one_message(state, user_id: str, bot_id: str | None):
     except PlanLimitError as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from None
     try:
-        with usage_scope("bot_builder", user_id=user_id, conversation_id=None, bot_id=bot.scope):
+        with usage_scope(what, user_id=user_id, conversation_id=None, bot_id=bot.scope):
             yield await llm_for(state.model_keys, user_id, state.orchestrator.llm)
     except Exception as exc:
         if ticket is not None:
@@ -100,42 +101,84 @@ async def _one_message(state, user_id: str, bot_id: str | None):
         raise
 
 
+def _setup(made: Draft) -> SetupOut:
+    return SetupOut(
+        name=made.name,
+        job=made.job,
+        daily_limit_inr=made.daily_limit_inr,
+        run_limit_inr=made.run_limit_inr,
+        rules=policy_rules.view(made.rules),
+        routines=[
+            RoutineOut(
+                name=r.name,
+                instructions=r.instructions,
+                schedule=Schedule(days=r.days, time=r.time) if r.days else None,
+                trigger=r.trigger,
+                holidays=r.holidays,
+            )
+            for r in made.routines
+        ],
+        limits=made.limits,
+        setup=made.setup,
+    )
+
+
+async def _can(state, user_id: str):
+    return await what_it_can(
+        user_id, google=state.google, browsers=state.browsers, web=state.web, billing=state.billing, skills=state.skills, apps=state.apps,
+    )
+
+
 @router.post("/api/v1/bots/draft", response_model=DraftOut)
 async def draft(body: DraftAsk, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
     """Propose a bot. Saves nothing. Counts as one message."""
     user_id, state = _user(x_user_id), request.app.state
-    async with _one_message(state, user_id, None) as llm:  # the main bot does this work, within its daily limit
-        can = await what_it_can(
-            user_id, google=state.google, browsers=state.browsers, web=state.web, billing=state.billing, skills=state.skills,
-            apps=state.apps,
-        )
+    async with one_message(state, user_id, None) as llm:  # the main bot does this work, within its daily limit
+        can = await _can(state, user_id)
         zone = (await state.user_settings.get(user_id)).timezone or "UTC"
         made = await draft_bot(
             llm, body.description, [(a.question, a.answer) for a in body.answers], can, now=f"{now_local_iso(zone)} ({zone})"
         )
     if not made.name:
         return DraftOut(questions=made.questions, cannot=made.cannot, instead=made.instead)
-    return DraftOut(
-        bot=SetupOut(
-            name=made.name,
-            job=made.job,
-            daily_limit_inr=made.daily_limit_inr,
-            run_limit_inr=made.run_limit_inr,
-            rules=policy_rules.view(made.rules),
-            routines=[
-                RoutineOut(
-                    name=r.name,
-                    instructions=r.instructions,
-                    schedule=Schedule(days=r.days, time=r.time) if r.days else None,
-                    trigger=r.trigger,
-                    holidays=r.holidays,
-                )
-                for r in made.routines
-            ],
-            limits=made.limits,
-            setup=made.setup,
-        )
-    )
+    return DraftOut(bot=_setup(made))
+
+
+class QuestionOut(BaseModel):
+    text: str
+    example: str
+
+
+class TemplateOut(BaseModel):
+    id: str
+    name: str
+    about: str
+    questions: list[QuestionOut]
+
+
+class TemplateAsk(BaseModel):
+    answers: list[Annotated[str, Field(max_length=MAX_ANSWER)]] = Field(default=[], max_length=MAX_QUESTIONS)  # in the order of the questions
+
+
+@router.get("/api/v1/bots/templates", response_model=list[TemplateOut])
+async def templates(request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
+    _user(x_user_id)
+    apps = request.app.state.apps
+    return [
+        TemplateOut(id=t.id, name=t.name, about=t.about, questions=[QuestionOut(text=q.text, example=q.example) for q in t.questions])
+        for t in offered(apps.apps if apps is not None else ())
+    ]
+
+
+@router.post("/api/v1/bots/templates/{template_id}", response_model=SetupOut)
+async def open_template(template_id: str, body: TemplateAsk, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")):
+    """A ready-made setup to check. Saves nothing, and costs nothing because no model is asked."""
+    user_id, state = _user(x_user_id), request.app.state
+    can = await _can(state, user_id)
+    template = next((t for t in offered(can.apps) if t.id == template_id), None)
+    if template is None:
+        raise HTTPException(status_code=404, detail="That template isn’t available any more.")
+    return _setup(fill(template, body.answers, can))
 
 
 @router.post("/api/v1/bots/build", response_model=BotOut, status_code=201)
@@ -175,7 +218,7 @@ async def improve_skill(
     if skill is None:
         raise HTTPException(status_code=404, detail="skill not found")
     last = await state.tasks.get(user_id, skill.last_task_id) if skill.last_task_id else None
-    async with _one_message(state, user_id, skill.bot_id) as llm:
+    async with one_message(state, user_id, skill.bot_id) as llm:
         bot = await state.bots.resolve(user_id, skill.bot_id)
         made = await improve(
             llm,

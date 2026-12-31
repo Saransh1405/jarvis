@@ -17,6 +17,16 @@ _SENSITIVE = re.compile(
     re.IGNORECASE,
 )
 
+# Numbers a government gives a person: Aadhaar, PAN, US social security, and a passport number that is named as one.
+_ID_NUMBER = re.compile(
+    r"\b(?i:aadhaar)\b\D{0,20}\d|(?<![+\d])[2-9]\d{3}[ -]\d{4}[ -]\d{4}(?![\d -]*\d)|\b[A-Z]{5}\d{4}[A-Z]\b|\b\d{3}-\d{2}-\d{4}\b"
+    r"|\b(?i:passport)\b(?:\W+\w+){0,3}?\W+[A-Za-z]{0,2}\d{6,9}\b",
+)
+
+
+def is_id_number(text: str) -> bool:
+    return _ID_NUMBER.search(text) is not None
+
 
 def is_secret(text: str) -> bool:
     if _SK.search(text) or _SECRET_LABEL.search(text) or _LONG_HEX.search(text):

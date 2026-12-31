@@ -1,10 +1,15 @@
 """HTTP API for viewing, editing, and deleting memories."""
 
+from typing import Annotated, Literal
+from uuid import UUID
+
 from fastapi import APIRouter, Header, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from jarvis_ai.bots.routes import scope_for
+from jarvis_ai.builder.routes import one_message
 from jarvis_ai.llm.usage import usage_scope
+from jarvis_ai.memory import bring
 
 router = APIRouter()
 
@@ -94,6 +99,73 @@ async def export_memories(
         return {"memories": []}
     rows = await _store(request).list(user_id, limit=500, offset=0, every_bot=True)
     return {"memories": [_item(row).model_dump() for row in rows]}
+
+
+class Pasted(BaseModel):
+    text: str = Field(max_length=bring.MAX_PASTE)
+
+
+class FoundFact(BaseModel):
+    content: str
+    kind: str
+    private: bool
+    known: bool
+    like_id: str
+    like: str
+
+
+class FoundOut(BaseModel):
+    facts: list[FoundFact]
+    left_out: int  # passwords, keys and ID numbers
+
+
+class KeptFact(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    content: str = Field(min_length=1, max_length=500)
+    kind: Literal["fact", "preference", "person", "goal", "episode"] = "fact"
+    replaces: UUID | None = None
+
+
+class ImportIn(BaseModel):
+    facts: Annotated[list[KeptFact], Field(min_length=1, max_length=bring.MAX_FACTS)]
+
+
+class ImportOut(BaseModel):
+    saved: int
+    known: int
+    refused: int
+
+
+@router.post("/api/v1/memories/import/read", response_model=FoundOut)
+async def read_import(body: Pasted, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")) -> FoundOut:
+    """The separate facts in what another assistant wrote. Saves nothing. Counts as one message."""
+    user_id = _user_id(request, x_user_id)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="user_id required")
+    if not body.text.strip():
+        raise HTTPException(status_code=422, detail="Paste the other assistant’s answer first.")
+    store = _store(request)
+    try:
+        async with one_message(request.app.state, user_id, None, "memory_import") as llm:
+            facts, left_out = await bring.split(llm, body.text)
+            facts = await bring.compare(store, user_id, facts)
+    except bring.BringError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return FoundOut(facts=[FoundFact(**vars(f)) for f in facts], left_out=left_out)
+
+
+@router.post("/api/v1/memories/import", response_model=ImportOut)
+async def save_import(body: ImportIn, request: Request, x_user_id: str | None = Header(default=None, alias="X-User-ID")) -> ImportOut:
+    """Save the facts the user ticked, for the main bot."""
+    user_id = _user_id(request, x_user_id)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="user_id required")
+    with usage_scope("memory_import", user_id=user_id):
+        saved, known, refused = await bring.save(
+            _store(request), user_id, [(f.content, f.kind, str(f.replaces) if f.replaces else None) for f in body.facts]
+        )
+    return ImportOut(saved=saved, known=known, refused=refused)
 
 
 @router.patch("/api/v1/memories/{memory_id}", response_model=MemoryItem)

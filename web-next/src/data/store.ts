@@ -430,6 +430,10 @@ export async function draftBot(description: string, answers: { question: string;
   void refresh("billing"); // it used one message
   return r.ok ? r.value : null;
 }
+export async function openTemplate(id: string, answers: string[]): Promise<api.BotSetup | null> {
+  const r = await change("The bot didn’t open", () => api.openTemplate(id, answers));
+  return r.ok ? r.value : null;
+}
 /** Makes the bot with its rules and routines, all or nothing. Routines start off. */
 export async function buildBot(setup: Parameters<typeof api.buildBot>[0]): Promise<Bot | null> {
   const r = await change("The bot wasn’t created", () => api.buildBot(setup));
@@ -657,6 +661,19 @@ export async function editMemory(id: string, content: string): Promise<boolean> 
   const r = await change("The memory wasn’t saved", () => api.updateMemory(id, content));
   if (r.ok) setState((s) => ({ memories: s.memories.map((m) => (m.id === id ? toMemory(r.value) : m)) }));
   return r.ok;
+}
+/** The facts in what another assistant wrote. Throws with why not. */
+export async function readImport(text: string) {
+  try {
+    return await api.readImport(text);
+  } finally {
+    void refresh("billing"); // it used one message
+  }
+}
+export async function saveImport(facts: Parameters<typeof api.saveImport>[0]) {
+  const r = await api.saveImport(facts);
+  void refresh("memories");
+  return r;
 }
 export const forget = (id: string): Undo => removeSoon("memories", [id], () => api.deleteMemory(id), "That wasn’t forgotten");
 /** One bot's memories, or every bot's. */

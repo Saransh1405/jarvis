@@ -71,6 +71,11 @@ const RULES: BotRule[] = [
   ["save_skills", "Save skills and routines", "ask", true],
   ["change_bots", "Set up and change bots", "ask", true],
 ].map(([id, label, choice, locked, warning]) => ({ id, label, choice, locked: !!locked, warning: warning ?? "" }) as BotRule);
+const TEMPLATES = [
+  { id: "pull-request-reviewer", name: "Pull Request Reviewer", about: "Reads each new pull request and writes a review for you to approve", needs: ["github_read", "github_review"], questions: [] },
+  { id: "marketing", name: "Marketing Bot", about: "Writes three posts a week for your business, ready to publish", needs: ["web"], questions: [{ text: "What do you sell, and to whom?", example: "Handmade office chairs, to small companies in Pune" }] },
+  { id: "inbox-helper", name: "Inbox Helper", about: "Sorts your new email each morning and writes replies for you to check", needs: ["read_email", "send_email"], questions: [] },
+];
 const RULE_FOR: Record<string, string> = { send_email: "send_email", create_calendar_event: "add_events", github_comment: "github_review", github_review: "github_review", github_create_issue: "github_issues", github_change_issue: "github_issues" };
 const withRules = (rules: BotRule[], changed: Record<string, BotRule["choice"]>) => rules.map((r) => ({ ...r, choice: changed[r.id] ?? r.choice }));
 
@@ -625,6 +630,21 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
     }
     case "memories": {
       if (id === "export") return json({ memories });
+      if (id === "import" && action === "read") {
+        await pause(900);
+        const fact = (content: string, kind: string, more = {}) => ({ content, kind, private: false, known: false, like_id: "", like: "", ...more });
+        return json({ left_out: 1, facts: [
+          fact("The user is a product designer.", "fact"), fact("The user has a sister named Meera.", "person"), fact("The user likes short answers without bullet points.", "preference"),
+          fact("The user takes medicine for asthma.", "fact", { private: true }), fact("The user wants to run a marathon in October.", "goal", { like_id: "mem-5", like: "You want to run a half marathon in March." }),
+          fact("You’re vegetarian and allergic to peanuts.", "fact", { known: true }),
+        ] });
+      }
+      if (id === "import") {
+        const facts = body.facts as { content: string; kind: string; replaces: string | null }[];
+        const gone = facts.map((f) => f.replaces);
+        memories = [...facts.map((f) => ({ id: newId("mem"), kind: f.kind, content: f.content, source: "manual", importance: 3, confidence: 0.9, created_at: ago(0), updated_at: null, bot_id: null })), ...memories.filter((m) => !gone.includes(m.id))];
+        return json({ saved: facts.length, known: 0, refused: 0 });
+      }
       if (method === "DELETE") {
         const before = memories.length;
         const only = scopeOf(url.searchParams.get("bot_id"));
@@ -705,6 +725,17 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
       if (id === "cancel") planCancelled = true;
       return json(billing());
     case "bots": {
+      if (id === "templates" && !action) return json(TEMPLATES.map(({ needs: _, ...t }) => t));
+      if (id === "templates") {
+        const t = TEMPLATES.find((x) => x.id === action)!;
+        const answers = (body.answers ?? []) as string[];
+        const on = Object.fromEntries(RULES.filter((r) => /^(send_email|read_email|web|github_|add_events|read_calendar|browser)/.test(r.id) && !t.needs.includes(r.id)).map((r) => [r.id, "never" as const]));
+        return json({
+          name: t.name, job: [`${t.about}.`, ...answers.filter(Boolean)].join(" "), daily_limit_inr: 50, run_limit_inr: 10, rules: withRules(RULES, on),
+          routines: [{ name: "Every Monday", instructions: `${t.about}.`, schedule: { days: [0], time: "09:00", skip: [] }, trigger: null, holidays: "" }],
+          limits: [], setup: t.questions.filter((_, i) => !answers[i]).map((q) => `You skipped a question. Put your answer in the job below: ${q.text}`),
+        });
+      }
       if (method === "GET") return json(bots);
       if (id === "draft") {
         await pause(900);

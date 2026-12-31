@@ -70,6 +70,12 @@ func RegisterRoutes(
 		api.GET("/memories/export", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/memories/export")
 		})
+		api.POST("/memories/import/read", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/memories/import/read")
+		})
+		api.POST("/memories/import", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/memories/import")
+		})
 		api.PATCH("/memories/:id", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/memories/"+c.Param("id"))
 		})
@@ -200,6 +206,12 @@ func RegisterRoutes(
 		})
 		api.POST("/bots", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/bots")
+		})
+		api.GET("/bots/templates", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/bots/templates")
+		})
+		api.POST("/bots/templates/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/bots/templates/"+url.PathEscape(c.Param("id")))
 		})
 		api.POST("/bots/draft", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/bots/draft")

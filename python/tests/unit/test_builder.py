@@ -9,9 +9,11 @@ from test_bots import LLM
 from test_skills import SkillWorld
 
 from jarvis_ai.api.main import app
+from jarvis_ai.apps.catalog import APPS
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.builder import Can, DraftError, build, draft_bot, improve, what_it_can
 from jarvis_ai.builder.draft import read_draft
+from jarvis_ai.builder.templates import BY_ID, MAX_ANSWER, TEMPLATES, TO_WRITE, fill
 from jarvis_ai.policy import rules as policy_rules
 from jarvis_ai.skills import SkillError
 
@@ -316,3 +318,46 @@ async def test_a_number_the_model_dropped_gets_a_second_try() -> None:
     assert await run(old, new) == (new["instructions"], 2)
     assert await run(new) == (new["instructions"], 1)
     assert await run(old, "?") == (old["instructions"], 2)  # better than nothing, and the user checks it
+
+
+# ---------- ready-made bots ----------
+
+
+@pytest.mark.parametrize("template", TEMPLATES, ids=lambda t: t.id)
+def test_every_template_opens(template) -> None:
+    everything = Can(apps=APPS)
+    longest = fill(template, ["x" * (MAX_ANSWER + 50)] * len(template.questions), everything)
+    assert longest.job.startswith(template.job) and longest.job.count("x" * MAX_ANSWER) == len(template.questions)  # nothing cut off
+    assert len(longest.job) <= 500 and len(template.name) <= 40
+    plain = fill(template, [], everything)
+    assert plain.job == template.job and plain.limits == list(template.limits)
+    assert len(plain.setup) == sum("(optional)" not in q.text for q in template.questions)
+    assert (TO_WRITE in "".join(r.instructions for r in plain.routines)) == bool(plain.setup and template.routine)
+    assert TO_WRITE not in "".join(r.instructions for r in longest.routines)
+    assert not any(r.unfinished for r in plain.routines) and len(plain.routines) == (template.routine is not None)
+    policy_rules.check(plain.rules)
+    assert "allow" not in {c for a, c in plain.rules.items() if a not in ("github_read",)}  # sending and posting always ask first
+
+
+def test_the_reviewer_reads_asks_and_cannot_reach_the_web() -> None:
+    d = fill(BY_ID["pull-request-reviewer"], ["Security"], Can(apps=APPS, missing={"github_read": "Connect GitHub in Apps first."}))
+    assert (d.rules["github_read"], d.rules["github_review"], d.rules["github_issues"]) == ("allow", "ask", "never")
+    assert {d.rules[a] for a in ("web", "read_email", "browser", "api_get")} == {"never"}
+    assert d.routines[0].trigger["kind"] == "github" and d.job.endswith("Look most at: Security.")
+    assert d.setup == ["Connect GitHub in Apps first."]
+
+
+def test_the_templates_api() -> None:
+    me = {"X-User-ID": "template-user"}
+    with TestClient(app) as client:
+        assert client.get("/api/v1/bots/templates").status_code == 401
+        listed = client.get("/api/v1/bots/templates", headers=me).json()
+        assert "pull-request-reviewer" not in {t["id"] for t in listed} or app.state.apps is not None
+        assert client.post("/api/v1/bots/templates/nope", json={}, headers=me).status_code == 404
+        for t in listed:
+            made = client.post(f"/api/v1/bots/templates/{t['id']}", json={"answers": ["Chairs"] * len(t["questions"])}, headers=me).json()
+            body = {k: made[k] for k in ("name", "job", "daily_limit_inr", "run_limit_inr", "routines")} | {"rules": {r["id"]: r["choice"] for r in made["rules"]}}
+            built = client.post("/api/v1/bots/build", json=body, headers=me)
+            assert built.status_code == 201, built.text
+        assert all(s["paused"] for s in client.get("/api/v1/skills", headers=me).json())
+        assert client.get("/api/v1/billing", headers=me).json()["today"]["messages"]["used"] == 0

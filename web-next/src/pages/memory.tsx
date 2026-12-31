@@ -1,9 +1,10 @@
-import { BrainCircuit, Download, Pencil, Plus, Search, SearchX, Trash2 } from "lucide-react";
+import { BrainCircuit, Download, Import, Pencil, Plus, Search, SearchX, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/app/confirm";
 import { Field, Pick } from "@/components/app/field";
+import { MemoryImport } from "@/components/app/memory-import";
 import { EmptyState, Page, Rows, Section } from "@/components/app/page";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,6 +25,7 @@ export default function Memory() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState("");
   const [form, setForm] = useState<{ id?: string; content: string; bot: string } | null>(null);
+  const [bringing, setBringing] = useState(false);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -31,6 +33,8 @@ export default function Memory() {
   const shown = useMemo(() => all.filter((m) => (bot === "any" || m.bot_id === bot) && m.content.toLowerCase().includes(q.trim().toLowerCase())), [all, bot, q]);
   const add = () => setForm({ content: "", bot: bot === "any" ? MAIN : bot });
   const remove = (m: MemoryT) => toast("Forgotten", { description: m.content, duration: UNDO_TOAST_MS, action: { label: "Undo", onClick: forget(m.id) } });
+
+  const bring = <Button variant="outline" onClick={() => setBringing(true)}><Import />Import</Button>;
 
   async function save() {
     const c = form?.content.trim();
@@ -43,9 +47,9 @@ export default function Memory() {
   }
 
   return (
-    <Page title="Memory" need={NEED} width="narrow" description="What your bots have saved from your chats, so you don’t have to repeat yourself. Change or remove anything." actions={<Button onClick={add}><Plus />Add</Button>}>
+    <Page title="Memory" need={NEED} width="narrow" description="What your bots have saved from your chats, so you don’t have to repeat yourself. Change or remove anything." actions={<>{bring}<Button onClick={add}><Plus />Add</Button></>}>
       {all.length === 0 ? (
-        <EmptyState icon={BrainCircuit} title="Nothing saved yet" action={<Button onClick={add}><Plus />Add something</Button>}>Say “remember that I’m vegetarian” in a chat, or add it here. You’ll see everything Jarvis remembers.</EmptyState>
+        <EmptyState icon={BrainCircuit} title="Nothing saved yet" action={<><Button onClick={add}><Plus />Add something</Button>{bring}</>}>Say “remember that I’m vegetarian” in a chat, add it here, or import what another assistant knows about you. You’ll see everything Jarvis remembers.</EmptyState>
       ) : (
         <>
           <div className="mb-7 flex flex-wrap gap-2">
@@ -87,6 +91,7 @@ export default function Memory() {
           )}
         </DialogContent>
       </Dialog>
+      {bringing && <MemoryImport onClose={() => setBringing(false)} />}
       {confirm.dialog}
     </Page>
   );
