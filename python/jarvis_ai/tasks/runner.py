@@ -6,7 +6,7 @@ and a later run picks up at the first step that is not finished.
 
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from functools import partial
@@ -24,20 +24,32 @@ from jarvis_ai.llm.base import DEFAULT_SYSTEM_PROMPT, LLMProvider
 from jarvis_ai.llm.errors import explain_model_error
 from jarvis_ai.llm.files import files_open
 from jarvis_ai.llm.patience import is_busy, patiently
-from jarvis_ai.llm.usage import UsageTally, usage_scope, usage_tally
+from jarvis_ai.llm.usage import UsageTally, spent_here, usage_scope, usage_tally
 from jarvis_ai.memory.recall import memory_block
 from jarvis_ai.model_keys import llm_for
 from jarvis_ai.orchestrator.agent_loop import (
     DEFAULT_MAX_TURNS,
     resume_agent_after_approval,
+    resume_agent_with_answer,
     run_agent_with_messages,
 )
 from jarvis_ai.orchestrator.second_look import needs_look, second_look
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.rules import never
-from jarvis_ai.tasks.goal import GoalRun, links, named_in, new_goal
-from jarvis_ai.tasks.models import FINAL_STATUSES, StepSpec, Task, TaskStep
+from jarvis_ai.tasks.goal import STOPPED, GoalRun, links, named_in, new_goal
+from jarvis_ai.tasks.handover import (
+    LEAST_INR,
+    MAX_HANDOVERS,
+    TEAM_LABEL,
+    handover_ask,
+    is_handover,
+    limit_of,
+    report_back,
+    share_of,
+    team_prompt,
+)
+from jarvis_ai.tasks.models import ACTIVE_STATUSES, FINAL_STATUSES, StepSpec, Task, TaskStep
 from jarvis_ai.tasks.money import home
 from jarvis_ai.tasks.planner import (
     PLAN_SYSTEM,
@@ -54,6 +66,7 @@ from jarvis_ai.tasks.planner import (
     looks_further,
     parse_plan,
     plan_prompt,
+    short_title,
     with_answer,
 )
 from jarvis_ai.tasks.watch import FIRST_CHECK, REPLY_ASK, WAIT_TOOL, wait_ask
@@ -66,7 +79,8 @@ from jarvis_ai.tools.skill_tools import FILES_COME
 from jarvis_ai.user_settings.tz import resolve_zone
 from jarvis_ai.web.dates import period_start
 from jarvis_ai.tools.registry import ToolRegistry
-from jarvis_ai.tools.outside import ours, outside_text
+from jarvis_ai.tools.outside import inside, ours, outside_text
+from jarvis_ai.tools.team_tools import GIVE_TOOL
 from jarvis_ai.user_settings.formatting import coming_days, now_local_iso
 from jarvis_ai.web import WEB_PROMPT
 
@@ -76,6 +90,7 @@ PRIOR_OUTPUT_LIMIT = 2000
 CHANGED_OUTPUT_LIMIT = 12_000  # a result that has to be written again with a change must be there in full
 CHANGE_STEP = "Work in what you added"
 BROWSER_TURNS = 30  # one website form can take twenty looks, presses and fields
+NEARLY_GONE = Decimal("0.8")  # of the money left, before the model has to write its answer
 PLAN_STEP_NAME = "Plan the work"
 
 NO_BROWSER = (
@@ -136,6 +151,7 @@ _SOURCE_LABELS = {
     "wait_for_reply": "Your Gmail",
     "web_search": "The web",
     "read_page": "The web",
+    GIVE_TOOL: TEAM_LABEL,
     **dict.fromkeys(FILE_TOOLS, FILES_LABEL),
     **dict.fromkeys(("save_report", "add_to_report", "open_report"), REPORTS_LABEL),
     **dict.fromkeys(BROWSER_TOOLS, "Its browser"),
@@ -168,7 +184,7 @@ def source_label(tool_name: str) -> str:
 
 @dataclass
 class StepOutcome:
-    status: str  # done | waiting (for the user) | watching (for an email) | failed
+    status: str  # done | waiting (for the user) | watching (for an email or another bot) | failed
     output: str | None = None
     ask: dict[str, Any] | None = None
     tools_used: list[str] = field(default_factory=list)
@@ -274,7 +290,9 @@ class TaskRunner:
         self._reports = reports
         self._vault = vault
         self._max_turns = max_turns
-        self._goals = GoalRun(self, Decimal(str(usd_inr)))
+        self._rate = Decimal(str(usd_inr))
+        self._goals = GoalRun(self, self._rate)
+        self.dispatch = None  # starts a task; set by TaskService
 
     # ---------- public ----------
 
@@ -292,13 +310,24 @@ class TaskRunner:
                 finished_at=_now(),
             )
         await self.tidy_browser(user_id, task_id)
-        if settled and self._skills is not None:
-            task = await self._store.get(user_id, task_id)
-            if task is not None and task.source in ("routine", "trigger"):
-                try:
-                    await self._skills.settled(task)
-                except Exception:
-                    logger.exception("could not report on routine task %s", task_id)
+        if not settled:
+            return
+        task = await self._store.get(user_id, task_id)
+        if task is None:
+            return
+        await report_back(self._store, self.dispatch, task)
+        if self._skills is not None and (told := await self._for_routine(task)) is not None:
+            try:
+                await self._skills.settled(told)
+            except Exception:
+                logger.exception("could not report on routine task %s", task_id)
+
+    async def _for_routine(self, task: Task) -> Task | None:
+        """The task, when a routine's user should hear about it. A helper of a routine only matters when it needs the user."""
+        if task.parent_id is None:
+            return task if task.source in ("routine", "trigger") else None
+        first = await self._store.get(task.user_id, task.parent_id) if task.status == "waiting" else None
+        return replace(task, skill_id=first.skill_id) if first is not None and first.source in ("routine", "trigger") else None
 
     async def tidy_browser(self, user_id: str, task_id: str) -> None:
         """Close the task's browser when the task is over; keep it a while when it waits for the user."""
@@ -324,7 +353,7 @@ class TaskRunner:
                 task.id, ("waiting",), "failed", error=outcome.output, finished_at=_now()
             )
         elif outcome.status == "watching":
-            await self._store.transition(task.id, ("waiting",), "watching", check_at=_now() + FIRST_CHECK)
+            await self.fall_asleep(task, ("waiting",))
         return outcome
 
     async def _carry_on(self, task: Task, step: TaskStep, bot: Bot) -> StepOutcome | None:
@@ -380,7 +409,9 @@ class TaskRunner:
         return outcome
 
     def _asleep(self, task: Task, outcome: StepOutcome, ctx: ToolContext) -> StepOutcome:
-        """The step asked to wait for an email, on its own or through the model."""
+        """The step asked to wait for an email or gave work to another bot, on its own or through the model."""
+        if outcome.status == "done" and ctx.handover is not None:
+            return StepOutcome("watching", ask=handover_ask(task, ctx.handover), tools_used=outcome.tools_used)
         if outcome.status != "done" or ctx.wait is None:
             return outcome
         return StepOutcome("watching", ask=wait_ask(task, ctx.wait), tools_used=outcome.tools_used)
@@ -424,15 +455,15 @@ class TaskRunner:
             )
 
         if self._web is not None:
-            self._web.allow(user_id, task.words, ours(task.input or ""))
+            self._web.allow(user_id, task.own_words, ours(task.input or ""))
         while True:
             task = await self._store.get(user_id, task_id)
             if task is None or task.status != "running":
                 return False  # cancelled, or another run moved it on
             paused = task.waiting_step()
             if paused is not None:  # an earlier run died between pausing the step and pausing the task
-                if (paused.ask or {}).get("tool_name") == WAIT_TOOL:
-                    return await self._store.transition(task_id, ("running",), "watching", check_at=_now() + FIRST_CHECK)
+                if (paused.ask or {}).get("tool_name") == WAIT_TOOL or is_handover(paused):
+                    return await self.fall_asleep(task)
                 return await self._store.transition(task_id, ("running",), "waiting")
             if task.has_news:
                 await self._take_in(task)
@@ -458,6 +489,8 @@ class TaskRunner:
                 if settled is not None:
                     return settled
                 continue
+            if task.goal is None and self._spent_up(task, step, bot):
+                return await self._stop_short(task)
             outcome = await self._carry_on(task, step, bot) if step.status == "running" else None
             if outcome is None and task.goal is not None and step.model_tier != "big":
                 await self._store.update_step(step.id, status="skipped", output=_CUT_OFF, finished_at=_now())
@@ -467,7 +500,7 @@ class TaskRunner:
             if outcome.status == "waiting":
                 return await self._store.transition(task_id, ("running",), "waiting")
             if outcome.status == "watching":
-                return await self._store.transition(task_id, ("running",), "watching", check_at=_now() + FIRST_CHECK)
+                return await self.fall_asleep(task)
             if outcome.status == "failed":
                 return await self._store.transition(
                     task_id, ("running",), "failed", error=outcome.output, finished_at=_now()
@@ -492,6 +525,65 @@ class TaskRunner:
         outcome = self._asleep(task, outcome, ctx)
         await self._save_step(task, step, outcome, tally)
         return outcome
+
+    # ---------- work given to another bot ----------
+
+    def _left(self, task: Task, bot: Bot) -> Decimal | None:
+        """Rupees a request that several bots work on may still cost, this task's share of it. None = only one bot works on it."""
+        if task.limit_inr is None and TEAM_LABEL not in task.sources:
+            return None
+        return limit_of(task, bot) - (task.cost_usd or Decimal(0)) * self._rate
+
+    def _spent_up(self, task: Task, step: TaskStep, bot: Bot) -> bool:
+        left = self._left(task, bot)
+        # What another bot answered is paid for, so it is still written up.
+        return left is not None and left <= 0 and "answer" not in (step.ask or {})
+
+    async def _stop_short(self, task: Task) -> bool:
+        """The money is gone, so what is done so far is the result."""
+        for step in task.steps:
+            if step.status in ("pending", "running"):
+                await self._store.update_step(step.id, status="skipped", finished_at=_now())
+        outputs = [s.output for s in task.steps if s.status == "done" and s.output and s.model_tier != "big"]
+        text = (inside(outputs[-1]) or outputs[-1]) if outputs else ""
+        return await self._store.transition(
+            task.id, ("running",), "done", result=f"{text}\n\n{STOPPED['budget']}".strip(), finished_at=_now()
+        )
+
+    async def _team(self, task: Task, bot: Bot) -> list[Bot]:
+        """The bots that can take some of this task's work. A helper can't pass work on, so bots can't go round in circles."""
+        if self._bots is None or task.parent_id is not None or self._registry.get(GIVE_TOOL) is None or GIVE_TOOL in never(bot.rules):
+            return []
+        left = limit_of(task, bot) - (task.cost_usd or Decimal(0)) * self._rate
+        if share_of(left) < LEAST_INR:
+            return []
+        if TEAM_LABEL in task.sources and len(await self._store.children(task.user_id, [task.id])) >= MAX_HANDOVERS:
+            return []
+        return await self._bots.helpers(task.user_id, bot)
+
+    async def fall_asleep(self, task: Task, before: tuple[str, ...] = ("running",)) -> bool:
+        """Until an email comes, or the bot that got some of the work has finished. That bot's task starts here."""
+        now = await self._store.get(task.user_id, task.id)
+        step = now.waiting_step() if now is not None else None
+        child = None
+        if now is not None and step is not None and is_handover(step):
+            ask = step.ask
+            child = await self._store.get(task.user_id, ask["child_id"])
+            if child is None:
+                bot = await self._bots.resolve(task.user_id, task.bot_id)
+                left = limit_of(now, bot) - (now.cost_usd or Decimal(0)) * self._rate
+                work = ask["arguments"]["work"]
+                child = await self._store.create(
+                    task.user_id, short_title(work), work, bot_id=ask["bot_id"], source="bot",
+                    id=ask["child_id"], parent_id=task.id, said=now.own_words, limit_inr=max(share_of(left), LEAST_INR),
+                )
+        if not await self._store.transition(task.id, before, "watching", check_at=_now() + FIRST_CHECK):
+            if child is not None:  # the user stopped the first task just now
+                await self._store.transition(child.id, ACTIVE_STATUSES, "cancelled", result="Stopped. You cancelled it.", finished_at=_now())
+            return False
+        if child is not None:
+            await self.dispatch(child)
+        return True
 
     async def _take_in(self, task: Task) -> None:
         """The user added something. What was planned before must not simply go ahead."""
@@ -519,7 +611,7 @@ class TaskRunner:
         about = await self._about(task, ctx)
         files = await self._skill_files(task)
         come = SKILL_FILES.format(names=", ".join(f"“{f['name']}”" for f in files)) if files else ""
-        prompt = plan_prompt("\n\n".join(filter(None, [task.asked, STARTED if task.input else "", come])), self._registry, now, never(ctx.rules) | ctx.hidden, about)
+        prompt = plan_prompt("\n\n".join(filter(None, [task.asked, STARTED if task.input else "", come])), self._registry, now, never(ctx.rules) | ctx.hidden, about, ctx.team_prompt)
         system = "\n\n".join(filter(None, [PLAN_SYSTEM, bot_prompt(bot, on_task=True)]))
         website = ctx.browser is not None and "://" in task.words
         plan = parse_plan(await patiently(lambda: llm.complete(prompt, system=system)), self._registry, website)
@@ -541,7 +633,7 @@ class TaskRunner:
             known, last = await self._goals.known(task, ctx.timezone) if repeated else ([], "")
             today = datetime.now(resolve_zone(ctx.timezone)).date()
             named = start.isoformat() if (start := period_start(task.words, today)) else ""
-            goal = new_goal(plan.done_when, bot.run_limit_inr, known, last or named or (plan.since if is_news(task.words) else ""),
+            goal = new_goal(plan.done_when, bot.run_limit_inr if task.limit_inr is None else float(limit_of(task, bot)), known, last or named or (plan.since if is_news(task.words) else ""),
                             asked_for(task.words, plan.at_least), named_in(task.words, plan.subjects))
             goal["about"] = about
             if files:
@@ -594,11 +686,20 @@ class TaskRunner:
         return None if tool_error(output) else StepOutcome("done", output, tools_used=[name])
 
     async def _model_step(self, task: Task, step: TaskStep, ctx: ToolContext, bot: Bot) -> StepOutcome:
-        messages = [
+        ask = step.ask or {}
+        messages = ask["messages"] if "answer" in ask else [
             {"role": "system", "content": await self._step_system(task, ctx, bot)},
             {"role": "user", "content": self._step_instruction(task, step), **({"files": files} if (files := await self._skill_files(task)) else {})},
         ]
         llm = await llm_for(self._model_keys, task.user_id, self._step_llm)
+
+        async def go_on():
+            later = task.notes[ask["notes"]:]
+            note = "\n\nThe user added this while you waited. Follow it: " + "; ".join(n["text"] for n in later) if later else ""
+            return await resume_agent_with_answer(
+                llm, self._registry, messages, ToolCall(**ask["call"]), ask["answer"] + note, ctx, max_turns=self._turns(ctx), policy=self._policy,
+                pending_store=TaskActions(self._pending, task.id) if self._pending is not None else None, tool_logger=self._tool_logger,
+            )
 
         async def work():
             return await run_agent_with_messages(
@@ -614,13 +715,16 @@ class TaskRunner:
             )
 
         with await self._open_files(task, messages, llm):
-            result = await work()
-            untouched = not result.tools_used and result.pending_action is None and not task.sources
+            result = await (go_on() if "answer" in ask else work())
+            untouched = "answer" not in ask and ctx.handover is None and not ctx.ran_out and not result.tools_used and result.pending_action is None and not task.sources
             if ctx.browser is not None and "://" in task.words and untouched:
                 # Models sometimes describe a filled-in form they never opened.
                 messages.append({"role": "user", "content": NOT_OPENED})
                 result = await work()
-        return self._agent_outcome(result)
+        outcome = self._agent_outcome(result)
+        if ctx.ran_out and outcome.status == "done":
+            outcome.output = f"{outcome.output}\n\n{STOPPED['budget']}"
+        return outcome
 
     def _agent_outcome(self, result) -> StepOutcome:
         pending = result.pending_action
@@ -647,9 +751,6 @@ class TaskRunner:
     def skills_used(task: Task) -> list[str]:
         """What the skills say that it followed on the way: the user's own instructions, for the second look."""
         return [s.output or "" for s in task.steps if s.tool == "use_skill" and s.status == "done"]
-
-    async def fall_asleep(self, task_id: str) -> bool:
-        return await self._store.transition(task_id, ("running",), "watching", check_at=_now() + FIRST_CHECK)
 
     def asleep_after(self, task: Task, output: str, ctx: ToolContext, name: str) -> StepOutcome | None:
         outcome = self._asleep(task, StepOutcome("done", output, tools_used=[name]), ctx)
@@ -706,7 +807,7 @@ class TaskRunner:
         work = [s for s in task.steps if s.model_tier != "big"]
         plan = "\n".join(f"{i + 1}. {s.name}" for i, s in enumerate(work))
         done = "\n\n".join(
-            f"Step {i + 1} ({s.name}):\n{(s.output or '')[:CHANGED_OUTPUT_LIMIT if task.notes else PRIOR_OUTPUT_LIMIT]}"
+            f"Step {i + 1} ({s.name}):\n{(s.output or '')[:CHANGED_OUTPUT_LIMIT if task.notes or s.tool == GIVE_TOOL else PRIOR_OUTPUT_LIMIT]}"
             for i, s in enumerate(work)
             if s.status == "done"
         )
@@ -735,6 +836,8 @@ class TaskRunner:
             sections.append(NO_BROWSER)
         if ctx.vault_prompt:
             sections.append(ctx.vault_prompt)
+        if ctx.team_prompt:
+            sections.append(ctx.team_prompt)
         if self._skills is not None and task.skill_id is None:
             skills = await self._skills.prompt(task.user_id, bot.scope)
             sections.extend(filter(None, [skills]))
@@ -750,6 +853,8 @@ class TaskRunner:
         number = next((i + 1 for i, s in enumerate(work) if s.id == step.id), 1)
         # A name that says nothing would end up in the answer, such as "1. Do the work" in a plan the user asked for.
         text = "Do the whole task now." if _whole(work) else f"Do step {number}: {step.name}"
+        if problem := (step.ask or {}).get("problem"):
+            text += f"\nAnother bot was given this work: {step.ask['work']}\nIt didn’t work out. {problem}\nDo it yourself as well as you can, and say what is missing."
         if task.input:
             text += "\nWhat started this task is in the task above, in full. Work from that, and don’t look for it with a tool."
         if task.notes:
@@ -786,7 +891,7 @@ class TaskRunner:
         else:
             fields["output"] = outcome.output
             fields["finished_at"] = _now()
-            fields["ask"] = None
+            fields["ask"] = step.ask if outcome.status == "failed" and "answer" in (step.ask or {}) else None  # to try again without paying for it twice
         await self._store.update_step(step.id, **fields)
 
         labels = [source_label(name) for name in outcome.tools_used]
@@ -819,6 +924,8 @@ class TaskRunner:
                 logger.warning("could not load settings for task user %s", user_id)
         mine = await self._apps.for_bot(user_id, bot.rules) if self._apps is not None else None
         saved = await self._vault.for_bot(user_id, bot.scope, browser=browser is not None) if self._vault is not None else None
+        gone = frozenset(() if browser is not None else BROWSER_TOOLS) | (mine.hidden if mine else frozenset()) | (saved.hidden if saved else frozenset())
+        team, left = await self._team(task, bot), self._left(task, bot)
         return ToolContext(
             user_id=user_id,
             timezone=timezone_name,
@@ -840,13 +947,16 @@ class TaskRunner:
             bot_scope=bot.scope,
             rules=bot.rules,
             job=bot.job,
-            hidden=frozenset(() if browser is not None else BROWSER_TOOLS) | _not_asked(task) | (mine.hidden if mine else frozenset()) | (saved.hidden if saved else frozenset()),
+            hidden=gone | _not_asked(task) | (frozenset() if team else {GIVE_TOOL}),
+            team=team,
+            team_prompt=team_prompt(team, self._registry, gone),
+            broke=None if left is None else lambda: spent_here() * self._rate >= left * NEARLY_GONE,
             browser=browser,
             vault=self._vault,
             vault_prompt=saved.prompt if saved else "",
             task_id=task.id,
-            task_text=task.words,
-            task_asked=task.asked,
+            task_text=task.own_words,
+            task_asked=task.user_asked,
             started_by=task.input or "",
             check=lambda: self._check(user_id, task.id, bot),
         )

@@ -92,6 +92,12 @@ def usage_tally() -> Iterator[UsageTally]:
         _tally.reset(token)
 
 
+def spent_here() -> Decimal:
+    """US dollars spent so far in the innermost usage_tally block."""
+    tally = _tally.get()
+    return (tally.cost_usd if tally is not None else None) or Decimal(0)
+
+
 def add_to_tally(usage: TokenUsage, cost: Decimal | None) -> None:
     tally = _tally.get()
     if tally is not None:

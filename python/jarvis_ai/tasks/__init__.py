@@ -42,6 +42,7 @@ def build_task_runner(settings: Settings, planner: LLMProvider, meter=None, **st
             videos=stores.get("files") is not None and stores["files"].videos is not None,
             reports=stores.get("reports") is not None,
             vault=stores.get("vault") is not None,
+            team=stores.get("bots") is not None,
             apps=stores["apps"].apps if stores.get("apps") is not None else (),
         ),
         usd_inr=settings.usd_inr,

@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import asyncpg
@@ -14,7 +15,8 @@ _JSON_FIELDS = frozenset({"sources", "ask", "arguments", "goal"})
 
 _TASK_COLUMNS = """
     id::text, user_id, bot_id, title, request, source, status, result, error, sources,
-    created_at, updated_at, started_at, finished_at, skill_id, goal, input, notes, notes_read, pinned
+    created_at, updated_at, started_at, finished_at, skill_id, goal, input, notes, notes_read, pinned,
+    parent_id::text, said, limit_inr
 """
 _STEP_COLUMNS = """
     id::text, task_id::text, idx, name, model_tier, tool, arguments, status, output, calls,
@@ -64,6 +66,9 @@ def _task(row: asyncpg.Record, steps: list[TaskStep]) -> Task:
         notes=list(_json(row["notes"]) or []),
         notes_read=row["notes_read"],
         pinned=row["pinned"],
+        parent_id=row["parent_id"],
+        said=row["said"],
+        limit_inr=row["limit_inr"],
         steps=steps,
     )
 
@@ -104,11 +109,15 @@ class TasksRepository:
         source: str = "user",
         skill_id: str | None = None,
         input: str | None = None,
+        id: str | None = None,
+        parent_id: str | None = None,
+        said: str | None = None,
+        limit_inr: Decimal | None = None,
     ) -> Task:
         row = await self._pool.fetchrow(
             f"""
-            INSERT INTO tasks (user_id, title, request, bot_id, source, skill_id, input)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO tasks (user_id, title, request, bot_id, source, skill_id, input, id, parent_id, said, limit_inr)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::uuid, gen_random_uuid()), $9::uuid, $10, $11)
             RETURNING {_TASK_COLUMNS}
             """,
             user_id,
@@ -118,6 +127,10 @@ class TasksRepository:
             source,
             skill_id,
             input,
+            id,
+            parent_id,
+            said,
+            limit_inr,
         )
         assert row is not None
         return _task(row, [])
@@ -142,13 +155,25 @@ class TasksRepository:
                 """
                 DELETE FROM pending_actions
                 WHERE user_id = $1 AND task_id IN (
-                    SELECT id::text FROM tasks WHERE user_id = $1 AND bot_id = $2
+                    SELECT id::text FROM tasks WHERE user_id = $1 AND (
+                        bot_id = $2 OR parent_id IN (SELECT id FROM tasks WHERE user_id = $1 AND bot_id = $2)
+                    )
                 )
                 """,
                 user_id,
                 bot_id,
             )
             await conn.execute("DELETE FROM tasks WHERE user_id = $1 AND bot_id = $2", user_id, bot_id)
+
+    async def children(self, user_id: str, parent_ids: list[str]) -> list[Task]:
+        """The work these tasks gave to other bots, oldest first."""
+        if not parent_ids:
+            return []
+        rows = await self._pool.fetch(
+            f"SELECT {_TASK_COLUMNS} FROM tasks WHERE user_id = $1 AND parent_id = ANY($2::uuid[]) ORDER BY created_at", user_id, parent_ids
+        )
+        steps = await self._steps_for([r["id"] for r in rows])
+        return [_task(r, steps.get(r["id"], [])) for r in rows]
 
     async def list_for_user(
         self, user_id: str, status: str | None = None, limit: int = 50, pinned_too: bool = False

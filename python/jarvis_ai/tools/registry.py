@@ -25,6 +25,7 @@ from jarvis_ai.tools.search_memory import search_memory_tool
 from jarvis_ai.tools.set_reminder import set_reminder_tool
 from jarvis_ai.tools.skill_tools import skill_tools
 from jarvis_ai.tools.snooze_reminder import snooze_reminder_tool
+from jarvis_ai.tools.team_tools import team_tools
 from jarvis_ai.tools.web_tools import web_tools
 
 
@@ -63,8 +64,8 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.list_tools() if tool.name not in hidden]
 
 
-def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, videos: bool = False, reports: bool = False, vault: bool = False, apps: tuple[App, ...] = ()) -> ToolRegistry:
-    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. files = may make files. images, videos = may make those too. reports = may make live reports. vault = saved logins and API keys are set up. apps = the ones set up on this server."""
+def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, videos: bool = False, reports: bool = False, vault: bool = False, team: bool = False, apps: tuple[App, ...] = ()) -> ToolRegistry:
+    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. files = may make files. images, videos = may make those too. reports = may make live reports. vault = saved logins and API keys are set up. team = background tasks may give work to the user's other bots. apps = the ones set up on this server."""
     registry = ToolRegistry()
     registry.register(calculator_tool())
     registry.register(save_note_tool())
@@ -90,6 +91,9 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
             registry.register(tool)
     if bots:
         for tool in bot_tools():
+            registry.register(tool)
+    if team:
+        for tool in team_tools():
             registry.register(tool)
     if files:
         for tool in file_tools(images=images, videos=videos):

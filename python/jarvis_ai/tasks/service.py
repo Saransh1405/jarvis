@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from jarvis_ai.actions.edit import with_edits
 from jarvis_ai.bots import BotUnavailable
 from jarvis_ai.policy.rules import always_problem
+from jarvis_ai.tasks.handover import TEAM_LABEL, report_back
 from jarvis_ai.tasks.models import ACTIVE_STATUSES, StepSpec, Task
 from jarvis_ai.tasks.planner import short_title
 from jarvis_ai.tasks.runner import TaskRunner
@@ -39,6 +40,8 @@ class JobDispatcher:
             run_at=datetime.now(timezone.utc),
             payload={"task_id": task.id},
             max_attempts=3,
+            # Another bot's task may be sent off a second time after a crash. Two runs at once would do everything twice.
+            dedupe_key=f"handover:{task.id}" if task.parent_id and task.started_at is None else None,
         )
 
 
@@ -57,6 +60,7 @@ class InlineDispatcher:
     async def drain(self) -> None:
         while self._running:
             await asyncio.gather(*list(self._running), return_exceptions=True)
+            await asyncio.sleep(0)  # a finished one is only taken off the list after this
 
 
 class TaskRunHandler:
@@ -79,6 +83,7 @@ class TaskService:
         self._dispatch = dispatch
         self._billing = billing
         self._bots = bots
+        runner.dispatch = dispatch  # a task can start one for another bot
 
     async def create(
         self,
@@ -130,6 +135,14 @@ class TaskService:
             if waiting.action_id and self._pending is not None:
                 await self._pending.set_status(waiting.action_id, user_id, "rejected")
         await self._runner.tidy_browser(user_id, task_id)
+        if TEAM_LABEL in task.sources:
+            for child in await self.store.children(user_id, [task.id]):
+                if child.status in ACTIVE_STATUSES:
+                    try:
+                        await self.cancel(user_id, child.id)
+                    except TaskConflict:
+                        pass  # it ended just now
+        await self._report_back(user_id, task_id)
         return await self._require(user_id, task_id)
 
     async def add_note(self, user_id: str, task_id: str, text: str) -> Task:
@@ -196,6 +209,7 @@ class TaskService:
             task = await self.store.get(user_id, record.task_id)
             if task is not None:
                 await self._dispatch(task)
+        await self._report_back(user_id, record.task_id)
         return {
             "action_id": action_id,
             "task_id": record.task_id,
@@ -232,12 +246,17 @@ class TaskService:
             await self._runner.reject(record)
         except LookupError:
             pass  # the task already moved on (e.g. cancelled); the action is rejected either way
+        await self._report_back(user_id, record.task_id)
         return {
             "action_id": action_id,
             "task_id": record.task_id,
             "status": "rejected",
             "message": f"Cancelled `{record.tool_name}`.",
         }
+
+    async def _report_back(self, user_id: str, task_id: str) -> None:
+        """If it was working for another task and has ended, that one goes on."""
+        await report_back(self.store, self._dispatch, await self.store.get(user_id, task_id))
 
     async def _task_action(self, action_id: str, user_id: str):
         if self._pending is None or not user_id:

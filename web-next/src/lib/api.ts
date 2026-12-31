@@ -811,6 +811,10 @@ export type TaskItem = {
   goal: { done_when: string[]; limit_inr: number; stopped: "budget" | "actions" | "stuck" | null } | null;
   /** Set while the task sleeps until one of these people emails back. */
   watching: { senders: string[]; until: string } | null;
+  /** The task of the bot that gave it this work. */
+  parent_id?: string | null;
+  /** The work it gave to other bots. Its own cost has theirs in it. */
+  helpers?: { id: string; title: string; bot_id: string | null; status: TaskStatus; cost_usd: number | null }[];
   created_at: string;
   updated_at: string;
   started_at: string | null;

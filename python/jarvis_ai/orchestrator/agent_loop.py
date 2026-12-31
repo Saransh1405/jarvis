@@ -33,6 +33,9 @@ from jarvis_ai.tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
 
+NO_MONEY = (
+    "There is no money left for more actions. Don't use tools any more. Write the finished answer now from what you have, and say plainly what is missing."
+)
 DEFAULT_MAX_TURNS = 8  # find an email, read it, open its file, make a sheet, correct it, send it
 
 
@@ -207,9 +210,15 @@ async def _agent_loop(
     waits = iter(patience.CHAT_WAITS)
     for _ in range(max_turns + bool(ctx.apps_to_open)):  # one more, since opening an app takes a turn
         schemas = registry.schemas_for_llm(hidden | waiting(ctx, messages))
+        broke = ctx.broke is not None and ctx.broke()
+        if broke:
+            ctx.ran_out = True
+            messages.append({"role": "user", "content": NO_MONEY})
         # Only the model is asked again. Tools that already ran don't run twice.
         turn: AgentTurn = await patience.patiently(lambda: llm.agent_turn(messages, schemas), chat_waits=waits)
 
+        if broke and turn.wants_tools:
+            return AgentResult(message=turn.text or "I couldn’t finish this.", tools_used=tools_used)
         if turn.wants_tools:
             append_assistant_turn(messages, turn)
             results: list[str] = []
@@ -294,6 +303,12 @@ async def _agent_loop(
                 tools_used.append(call.name)
                 result = await registry.run(call.name, call.arguments, ctx)
                 await _log_tool_call(tool_logger, ctx, call.name, call.arguments, result)
+                if ctx.handover is not None:
+                    # Another bot does this part, which can take minutes. Its answer becomes the result of this call.
+                    messages[-1]["tool_calls"] = messages[-1]["tool_calls"][: index + 1]
+                    append_tool_results(messages, turn.tool_calls[:index], results)
+                    ctx.handover |= {"messages": messages, "call": {"id": call.id, "name": call.name, "arguments": call.arguments}}
+                    return AgentResult(message="", tools_used=tools_used)
                 results.append(result)
 
             append_tool_results(messages, turn.tool_calls, results)
@@ -391,6 +406,23 @@ async def run_agent(
         conversation_id,
         tool_logger,
     )
+
+
+async def resume_agent_with_answer(
+    llm: LLMProvider,
+    registry: ToolRegistry,
+    messages: list[dict[str, Any]],
+    call: ToolCall,
+    answer: str,
+    ctx: ToolContext,
+    max_turns: int = DEFAULT_MAX_TURNS,
+    policy: PolicyEngine | None = None,
+    pending_store: PendingActionsStore | None = None,
+    tool_logger: ToolCallLogStore | None = None,
+) -> AgentResult:
+    """Continue the agent loop once the other bot has answered the call that gave it work."""
+    append_tool_results(messages, [call], [answer])
+    return await _agent_loop(llm, registry, messages, ctx, [], max_turns, policy or PolicyEngine(), pending_store, None, tool_logger)
 
 
 async def resume_agent_after_approval(

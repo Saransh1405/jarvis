@@ -60,7 +60,8 @@ from jarvis_ai.tools.context import ToolContext
 from jarvis_ai.tools.base import NotPossible
 from jarvis_ai.tools.file_tools import files_prompt
 from jarvis_ai.tools.report_tools import REPORTS_PROMPT
-from jarvis_ai.tools.outside import OUTSIDE_END, outside_text
+from jarvis_ai.tools.outside import OUTSIDE_END, inside, outside_text
+from jarvis_ai.tools.team_tools import GIVE_TOOL
 from jarvis_ai.tools.web_tools import PAGE_LINKS
 from jarvis_ai.user_settings.formatting import coming_days, now_local_iso
 from jarvis_ai.user_settings.tz import resolve_zone
@@ -94,6 +95,7 @@ KNOWN_LIMIT = 40  # earlier findings shown to the bot
 REMEMBER_LIMIT = 15  # new ones kept from a run
 NOTE_LIMIT = 2_000
 NOTES_LIMIT = 24_000
+HELPER_NOTE = 10_000  # what another bot answered is kept as it is
 WORTH_NOTING = 600  # characters; shorter results are kept as they are
 URLS_LIMIT = 300  # links that only stood on a page; what a search found or the bot opened is always kept
 DAYS_LIMIT = 1_000
@@ -326,6 +328,8 @@ def describe(name: str, args: dict[str, Any]) -> str:
         return f"{'Read from' if name == 'api_get' else 'Send to'} {short(parts.netloc + parts.path.rstrip('/')) or 'a service'}"
     if name in _MAKES:
         return f"{_MAKES[name]} “{short(args.get('name'))}”"
+    if name == GIVE_TOOL:
+        return f"{short(args.get('bot')) or 'Another bot'}: {short(args.get('work'))}"
     if name == "past_findings":
         return "Look up what I found before"
     if name == "open_email_file":
@@ -492,6 +496,7 @@ class GoalRun:
         upgrade(task.goal)
         r, goal = self._r, task.goal
         assert goal is not None
+        await self._take_answers(task, bot)
         reason = await self._stop_reason(task, bot)
         if reason is not None:
             await self._write_up(task, bot, reason)
@@ -529,7 +534,7 @@ class GoalRun:
             if outcome == "waiting":
                 return await r._store.transition(task.id, ("running",), "waiting")
             if outcome == "watching":
-                return await r.fall_asleep(task.id)
+                return await r.fall_asleep(task)
         return None
 
     # ---------- one action ----------
@@ -639,6 +644,21 @@ class GoalRun:
         if text and text.strip(" .").upper() != "NOTHING":
             source = f" ({step.arguments['url']})" if (step.arguments or {}).get("url") else ""
             task.goal["notes"].append(f"{step.name}{source}\n{text[:NOTE_LIMIT]}")
+
+    async def _take_answers(self, task: Task, bot: Bot) -> None:
+        """What other bots answered while this task slept goes into the notes. Those bots read the pages, so their links count as opened."""
+        goal = task.goal
+        done = [s for s in task.steps if s.tool == GIVE_TOOL and s.status == "done" and s.id in goal["fresh"] and not (s.output or "").startswith("Error:")]
+        if not done:
+            return
+        ctx = await self._context(task, bot)
+        for step in done:
+            said = inside(step.output or "") or step.output or ""
+            self._see(task, step, said, ctx)
+            goal["app_links"] = list(dict.fromkeys([*goal["app_links"], *links(said)]))[-URLS_LIMIT:]
+            goal["notes"].append(f"{step.name}\n{said[:HELPER_NOTE]}")
+            goal["fresh"].remove(step.id)
+        await self._r._store.update(task.id, goal=goal)
 
     async def _add(self, task: Task, name: str, tally: UsageTally, **spec: Any) -> TaskStep:
         step = (await self._r._store.add_steps(task.id, [StepSpec(name=name[:120], model_tier="small", **spec)]))[0]
@@ -1271,7 +1291,7 @@ class GoalRun:
 
     async def _left(self, task: Task, bot: Bot) -> Decimal:
         """Rupees this run may still spend."""
-        left = Decimal(task.goal["limit_inr"]) - (task.cost_usd or Decimal(0)) * self._rate
+        left = Decimal(str(task.goal["limit_inr"])) - (task.cost_usd or Decimal(0)) * self._rate
         if self._r._bots is not None:
             today = await self._r._bots.left_today(task.user_id, bot)
             left = left if today is None else min(left, today)
@@ -1282,7 +1302,7 @@ class GoalRun:
             return "actions"
         if task.goal["refused"] >= MAX_REFUSED:
             return "stuck"
-        recent = [s.cost_usd for s in task.steps[-4:] if s.cost_usd]
+        recent = [s.cost_usd for s in task.steps[-4:] if s.cost_usd and s.tool != GIVE_TOOL]  # that one has another bot's whole task in it
         next_call = max(recent, default=Decimal(0)) * self._rate
         # Enough for this call and one more to write up the result.
         return "budget" if await self._left(task, bot) <= next_call * 2 else None
@@ -1318,6 +1338,7 @@ class GoalRun:
             WEB_PROMPT if r._web is not None else "",
             BROWSER_PROMPT if ctx.browser is not None else "",
             ctx.vault_prompt,
+            ctx.team_prompt,
             files_prompt(ctx.files) if ctx.files is not None else "",
             REPORTS_PROMPT if ctx.reports is not None else "",
             f"User context:\n- timezone: {ctx.timezone}\n- now_local: {now_local_iso(ctx.timezone)}\n- coming days: {coming_days(ctx.timezone)}",

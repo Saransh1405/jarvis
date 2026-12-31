@@ -36,6 +36,7 @@ ACTIONS = (
     # One set for each app that can be connected, from apps/catalog.py.
     *(Action(a.id, a.label, tuple(t.name for t in app.tools if t.action == a.id), a.default, warning=a.warning)
       for app in APPS for a in app.actions),
+    Action("give_work", "Give work to your other bots", ("give_to_bot",), ALLOW),
     Action("set_reminders", "Set reminders", ("set_reminder",), ASK),
     Action("cancel_reminders", "Cancel reminders", ("cancel_reminder",), ASK),
     Action("save_notes", "Save notes", ("save_note",), ASK),
