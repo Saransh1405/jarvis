@@ -112,7 +112,7 @@ export default function TaskPage() {
               {t.steps.map((s, i) => (
                 <li key={s.id} className="relative flex gap-3.5 pb-5 last:pb-0" aria-current={s.status === "running" ? "step" : undefined}>
                   {i < t.steps.length - 1 && <span aria-hidden="true" className="absolute top-7 bottom-1 left-3 w-px -translate-x-1/2 bg-border"><motion.span className="block w-full origin-top bg-success" style={{ height: "100%" }} initial={false} animate={{ scaleY: s.status === "done" ? 1 : 0 }} transition={{ duration: 0.4 }} /></span>}
-                  <StepIcon status={s.status} />
+                  <StepIcon status={helper && s.status === "waiting" ? "running" : s.status} />
                   <div className="flex min-w-0 flex-1 items-baseline justify-between gap-4 pt-px">
                     {s.status === "running" ? <AnimatedShinyText className="font-medium [overflow-wrap:anywhere]">{s.name}</AnimatedShinyText> : <span className={cn("[overflow-wrap:anywhere]", s.status === "waiting" && "font-medium", (s.status === "pending" || s.status === "skipped") && "text-muted-foreground", s.status === "skipped" && "line-through")}>{s.name}</span>}
                     {s.status === "done" && s.cost_inr > 0 && <span className="tnum shrink-0 text-muted-foreground">{inr(s.cost_inr)}</span>}
