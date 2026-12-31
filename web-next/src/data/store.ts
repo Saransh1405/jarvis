@@ -46,6 +46,7 @@ const toMemory = (m: api.MemoryItem): Memory => ({ ...m, bot_id: viewBot(m.bot_i
 export function toTask(t: api.TaskItem): Task {
   return {
     ...t, bot_id: viewBot(t.bot_id), routine_id: t.skill_id, scheduled: t.source === "routine" || t.source === "trigger", cost_inr: (t.cost_usd ?? 0) * RATE,
+    helpers: (t.helpers ?? []).map((h) => ({ id: h.id, title: h.title, status: h.status, bot_id: viewBot(h.bot_id), cost_inr: (h.cost_usd ?? 0) * RATE })),
     // Planning isn't a step anyone asked for; its cost still counts in the total.
     steps: t.steps.filter((s) => s.model_tier !== "big").map((s) => ({ id: s.id, name: s.name, status: s.status, cost_inr: (s.cost_usd ?? 0) * RATE })),
   };

@@ -13,6 +13,12 @@ ACTIVE_STATUSES: tuple[str, ...] = ("queued", "running", "waiting", "watching") 
 FINAL_STATUSES: tuple[str, ...] = ("done", "failed", "cancelled")
 
 
+FOR_A_BOT = (
+    "(Another of the user's bots gave you this part of its work, and it writes the final answer. It sees only your answer: put in every fact it needs, "
+    "each with its link, and say what you couldn't find or do.)"
+)
+
+
 @dataclass(frozen=True)
 class StepSpec:
     """A step as the planner wrote it, before it is stored."""
@@ -58,7 +64,7 @@ class Task:
     created_at: datetime
     updated_at: datetime
     bot_id: str | None = None
-    source: str = "user"  # user | skill | routine | trigger | try (a routine that is switched off)
+    source: str = "user"  # user | skill | routine | trigger | try (a routine that is switched off) | bot (another bot gave it)
     skill_id: str | None = None
     input: str | None = None  # what started it, such as an email. Other people's words, already marked as such
     result: str | None = None
@@ -70,25 +76,47 @@ class Task:
     check_at: datetime | None = None  # when to look for the email again
     notes: list[dict[str, str]] = field(default_factory=list)  # what the user added while it was going: {"text", "at"}
     notes_read: int = 0  # how many of those the task has taken in
+    parent_id: str | None = None  # the task that gave this one its work, see tasks/handover.py
+    said: str | None = None  # then request is another bot's words, and this is what the user asked that bot
+    limit_inr: Decimal | None = None  # its share of the first task's spending limit
     pinned: bool = False  # on the Files screen
     steps: list[TaskStep] = field(default_factory=list)
 
     @property
     def words(self) -> str:
-        """The user's own words: the request, and what they added since. Rules about what the user asked for must read only this."""
+        """The request, and what the user added since. It says what the task is about. What the user allowed is in own_words."""
         return "\n".join([self.request, *(n["text"] for n in self.notes)])
 
     @property
+    def own_words(self) -> str:
+        """Only what the user wrote. Another bot's words can come from a web page, so rules about what the user wants must read only this."""
+        return "\n".join([self._user_said, *(n["text"] for n in self.notes)])
+
+    @property
+    def _user_said(self) -> str:
+        return self.request if self.parent_id is None else self.said or ""
+
+    @property
     def asked(self) -> str:
-        """The same for the model, which has to know that the later words count more."""
+        """The same as words for the model, which has to know that the later words count more."""
+        return self._with_notes(self.request)
+
+    @property
+    def user_asked(self) -> str:
+        """The same as own_words for the model."""
+        return self._with_notes(self._user_said)
+
+    def _with_notes(self, request: str) -> str:
         if not self.notes:
-            return self.request
+            return request
         added = "\n".join(f"- {n['text']}" for n in self.notes)
-        return f"{self.request}\n\nThe user added this later. Where it differs from the above, it counts instead, and the last line counts most:\n{added}"
+        return f"{request}\n\nThe user added this later. Where it differs from the above, it counts instead, and the last line counts most:\n{added}"
 
     @property
     def given(self) -> str:
         """What the user asked and what started it, for the model."""
+        if self.parent_id is not None:
+            return f"{self.asked}\n\n{FOR_A_BOT}"
         return f"{self.asked}\n\nWhat started this task:\n{self.input}" if self.input else self.asked
 
     @property

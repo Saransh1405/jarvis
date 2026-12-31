@@ -127,4 +127,9 @@ class ToolContext:
     task_asked: str = ""  # the same for a model, which has to know that what the user added later counts more
     started_by: str = ""  # what started the task, such as an email. Other people's words, already marked as such
     wait: dict[str, Any] | None = None  # set by wait_for_reply: the task sleeps after this step
+    team: list[Any] = field(default_factory=list)  # the bots that can take some of this task's work
+    team_prompt: str = ""  # who they are
+    handover: dict[str, Any] | None = None  # set by give_to_bot: the task sleeps until that bot has finished
+    broke: Callable[[], bool] | None = None  # whether the money this task may spend is nearly gone
+    ran_out: bool = False  # the model had to answer with what it had, because of that
     check: Callable[[], Awaitable[None]] | None = None  # raises when the task should stop now

@@ -120,7 +120,7 @@ def is_research(plan: Plan) -> bool:
     return (lookups > 1 or lookups == 1 and len(tools) > 2) and set(tools) <= {"web_search", "read_page", None}
 
 
-_RAW = frozenset({"web_search", "read_page", "search_email", "read_email", "open_email_file", "list_calendar_events", "past_findings",
+_RAW = frozenset({"give_to_bot", "web_search", "read_page", "search_email", "read_email", "open_email_file", "list_calendar_events", "past_findings",
                   *(t.name for app in APPS for t in app.tools if t.reads)})
 
 
@@ -169,6 +169,14 @@ _REPLIES = (
 )
 
 
+_TEAM = (
+    "\nWork for one of them is one step with give_to_bot, and what is done with its answer is the next step, without a tool. A request with such a step "
+    "is never open-ended, even when the part given away is: give its steps. Example request: \"have Scout find three cafes near me and write an "
+    'invitation". Its steps: [{"name": "Scout finds three cafes", "tool": "give_to_bot", "arguments": {"bot": "Scout", "work": "Find three cafes '
+    'near ..., each with its address and a link"}}, {"name": "Write the invitation"}]\n\n'
+)
+
+
 def _join_website_steps(raw_steps: list, website: bool) -> list:
     """Planners split a form into a step per field anyway, and then the later steps have lost the page.
 
@@ -209,14 +217,16 @@ def _usable(tool: Tool, arguments: dict[str, Any]) -> bool:
     return not missing and not filler and all(name in known for name in arguments)
 
 
-def plan_prompt(request: str, registry: ToolRegistry, now: str = "", hidden: frozenset[str] = frozenset(), about: str = "") -> str:
-    """about = what the user told us before that may matter here."""
+def plan_prompt(
+    request: str, registry: ToolRegistry, now: str = "", hidden: frozenset[str] = frozenset(), about: str = "", team: str = ""
+) -> str:
+    """about = what the user told us before that may matter here. team = the bots that can take some of the work."""
     tools = "\n".join(f"- {t.name}: {t.description}{_argument_help(t)}" for t in registry.list_tools() if t.name not in hidden)
     clock = f"The user's time now: {now}\n\n" if now else ""
     website = _WEBSITE if registry.get("browser_open") is not None and "browser_open" not in hidden else ""
     replies = _REPLIES if registry.get("wait_for_reply") is not None and "wait_for_reply" not in hidden else ""
     about = f"{about}\nPut what matters from it, such as the user's city, into the arguments and lines you write.\n\n" if about else ""
-    return f"Tools you can name:\n{tools}\n\n{website}{replies}{clock}{about}Request:\n{request}"
+    return f"Tools you can name:\n{tools}\n\n{website}{replies}{f'{team}{_TEAM}' if team else ''}{clock}{about}Request:\n{request}"
 
 
 # Small models close a step that has no arguments twice: {"name": "Sum it up"}}

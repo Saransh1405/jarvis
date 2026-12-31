@@ -11,7 +11,8 @@ export type Bot = api.Bot;
 export type PendingAction = { action_id: string; tool_name: string; arguments: Record<string, unknown>; words?: api.AskWords | null; editable?: string[]; reason?: string };
 export type StepStatus = api.TaskStepItem["status"];
 export type TaskStep = { id: string; name: string; status: StepStatus; cost_inr: number };
-export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "files" | "reports" | "pinned" | "goal" | "watching" | "notes" | "created_at" | "updated_at"> & {
+export type Task = Pick<api.TaskItem, "id" | "title" | "request" | "status" | "result" | "error" | "sources" | "files" | "reports" | "pinned" | "goal" | "watching" | "parent_id" | "notes" | "created_at" | "updated_at"> & {
+  helpers: { id: string; title: string; bot_id: string; status: api.TaskStatus; cost_inr: number }[];
   bot_id: string; routine_id: string | null; scheduled: boolean; input?: string | null; steps: TaskStep[]; pending_action: PendingAction | null; cost_inr: number;
 };
 

@@ -1,4 +1,4 @@
-"""Tasks that sleep until someone answers an email. Looking for the answer uses no AI."""
+"""Tasks that sleep until someone answers an email, or another bot has done its part. Looking for the answer uses no AI."""
 
 import asyncio
 import logging
@@ -8,7 +8,8 @@ from typing import Any
 from jarvis_ai.channels.base import OutboundMessage
 from jarvis_ai.google import GoogleError, gmail
 from jarvis_ai.jobs.poller import Poller
-from jarvis_ai.tasks.models import Task, TaskStep
+from jarvis_ai.tasks.handover import is_handover, take_back
+from jarvis_ai.tasks.models import FINAL_STATUSES, Task, TaskStep
 from jarvis_ai.tools.outside import outside_text
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,9 @@ class ReplyWatcher(Poller):
             await self._carry_on(task)
             return
         ask = step.ask or {}
+        if is_handover(step):
+            await self._look_at_helper(task, ask["child_id"])
+            return
         if ask.get("tool_name") == REPLY_ASK:
             await self._store.transition(task.id, ("watching",), "waiting")
             return
@@ -95,6 +99,16 @@ class ReplyWatcher(Poller):
             )
         else:
             await self._store.update(task.id, check_at=now + _pause(now - datetime.fromisoformat(ask["began"])))
+
+    async def _look_at_helper(self, task: Task, child_id: str) -> None:
+        """The other bot's task wakes this one itself. This is for when it couldn't, or never started."""
+        child = await self._store.get(task.user_id, child_id)
+        if child is None or child.status in FINAL_STATUSES:
+            await take_back(self._store, self._dispatch, task, child)
+            return
+        if child.status == "queued" and child.started_at is None:
+            await self._dispatch(child)
+        await self._store.update(task.id, check_at=_now() + FIRST_CHECK)
 
     async def _arrived(self, task: Task, step: TaskStep, mail: dict[str, Any]) -> None:
         text = mail["text"] or "(no text)"

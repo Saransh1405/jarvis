@@ -21,7 +21,7 @@ export function TaskNotes({ task: t }: { task: Task }) {
     if (await addNote(t.id, text.trim())) setText("");
     setBusy(false);
   };
-  const when = t.status === "waiting" ? "after you answer the request above" : t.status === "watching" ? "when the reply comes" : "before the next step";
+  const when = t.status === "waiting" ? "after you answer the request above" : t.status === "watching" ? t.watching ? "when the reply comes" : "when the other bot has finished" : "before the next step";
   return (
     <Section title={going ? "Change or add something" : "What you added"}>
       {notes.length > 0 && <ul className="mb-4 space-y-2">{notes.map((n, i) => <li key={i} className="[overflow-wrap:anywhere]">{n.text}{going && !n.read && <span className="text-muted-foreground"> · not read yet</span>}</li>)}</ul>}

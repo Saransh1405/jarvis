@@ -69,6 +69,14 @@ class Bots:
         usd, _unpriced = (await self._spend(user_id)).get(bot.scope, (Decimal(0), 0))
         return Decimal(bot.daily_limit_inr) - usd * self._rate
 
+    async def helpers(self, user_id: str, bot: Bot) -> list[Bot]:
+        """The bots that could take work from this one now. Never the main bot, which has no job of its own."""
+        others = [b for b in await self._store.list(user_id) if not b.is_main and not b.paused and b.id != bot.id]
+        if not others:
+            return []
+        spend = await self._spend(user_id)
+        return [b for b in others if b.daily_limit_inr is None or spend.get(b.scope, (Decimal(0), 0))[0] * self._rate < b.daily_limit_inr]
+
     async def _spend(self, user_id: str):
         midnight = datetime.now(self._zone).replace(hour=0, minute=0, second=0, microsecond=0)
         return await self._store.spend(user_id, midnight)

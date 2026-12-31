@@ -15,6 +15,7 @@ from jarvis_ai.apps.catalog import ask_words
 from jarvis_ai.billing.plans import PlanLimitError
 from jarvis_ai.bots import BotUnavailable
 from jarvis_ai.tasks.runner import FILES_LABEL, REPORTS_LABEL
+from jarvis_ai.tasks.handover import TEAM_LABEL
 from jarvis_ai.tasks.models import FINAL_STATUSES, Task, TaskStep
 from jarvis_ai.tools.outside import inside
 from jarvis_ai.tasks.service import TaskConflict, TaskService
@@ -84,8 +85,18 @@ class Watching(BaseModel):
 
 class GoalOut(BaseModel):
     done_when: list[str]
-    limit_inr: int
+    limit_inr: float
     stopped: str | None = None  # budget | actions | stuck
+
+
+class HelperOut(BaseModel):
+    """A task that another bot did for this one."""
+
+    id: str
+    title: str
+    bot_id: str | None
+    status: str
+    cost_usd: float | None = None
 
 
 class TaskOut(BaseModel):
@@ -107,6 +118,8 @@ class TaskOut(BaseModel):
     goal: GoalOut | None = None  # open-ended tasks only
     watching: Watching | None = None  # whose email it is waiting for
     notes: list[NoteOut] = []  # what the user added while it was going
+    parent_id: str | None = None  # the task of the bot that gave it this work
+    helpers: list[HelperOut] = []  # the work it gave to other bots. cost_usd above has theirs in it
     pinned: bool = False  # what it wrote, on the Files screen
     files: list[dict[str, Any]] = []  # what it made: {id, name, mime, pages}
     reports: list[dict[str, str]] = []  # the live reports it was the last to change: {id, name, url}
@@ -168,6 +181,7 @@ def task_out(task: Task) -> TaskOut:
         watching=watching,
         notes=[NoteOut(**n, read=i < task.notes_read) for i, n in enumerate(task.notes)],
         goal=GoalOut(**{k: task.goal[k] for k in GoalOut.model_fields}) if task.goal else None,
+        parent_id=task.parent_id,
         pinned=task.pinned,
         created_at=_iso(task.created_at) or "",
         updated_at=_iso(task.updated_at) or "",
@@ -177,14 +191,22 @@ def task_out(task: Task) -> TaskOut:
 
 
 async def _shown(request: Request, user_id: str, tasks: list[Task]) -> list[TaskOut]:
-    """With the files and reports they made."""
+    """With the files and reports they made, and the work they gave to other bots."""
     files = getattr(request.app.state, "files", None)
     makers = [t.id for t in tasks if FILES_LABEL in t.sources]
     found = await files.for_tasks(user_id, makers) if files is not None and makers else {}
     reports = getattr(request.app.state, "reports", None)
     writers = [t.id for t in tasks if REPORTS_LABEL in t.sources]
     wrote = await reports.for_tasks(user_id, writers) if reports is not None and writers else {}
-    return [task_out(t).model_copy(update={"files": found.get(t.id, []), "reports": wrote.get(t.id, [])}) for t in tasks]
+    givers = [t.id for t in tasks if TEAM_LABEL in t.sources]
+    helpers: dict[str | None, list[HelperOut]] = {}
+    for c in await _service(request).store.children(user_id, givers) if givers else []:
+        cost = float(c.cost_usd) if c.cost_usd is not None else None
+        helpers.setdefault(c.parent_id, []).append(HelperOut(id=c.id, title=c.title, bot_id=c.bot_id, status=c.status, cost_usd=cost))
+    return [
+        task_out(t).model_copy(update={"files": found.get(t.id, []), "reports": wrote.get(t.id, []), "helpers": helpers.get(t.id, [])})
+        for t in tasks
+    ]
 
 
 def _service(request: Request) -> TaskService:

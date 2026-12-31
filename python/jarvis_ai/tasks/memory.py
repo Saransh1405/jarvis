@@ -3,6 +3,7 @@
 import copy
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -52,10 +53,14 @@ class InMemoryTasksStore:
         source: str = "user",
         skill_id: str | None = None,
         input: str | None = None,
+        id: str | None = None,
+        parent_id: str | None = None,
+        said: str | None = None,
+        limit_inr: Decimal | None = None,
     ) -> Task:
         now = _now()
         task = Task(
-            id=str(uuid4()),
+            id=id or str(uuid4()),
             user_id=user_id,
             title=title,
             request=request,
@@ -66,6 +71,9 @@ class InMemoryTasksStore:
             source=source,
             skill_id=skill_id,
             input=input,
+            parent_id=parent_id,
+            said=said,
+            limit_inr=limit_inr,
         )
         self._tasks[task.id] = task
         return copy.deepcopy(task)
@@ -79,7 +87,13 @@ class InMemoryTasksStore:
     async def delete_for_bot(self, user_id: str, bot_id: str) -> None:
         for task in list(self._tasks.values()):
             if task.user_id == user_id and task.bot_id == bot_id:
-                del self._tasks[task.id]
+                self._tasks.pop(task.id, None)
+                for child in await self.children(user_id, [task.id]):
+                    self._tasks.pop(child.id, None)
+
+    async def children(self, user_id: str, parent_ids: list[str]) -> list[Task]:
+        """The work these tasks gave to other bots, oldest first."""
+        return [copy.deepcopy(t) for t in self._tasks.values() if t.user_id == user_id and t.parent_id in parent_ids]
 
     async def list_for_user(
         self, user_id: str, status: str | None = None, limit: int = 50, pinned_too: bool = False
