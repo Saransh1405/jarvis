@@ -24,6 +24,7 @@ REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 CALENDAR = "https://www.googleapis.com/auth/calendar.events"
 GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly"
 GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"
+DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"  # only the files the user picks, see drive.py
 
 SERVICE_SCOPES: dict[str, tuple[str, ...]] = {
     "calendar": (CALENDAR,),
@@ -33,11 +34,13 @@ _SCOPE_NAMES = {
     CALENDAR: "Google Calendar",
     GMAIL_READ: "Gmail",
     GMAIL_SEND: "sending from Gmail",
+    DRIVE_FILE: "your Google files",
 }
 
 STATE_TTL = timedelta(minutes=10)
 RECONNECT = "Google access has ended. Reconnect Google in Apps."
 UPLOAD_SECONDS = 120  # an email with files
+UNSURE = "Google didn’t answer, so this may or may not have gone through. Check in Google before trying again."
 
 
 class GoogleError(Exception):
@@ -54,7 +57,9 @@ class GoogleService:
         redirect_uri: str,
         encryption_key: str,
         http: httpx.AsyncClient | None = None,
+        agent: bool = False,
     ) -> None:
+        self.agent = agent  # Gmail and Calendar go through Google's agent servers, see google/mcp.py
         self._store = store
         self._client_id = client_id
         self._client_secret = client_secret
@@ -186,13 +191,7 @@ class GoogleService:
         """upload = a body that is not JSON, as (content type, bytes)."""
         body = {"json": json_body} if upload is None else {"content": upload[1], "timeout": UPLOAD_SECONDS}
         kind = {} if upload is None else {"Content-Type": upload[0]}
-        conn = await self._store.get(user_id)
-        if conn is None:
-            raise GoogleError(f"{_SCOPE_NAMES[scope]} isn’t connected. Connect Google in Apps.")
-        if conn.status != "active":
-            raise GoogleError(RECONNECT)
-        if scope not in conn.scopes:
-            raise GoogleError(f"I don’t have access to {_SCOPE_NAMES[scope]}. Connect it in Apps.")
+        conn = await self._allowed(user_id, scope)
 
         for attempt in range(2):
             token = await self._access_token(conn)
@@ -208,16 +207,38 @@ class GoogleService:
                 logger.warning("google request failed: %s", type(exc).__name__)
                 if method == "GET":
                     raise GoogleError("Couldn’t reach Google. Try again in a moment.") from exc
-                raise GoogleError(
-                    "Google didn’t answer, so this may or may not have gone through. "
-                    "Check in Google before trying again."
-                ) from exc
+                raise GoogleError(UNSURE) from exc
             if resp.status_code != 401:
                 break
             self._access.pop(user_id, None)  # stale or withdrawn: refresh once, then give up
         if resp.is_success:
             return resp.json() if resp.content else {}
         raise GoogleError(_api_error(resp))
+
+    async def _allowed(self, user_id: str, scope: str) -> GoogleConnection:
+        conn = await self._store.get(user_id)
+        if conn is None:
+            raise GoogleError(f"{_SCOPE_NAMES[scope]} isn’t connected. Connect Google in Apps.")
+        if conn.status != "active":
+            raise GoogleError(RECONNECT)
+        if scope not in conn.scopes:
+            raise GoogleError(f"I don’t have access to {_SCOPE_NAMES[scope]}. Connect it in Apps.")
+        return conn
+
+    async def post(self, user_id: str, scope: str, url: str, body: dict[str, Any], headers: dict[str, str], *, writes: bool, timeout: float = 60) -> httpx.Response:
+        """One request to a Google agent server as this user, see google/mcp.py."""
+        conn = await self._allowed(user_id, scope)
+        for attempt in range(2):
+            token = await self._access_token(conn)
+            try:
+                resp = await self._http.post(url, json=body, headers={**headers, "Authorization": f"Bearer {token}"}, timeout=timeout)
+            except httpx.HTTPError as exc:
+                logger.warning("google agent request failed: %s", type(exc).__name__)
+                raise GoogleError(UNSURE if writes else "Couldn’t reach Google. Try again in a moment.") from exc
+            if resp.status_code != 401:
+                break
+            self._access.pop(user_id, None)
+        return resp
 
     async def _access_token(self, conn: GoogleConnection) -> str:
         cached = self._access.get(conn.user_id)

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/app/confirm";
 import { appIcon, ConnectButton, useConnect } from "@/components/app/connect";
+import { GoogleFilesSection } from "@/components/app/google-files";
 import { Page, Rows, Section } from "@/components/app/page";
 import { Badge } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,7 @@ export default function Apps() {
           );
         })}
       </Rows>
+      <GoogleFilesSection />
       <Section title="Any other website" className="mt-10">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg bg-muted p-5"><Globe className="size-5 text-link" aria-hidden="true" /><p className="min-w-0 flex-1 basis-64 text-muted-foreground">For sites with no app to connect, sign in once in the browser. Your bots can then use the site, and they never see your password.</p><Button asChild variant="outline" size="sm"><Link to="/browser">Open the browser</Link></Button></div>
       </Section>

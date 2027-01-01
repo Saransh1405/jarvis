@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 WAIT_TOOL = "wait_for_reply"
 REPLY_ASK = "email_reply"  # what the user is shown once the answer is here; not a tool
 FIRST_CHECK = timedelta(minutes=1)
+AGENT_PAUSE = timedelta(minutes=5)  # Google's agent servers allow only so many calls a day
 LEASE = timedelta(minutes=5)  # another look, should this process die in the middle of one
 BATCH = 20
 PREVIEW = 300
@@ -98,7 +99,10 @@ class ReplyWatcher(Poller):
                 task, step, f"No reply from {' or '.join(senders)} in {days} day{'s' if days != 1 else ''}, so I stopped waiting."
             )
         else:
-            await self._store.update(task.id, check_at=now + _pause(now - datetime.fromisoformat(ask["began"])))
+            pause = _pause(now - datetime.fromisoformat(ask["began"]))
+            if getattr(self._google, "agent", False):
+                pause = max(pause, AGENT_PAUSE)
+            await self._store.update(task.id, check_at=now + pause)
 
     async def _look_at_helper(self, task: Task, child_id: str) -> None:
         """The other bot's task wakes this one itself. This is for when it couldn't, or never started."""

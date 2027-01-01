@@ -15,6 +15,7 @@ from jarvis_ai.tools.file_tools import file_tools
 from jarvis_ai.tools.forget_all_memories import forget_all_memories_tool
 from jarvis_ai.tools.forget_memory import forget_memory_tool
 from jarvis_ai.tools.get_note import get_note_tool
+from jarvis_ai.tools.google_file_tools import google_file_tools
 from jarvis_ai.tools.google_tools import google_tools, wait_tool
 from jarvis_ai.tools.list_reminders import list_reminders_tool
 from jarvis_ai.tools.past_findings import past_findings_tool
@@ -64,7 +65,7 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.list_tools() if tool.name not in hidden]
 
 
-def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, videos: bool = False, reports: bool = False, vault: bool = False, team: bool = False, apps: tuple[App, ...] = ()) -> ToolRegistry:
+def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, videos: bool = False, reports: bool = False, vault: bool = False, team: bool = False, apps: tuple[App, ...] = (), google_agent: bool = False, google_files: bool = False) -> ToolRegistry:
     """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. files = may make files. images, videos = may make those too. reports = may make live reports. vault = saved logins and API keys are set up. team = background tasks may give work to the user's other bots. apps = the ones set up on this server."""
     registry = ToolRegistry()
     registry.register(calculator_tool())
@@ -82,10 +83,13 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
     for tool in skill_tools():
         registry.register(tool)
     if google:
-        for tool in google_tools(files=files):
+        for tool in google_tools(files=files, agent=google_agent):
             registry.register(tool)
         if tasks:
             registry.register(wait_tool())
+    if google_files:
+        for tool in google_file_tools():
+            registry.register(tool)
     if web:
         for tool in web_tools():
             registry.register(tool)

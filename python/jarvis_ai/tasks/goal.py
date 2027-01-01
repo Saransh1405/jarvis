@@ -1333,8 +1333,9 @@ class GoalRun:
         r = self._r
         return "\n\n".join(filter(None, [
             DEFAULT_SYSTEM_PROMPT, bot_prompt(bot, on_task=True), SYSTEM,
-            google_prompt(ctx.files is not None) if r._google is not None else "",
+            google_prompt(ctx.files is not None, agent=getattr(r._google, "agent", False)) if r._google is not None else "",
             ctx.apps_prompt,
+            ctx.drive_prompt,
             WEB_PROMPT if r._web is not None else "",
             BROWSER_PROMPT if ctx.browser is not None else "",
             ctx.vault_prompt,

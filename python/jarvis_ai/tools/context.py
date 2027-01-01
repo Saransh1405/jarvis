@@ -100,6 +100,9 @@ class ToolContext:
     web: Any | None = None  # WebService, when set up
     apps: Any | None = None  # AppsService, when set up
     apps_prompt: str = ""  # what the model must know about the user's connected apps
+    drive: Any = None  # google/drive.py: the Google files the user picked
+    drive_prompt: str = ""
+    approved: bool = False  # the user said yes to exactly the call that is running
     apps_to_open: dict[str, Any] = field(default_factory=dict)  # the main chat's connected apps, a Brief by id: their tools wait for open_app
     files: Any | None = None  # Files, when set up
     conversation_id: str | None = None  # the chat this is in

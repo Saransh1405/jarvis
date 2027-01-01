@@ -272,8 +272,8 @@ def wait_tool() -> Tool:
     )
 
 
-def google_tools(*, files: bool = False) -> list[Tool]:
-    """files = it can open and send them."""
+def google_tools(*, files: bool = False, agent: bool = False) -> list[Tool]:
+    """files = it can open and send them. agent = through Google's agent servers."""
     addresses = {"type": "array", "items": {"type": "string"}}
     attach = {"files": {"type": "array", "items": {"type": "string"}, "description": (
         "Only when the user wants files sent: the exact name of each, with its ending. Files from emails must be opened first."
@@ -296,7 +296,7 @@ def google_tools(*, files: bool = False) -> list[Tool]:
         async_run=_open_email_file,
     )
     return [
-        *([open_file] if files else []),
+        *([open_file] if files and not agent else []),  # those servers can't hand over a file
         Tool(
             name="list_calendar_events",
             description="List events on the user's Google Calendar. Leave out start and end for today.",
@@ -330,6 +330,8 @@ def google_tools(*, files: bool = False) -> list[Tool]:
                 ["title", "start", "end"],
             ),
             async_run=_create_event,
+            # Google wants the user's own yes before an invitation goes out.
+            always_ask=(lambda args: bool(args.get("attendees"))) if agent else None,
         ),
         Tool(
             name="search_email",
@@ -373,6 +375,6 @@ def google_tools(*, files: bool = False) -> list[Tool]:
             ),
             async_run=_send_email,
             prepare=_pick_files,
-            always_ask=_has_files,
+            always_ask=(lambda args: True) if agent else _has_files,  # Google wants a yes for every send
         ),
     ]

@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     # A page of the web app. Must match the redirect URI in Google Cloud exactly.
     google_redirect_uri: str = "http://localhost:5173/apps/google"
+    # Reach Gmail and Calendar through Google's agent (MCP) servers, which Google requires from 1 February 2027. Turn on
+    # only with a client made "for an AI-powered agent" (docs/Google_Setup.md). Everyone then connects again.
+    google_agent_servers: bool = False
+    # Google Drive, Docs, Sheets and Slides: bots work with files the user picks. Always through the agent servers. A client
+    # of its own, in a Google Cloud project of its own. Off until both are set.
+    google_files_client_id: str = ""
+    google_files_client_secret: str = ""
     # Where the web app is. Connected apps such as GitHub send people back to <this>/apps/<app>. Their keys are in AppKeys below.
     web_app_url: str = "http://localhost:5173"
 
