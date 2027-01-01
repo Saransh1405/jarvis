@@ -335,6 +335,25 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/connections/google")
 		})
 
+		api.GET("/connections/google-files", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google-files")
+		})
+		api.POST("/connections/google-files/start", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google-files/start")
+		})
+		api.POST("/connections/google-files/finish", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google-files/finish")
+		})
+		api.PATCH("/connections/google-files/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google-files/"+url.PathEscape(c.Param("id")))
+		})
+		api.DELETE("/connections/google-files/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google-files/"+url.PathEscape(c.Param("id")))
+		})
+		api.DELETE("/connections/google-files", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/google-files")
+		})
+
 		api.GET("/connections/apps", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/connections/apps")
 		})

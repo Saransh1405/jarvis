@@ -17,6 +17,11 @@ import { cn } from "@/lib/utils";
 const KNOWN: Record<string, AskWords> = {
   send_email: { title: "Send this email?", yes: "Send email", no: "Don’t send", done: "Email approved", declined: "The email wasn’t sent" },
   create_calendar_event: { title: "Add this to your calendar?", yes: "Add to calendar", no: "Don’t add", done: "Event approved", declined: "Nothing was added to your calendar" },
+  add_sheet_rows: { title: "Add these rows to the sheet?", yes: "Add rows", no: "Don’t add", done: "Approved. Adding", declined: "Nothing was added" },
+  change_sheet_cells: { title: "Change these cells?", yes: "Change them", no: "Don’t change", done: "Approved. Changing", declined: "Nothing was changed" },
+  edit_google_file: { title: "Edit this file?", yes: "Edit it", no: "Don’t edit", done: "Approved. Editing", declined: "Nothing was changed" },
+  add_slide: { title: "Add this slide?", yes: "Add slide", no: "Don’t add", done: "Approved. Adding", declined: "No slide was added" },
+  create_google_file: { title: "Make this file in your Drive?", yes: "Make it", no: "Don’t make", done: "Approved. Making", declined: "No file was made" },
   [HAND_OVER]: { title: "Your turn on this website", yes: "Open the browser", no: "Stop this task", done: "", declined: "The task is stopped" },
   [REPLY]: { title: "The reply is here", yes: "Mark as done", no: "", done: "Marked as done", declined: "" },
   create_bot: { title: "Create this bot?", yes: "Create bot", no: "Don’t create", done: "Bot created", declined: "No bot was created" },

@@ -1,4 +1,4 @@
-# Google Calendar + Gmail
+# Google: Calendar, Gmail and files
 
 ## Set it up (once per server)
 
@@ -20,6 +20,57 @@
 7. Restart with `make dev`, open **Apps**, and press **Connect** on each service.
 
 If the web app runs on another port or domain, change the redirect URI in both places.
+
+## Google's agent servers
+
+From **1 February 2027** Google requires AI tools to reach Gmail, Calendar and Drive through its agent (MCP) servers ([terms](https://workspace.google.com/terms/ai-tools)). Google files always go that way. Gmail and Calendar go that way once you switch them over.
+
+### Google files (Drive, Docs, Sheets, Slides)
+
+Use a **second** Google Cloud project, so that these need no app review and stay apart from Gmail. The live site's address is used below; for your own machine use `http://localhost:5173`.
+
+1. Create a project in Google Cloud Console.
+2. Under **APIs & Services → Library**, enable: **Google Drive API**, **Google Docs API**, **Google Sheets API**, **Google Slides API**.
+3. Enable the agent servers too, in Cloud Shell:
+
+   ```bash
+   gcloud services enable drivemcp.googleapis.com docsmcp.googleapis.com sheetsmcp.googleapis.com slidesmcp.googleapis.com
+   ```
+
+4. Under **Google Auth Platform**, set the app name and support email, choose **External**, and add your Gmail address under **Audience → Test users**.
+5. Under **Data access**, add only `drive.file`.
+6. Under **Clients**, create a **Web application** client. **Tick “Use this client for an AI-powered agent”** (it can't be changed later). Redirect URI: `https://sidekickpro.online/apps/google-files`
+7. On the server add `GOOGLE_FILES_CLIENT_ID` and `GOOGLE_FILES_CLIENT_SECRET`, and restart. `TOKEN_ENCRYPTION_KEY` and `WEB_APP_URL` must be set.
+8. Open **Apps → Google files → Pick files**, then choose which bots may use each one.
+
+### Moving Gmail and Calendar
+
+1. In the first project, enable the servers: `gcloud services enable gmailmcp.googleapis.com calendarmcp.googleapis.com`
+2. Create a **new** Web application client with “Use this client for an AI-powered agent” ticked, and the same redirect URI as before.
+3. On the server put its ID and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, set `GOOGLE_AGENT_SERVERS=true`, and restart.
+4. Everyone connects Gmail and Calendar again in **Apps**.
+
+To go back, restore the old ID and secret, set `GOOGLE_AGENT_SERVERS=false`, and connect again.
+
+What is different once switched:
+
+| | |
+|---|---|
+| Files in emails | Google's Gmail server can't download them. Bots can't open them; attach the file in the chat instead. Sending files still works |
+| Sending and inviting | Always asks first, even for a bot you allowed to do it by itself, because Google requires your yes |
+| Routines that start on an email | Look every 10 minutes, not every minute, to stay inside Google's daily limit (5,000 calls for the whole project, free) |
+| Waiting for a reply | Looks every 5 minutes at first |
+
+### What bots may do with files
+
+| Tool | What it does | Approval |
+|---|---|---|
+| `read_google_file` | Read a file. A sheet comes with its column sums, worked out by code | No |
+| `add_sheet_rows` | Add rows at the bottom of a sheet | Asks; may be allowed for a bot. A shared sheet always asks |
+| `change_sheet_cells`, `edit_google_file`, `add_slide` | Change cells, replace or add words, add a slide | Every time |
+| `create_google_file` | Make a Doc, Sheet or Slides | Every time |
+
+No bot can delete, share or move a file, or search the rest of your Drive, and formulas are never written. Disconnecting removes the file list and the access; text already read stays in that chat's or task's history.
 
 ## How it works
 

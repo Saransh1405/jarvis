@@ -155,6 +155,7 @@ class Orchestrator:
         jobs=None,
         usage_meter: UsageMeter | None = None,
         google=None,
+        drive=None,
         model_keys=None,
         web=None,
         billing=None,
@@ -171,7 +172,7 @@ class Orchestrator:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry(
-            google=google is not None, web=web is not None, bots=bot_chat is not None, files=files is not None,
+            google=google is not None, google_agent=getattr(google, "agent", False), google_files=drive is not None, web=web is not None, bots=bot_chat is not None, files=files is not None,
             images=files is not None and files.images is not None, videos=files is not None and files.videos is not None, reports=reports is not None, vault=vault is not None,
             apps=apps.apps if apps is not None else (),
         )
@@ -185,6 +186,7 @@ class Orchestrator:
         self._user_settings = user_settings
         self._jobs = jobs
         self._google = google
+        self._drive = drive
         self._model_keys = model_keys
         self._web = web
         self._billing = billing
@@ -290,6 +292,9 @@ class Orchestrator:
         if self._vault is not None:
             saved = await self._vault.for_bot(ctx.user_id, ctx.bot_scope, browser=False)
             ctx.vault, ctx.vault_prompt, ctx.hidden = self._vault, saved.prompt, ctx.hidden | saved.hidden
+        if self._drive is not None:
+            mine_files = await self._drive.for_bot(ctx.user_id, ctx.bot_scope)
+            ctx.drive, ctx.drive_prompt, ctx.hidden = self._drive, mine_files.prompt, ctx.hidden | mine_files.hidden
         if self._apps is not None:
             mine = await self._apps.for_bot(ctx.user_id, ctx.rules)
             ctx.apps, ctx.hidden = self._apps, ctx.hidden | mine.hidden
@@ -310,6 +315,7 @@ class Orchestrator:
         bot: Bot = MAIN,
         apps_prompt: str = "",
         vault_prompt: str = "",
+        drive_prompt: str = "",
         group: str = "",
     ) -> str:
         """group = what the bot must know about the group chat it is in. There it remembers nothing of its own."""
@@ -329,11 +335,13 @@ class Orchestrator:
             f"- channel: {active_channel}"
         )
         if self._google is not None:
-            sections.append(f"{google_prompt(self._files is not None and bool(user_id))} {NO_WAITING}")
+            sections.append(f"{google_prompt(self._files is not None and bool(user_id), agent=getattr(self._google, "agent", False))} {NO_WAITING}")
         if apps_prompt:
             sections.append(apps_prompt)
         if vault_prompt:
             sections.append(vault_prompt)
+        if drive_prompt:
+            sections.append(drive_prompt)
         if self._web is not None:
             sections.append(WEB_PROMPT)
         if self._files is not None and user_id:
@@ -548,7 +556,7 @@ class Orchestrator:
             conv_id = conversation_id or (f"{STUB_CONVERSATION}:{bot.scope}" if bot.scope else STUB_CONVERSATION)
             system_prompt = await self._build_system_prompt(
                 user_id, message, user_cfg, channel=channel, bot=bot, apps_prompt=apps_prompt(tool_ctx, [{"role": "user", "content": message}]),
-                vault_prompt=tool_ctx.vault_prompt,
+                vault_prompt=tool_ctx.vault_prompt, drive_prompt=tool_ctx.drive_prompt,
             )
             tool_ctx.conversation_id = conv_id
             if files:
@@ -609,7 +617,7 @@ class Orchestrator:
             conversation_summary=summary,
             bot=bot,
             apps_prompt=apps_prompt(tool_ctx, [*stored_messages_to_llm(history, ""), {"role": "user", "content": message}]),
-            vault_prompt=tool_ctx.vault_prompt,
+            vault_prompt=tool_ctx.vault_prompt, drive_prompt=tool_ctx.drive_prompt,
         )
         llm_messages = stored_messages_to_llm(history, system_prompt)
         await self._conversations.append_message(
@@ -928,7 +936,7 @@ class Orchestrator:
             talk = group_talk.history_for(bot, rows, group_talk.SHOWN_WITH_SUMMARY if summary else group_talk.SHOWN)
             system_prompt = await self._build_system_prompt(
                 user_id, message, user_cfg, channel="web", conversation_summary=summary, bot=bot, apps_prompt=apps_prompt(ctx, talk),
-                vault_prompt=ctx.vault_prompt, group=group_talk.group_prompt(bot, members, failed),
+                vault_prompt=ctx.vault_prompt, drive_prompt=ctx.drive_prompt, group=group_talk.group_prompt(bot, members, failed),
             )
             messages = [{"role": "system", "content": system_prompt}, *talk]
             start = len(messages)

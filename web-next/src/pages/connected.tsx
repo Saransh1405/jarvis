@@ -4,14 +4,14 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner";
 import { BareFrame } from "@/components/app/bare-frame";
 import { Button } from "@/components/ui/button";
-import { appBeingConnected, finishApp, finishGoogle } from "@/lib/api";
+import { appBeingConnected, finishApp, finishGoogle, finishGoogleFiles } from "@/lib/api";
 import { settingUp } from "@/lib/setup";
 import { useTitle } from "@/lib/screen";
 
 /** Google, and apps such as GitHub, send people back here with a one-time code. */
 export default function ConnectCallback() {
   const { app = "google" } = useParams();
-  const [name] = useState(() => (app === "google" ? "Google" : appBeingConnected()));
+  const [name] = useState(() => (app === "google" ? "Google" : app === "google-files" ? "Google files" : appBeingConnected()));
   useTitle(`Connecting ${name}`);
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -25,8 +25,9 @@ export default function ConnectCallback() {
     const code = params.get("code");
     const state = params.get("state");
     if (!code || !state) return setError(params.get("error") === "access_denied" ? "You didn’t allow access, so nothing was connected." : `${name} didn’t finish signing you in. Try again.`);
-    (app === "google" ? finishGoogle(code, state) : finishApp(app, code, state)).then(
-      () => { toast.success(`${name} is connected`); navigate(back, { replace: true }); },
+    const files = (params.get("picked_file_ids") ?? "").split(",").filter(Boolean);
+    (app === "google" ? finishGoogle(code, state) : app === "google-files" ? finishGoogleFiles(code, state, files) : finishApp(app, code, state)).then(
+      () => { toast.success(app === "google-files" ? (files.length ? `Added ${files.length} file${files.length === 1 ? "" : "s"}` : "No file was picked") : `${name} is connected`); navigate(back, { replace: true }); },
       (e: unknown) => setError(e instanceof Error ? e.message : `Couldn’t finish connecting ${name}.`),
     );
   }, [app, name, params, navigate, back]);

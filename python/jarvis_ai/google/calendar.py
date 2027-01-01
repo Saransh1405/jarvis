@@ -3,6 +3,7 @@
 from datetime import datetime, time, timedelta
 from typing import Any
 
+from jarvis_ai.google import calendar_agent
 from jarvis_ai.google.service import CALENDAR, GoogleService
 from jarvis_ai.user_settings.formatting import format_datetime_local
 from jarvis_ai.user_settings.tz import resolve_zone
@@ -32,6 +33,8 @@ def local_day(now: datetime, tz_name: str) -> tuple[datetime, datetime]:
 async def list_events(
     google: GoogleService, user_id: str, start: datetime, end: datetime, query: str = ""
 ) -> list[dict[str, Any]]:
+    if google.agent:
+        return await calendar_agent.list_events(google, user_id, start, end, query, MAX_EVENTS)
     params: dict[str, Any] = {
         "timeMin": start.isoformat(),
         "timeMax": end.isoformat(),
@@ -58,6 +61,11 @@ async def create_event(
     description: str = "",
 ) -> dict[str, Any]:
     zone = resolve_zone(tz_name)
+    if google.agent:
+        return await calendar_agent.create_event(
+            google, user_id, title=title, start=start, end=end, zone=zone,
+            attendees=attendees, location=location, description=description,
+        )
     body: dict[str, Any] = {
         "summary": title,
         "start": {"dateTime": start.astimezone(zone).isoformat(), "timeZone": zone.key},

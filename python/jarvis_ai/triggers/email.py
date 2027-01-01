@@ -13,6 +13,7 @@ from jarvis_ai.triggers.base import Event, Found, NotConnected, TriggerError
 LIST = 500  # Gmail's own limit for one page
 LOOK_LIMIT = 50  # emails opened in one look
 TRY_DAYS = 30
+AGENT_EVERY = timedelta(minutes=10)  # Google's agent servers allow only so many calls a day
 MAX_SENDERS, MAX_PHRASES, MAX_PHRASE = 20, 10, 80
 _SENDER = re.compile(r"(?:[^@\s,;<>\"{}()]+@)?[\w-]+(?:\.[\w-]+)+")
 _NOT_NEW = "-in:sent -in:drafts"  # so nothing a bot sends can start a bot
@@ -83,6 +84,8 @@ class EmailSource:
 
     def __init__(self, google: GoogleService | None) -> None:
         self._google = google
+        if getattr(google, "agent", False):
+            self.every = AGENT_EVERY
 
     async def ready(self, user_id: str) -> None:
         if self._google is None:

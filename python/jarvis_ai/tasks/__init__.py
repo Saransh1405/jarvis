@@ -34,6 +34,8 @@ def build_task_runner(settings: Settings, planner: LLMProvider, meter=None, **st
         registry=stores.pop("registry", None)
         or build_default_registry(
             google=stores.get("google") is not None,
+            google_agent=getattr(stores.get("google"), "agent", False),
+            google_files=stores.get("drive") is not None,
             web=stores.get("web") is not None,
             browser=stores.get("browsers") is not None,
             tasks=True,

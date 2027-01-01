@@ -251,6 +251,7 @@ class TaskRunner:
         memory=None,
         jobs=None,
         google=None,
+        drive=None,
         apps=None,
         model_keys=None,
         web=None,
@@ -278,6 +279,7 @@ class TaskRunner:
         self._memory = memory
         self._jobs = jobs
         self._google = google
+        self._drive = drive
         self._apps = apps
         self._model_keys = model_keys
         self._web = web
@@ -378,7 +380,11 @@ class TaskRunner:
                     seen = record.arguments
                     outcome = StepOutcome("done", f"{seen['from']} replied: {seen['subject']}\n\n{seen['message']}")
                 elif step.tool:
-                    output = await self._registry.run(record.tool_name, record.arguments, ctx)
+                    ctx.approved = True
+                    try:
+                        output = await self._registry.run(record.tool_name, record.arguments, ctx)
+                    finally:
+                        ctx.approved = False
                     await self._log_tool(ctx, record.tool_name, record.arguments, output)
                     problem = tool_error(output)
                     if problem and task.goal is None:
@@ -821,9 +827,11 @@ class TaskRunner:
         ]
         sections.extend(filter(None, [await self._about(task, ctx)]))
         if self._google is not None:
-            sections.append(google_prompt(ctx.files is not None))
+            sections.append(google_prompt(ctx.files is not None, agent=getattr(self._google, "agent", False)))
         if ctx.apps_prompt:
             sections.append(ctx.apps_prompt)
+        if ctx.drive_prompt:
+            sections.append(ctx.drive_prompt)
         if self._web is not None:
             sections.append(WEB_PROMPT)
         if ctx.files is not None:
@@ -924,7 +932,8 @@ class TaskRunner:
                 logger.warning("could not load settings for task user %s", user_id)
         mine = await self._apps.for_bot(user_id, bot.rules) if self._apps is not None else None
         saved = await self._vault.for_bot(user_id, bot.scope, browser=browser is not None) if self._vault is not None else None
-        gone = frozenset(() if browser is not None else BROWSER_TOOLS) | (mine.hidden if mine else frozenset()) | (saved.hidden if saved else frozenset())
+        picked = await self._drive.for_bot(user_id, bot.scope) if self._drive is not None else None
+        gone = frozenset(() if browser is not None else BROWSER_TOOLS) | (mine.hidden if mine else frozenset()) | (saved.hidden if saved else frozenset()) | (picked.hidden if picked else frozenset())
         team, left = await self._team(task, bot), self._left(task, bot)
         return ToolContext(
             user_id=user_id,
@@ -936,6 +945,8 @@ class TaskRunner:
             memory=self._memory.for_bot(bot.scope) if bot.scope and self._memory is not None else self._memory,
             jobs=self._jobs,
             google=self._google,
+            drive=self._drive,
+            drive_prompt=picked.prompt if picked else "",
             web=self._web,
             files=self._files,
             reports=self._reports,

@@ -45,7 +45,8 @@ from jarvis_ai.config.settings import Settings
 from jarvis_ai.delivery import build_delivery_stack
 from jarvis_ai.conversations import ConversationsRepository, InMemoryConversationsStore
 from jarvis_ai.db import create_pool, run_migrations
-from jarvis_ai.google import build_google
+from jarvis_ai.google import build_drive, build_google
+from jarvis_ai.google.routes import files_router as google_files_router
 from jarvis_ai.google.routes import router as google_router
 from jarvis_ai.model_keys import build_model_keys
 from jarvis_ai.model_keys.routes import router as model_keys_router
@@ -107,6 +108,7 @@ async def lifespan(app: FastAPI):
         await run_migrations(pool)
         meter = PostgresUsageMeter(pool)
     google = build_google(settings, pool)
+    drive = build_drive(settings, pool)
     apps = build_apps(settings, pool)
     model_keys = build_model_keys(settings, pool, meter)
     web = build_web(settings)
@@ -165,6 +167,7 @@ async def lifespan(app: FastAPI):
     app.state.db_pool = pool
     app.state.settings = settings
     app.state.google = google
+    app.state.drive = drive
     app.state.apps = apps
     app.state.model_keys = model_keys
     app.state.billing = billing
@@ -186,6 +189,7 @@ async def lifespan(app: FastAPI):
         jobs=jobs,
         usage_meter=meter,
         google=google,
+        drive=drive,
         model_keys=model_keys,
         web=web,
         billing=billing,
@@ -215,6 +219,7 @@ async def lifespan(app: FastAPI):
         memory=memory,
         jobs=jobs,
         google=google,
+        drive=drive,
         model_keys=model_keys,
         web=web,
         billing=billing,
@@ -256,6 +261,8 @@ async def lifespan(app: FastAPI):
     yield
     if telegram_client is not None:
         await telegram_client.aclose()
+    if drive is not None:
+        await drive.aclose()
     if google is not None:
         await google.aclose()
     if apps is not None:
@@ -278,6 +285,7 @@ app.include_router(usage_router)
 app.include_router(reminders_router)
 app.include_router(tasks_router)
 app.include_router(google_router)
+app.include_router(google_files_router)
 app.include_router(apps_router)
 app.include_router(model_keys_router)
 app.include_router(billing_router)

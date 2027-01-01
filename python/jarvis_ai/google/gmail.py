@@ -12,6 +12,7 @@ from email.utils import getaddresses
 from pathlib import PurePath
 from typing import Any
 
+from jarvis_ai.google import gmail_agent
 from jarvis_ai.google.service import GMAIL_READ, GMAIL_SEND, GoogleError, GoogleService
 
 MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
@@ -24,6 +25,8 @@ _ADDRESS = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
 
 
 async def search(google: GoogleService, user_id: str, query: str, limit: int) -> list[dict[str, str]]:
+    if google.agent:
+        return await gmail_agent.search(google, user_id, query, limit)
     data = await google.request(
         user_id, GMAIL_READ, "GET", MESSAGES_URL, params={"q": query, "maxResults": limit}
     )
@@ -45,17 +48,23 @@ async def search(google: GoogleService, user_id: str, query: str, limit: int) ->
 
 async def message_ids(google: GoogleService, user_id: str, query: str, limit: int) -> list[str]:
     """Newest first."""
+    if google.agent:
+        return await gmail_agent.message_ids(google, user_id, query, limit)
     params = {"q": query, "maxResults": limit}
     return [m["id"] for m in (await google.request(user_id, GMAIL_READ, "GET", MESSAGES_URL, params=params)).get("messages", [])]
 
 
 async def envelope(google: GoogleService, user_id: str, message_id: str) -> tuple[str, str]:
     """Who sent it, and its Auto-Submitted header."""
+    if google.agent:
+        return await gmail_agent.envelope(google, user_id, message_id)
     message = await _metadata(google, user_id, message_id, ("From", "Auto-Submitted"))
     return _header(message, "From"), _header(message, "Auto-Submitted").strip()
 
 
 async def read(google: GoogleService, user_id: str, message_id: str) -> dict[str, Any]:
+    if google.agent:
+        return await gmail_agent.read(google, user_id, message_id, BODY_LIMIT, _html_to_text)
     message = await google.request(
         user_id, GMAIL_READ, "GET", _message_url(message_id), params={"format": "full"}
     )
@@ -74,6 +83,8 @@ async def read(google: GoogleService, user_id: str, message_id: str) -> dict[str
 
 async def attachment(google: GoogleService, user_id: str, message_id: str, name: str, largest: int) -> tuple[str, bytes, list[str]]:
     """One file of an email, by its name, and the names of its other files."""
+    if google.agent:
+        raise GoogleError(gmail_agent.NO_FILES)
     url = _message_url(message_id)
     message = await google.request(user_id, GMAIL_READ, "GET", url, params={"format": "full"})
     files = _attached(message.get("payload") or {})
@@ -98,6 +109,12 @@ async def find_reply(
 
     When the user wrote to them in that time, only answers in the same conversation count.
     """
+    if google.agent:
+        for found in await gmail_agent.replies(google, user_id, senders, since):
+            automatic = (await envelope(google, user_id, found["id"]))[1]
+            if not automatic or automatic.lower() == "no":
+                return await _reply(google, user_id, found["id"])
+        return None
     after = int(since.timestamp())
 
     async def listed(query: str) -> list[dict[str, str]]:
@@ -115,15 +132,19 @@ async def find_reply(
         automatic = _header(await _metadata(google, user_id, found["id"], ("Auto-Submitted",)), "Auto-Submitted")
         if automatic and automatic.lower() != "no":
             continue  # an out-of-office note is not an answer
-        mail = await read(google, user_id, found["id"])
-        return {
-            "id": found["id"],
-            "from": mail["from"],
-            "subject": mail["subject"] or "(no subject)",
-            "text": _without_quote(mail["body"]),
-            "attachments": mail["attachments"],
-        }
+        return await _reply(google, user_id, found["id"])
     return None
+
+
+async def _reply(google: GoogleService, user_id: str, message_id: str) -> dict[str, Any]:
+    mail = await read(google, user_id, message_id)
+    return {
+        "id": message_id,
+        "from": mail["from"],
+        "subject": mail["subject"] or "(no subject)",
+        "text": _without_quote(mail["body"]),
+        "attachments": mail["attachments"],
+    }
 
 
 def _without_quote(body: str) -> str:
@@ -143,6 +164,11 @@ async def send(
     files: list[tuple[str, str, bytes]] | None = None,
 ) -> None:
     """files = (name, type, contents)"""
+    if google.agent:
+        await gmail_agent.send(
+            google, user_id, to=to, subject=subject, body=body, reply_to_message_id=reply_to_message_id, files=files or []
+        )
+        return
     mail = EmailMessage()
     mail["To"] = ", ".join(to)
     mail["Subject"] = " ".join(subject.split())

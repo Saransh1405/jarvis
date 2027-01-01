@@ -441,7 +441,11 @@ async def resume_agent_after_approval(
     """Continue the agent loop after a confirm-required tool was approved. note = for the model, beside what the tool said."""
     engine = policy or PolicyEngine()
     tools_used = [approved_call.name]
-    result = await registry.run(approved_call.name, approved_call.arguments, ctx)
+    ctx.approved = True
+    try:
+        result = await registry.run(approved_call.name, approved_call.arguments, ctx)
+    finally:
+        ctx.approved = False
     await _log_tool_call(tool_logger, ctx, approved_call.name, approved_call.arguments, result)
     append_tool_results(messages, [approved_call], [result + note])
     tool = registry.get(approved_call.name)

@@ -541,6 +541,12 @@ export function toolLabel(toolName: string): string {
     read_email: "Read this email",
     wait_for_reply: "Wait for a reply",
     list_calendar_events: "Look at your calendar",
+    read_google_file: "Read a Google file",
+    add_sheet_rows: "Add these rows to the sheet",
+    change_sheet_cells: "Change these cells",
+    edit_google_file: "Edit this Google file",
+    add_slide: "Add this slide",
+    create_google_file: "Make this Google file",
   };
   return names[toolName] ?? toolName.replace(/_/g, " ");
 }
@@ -972,3 +978,19 @@ export const importVault = (logins: { name: string; url: string; username: strin
   request<VaultList & { added: number; updated: number; skipped: number }>("POST", "/api/v1/vault/import", "Couldn’t import those logins.", { logins: JSON.stringify(logins), bots });
 export const deleteVault = (ids: string[]) => request<VaultList>("POST", "/api/v1/vault/delete", "Couldn’t delete that.", { ids });
 export const clearLogins = () => request<null>("DELETE", "/api/v1/browser/logins", "Couldn’t clear the logins.");
+
+// ---------- Google files ----------
+
+export type GoogleFile = { id: string; name: string; kind: string; url: string; bots: string[] };
+export type GoogleFiles = { configured: boolean; status: "active" | "expired" | null; files: GoogleFile[] };
+const GOOGLE_FILES = "/api/v1/connections/google-files";
+export const fetchGoogleFiles = () => request<GoogleFiles>("GET", GOOGLE_FILES, "Couldn’t check your Google files.");
+export const startGoogleFiles = () => request<{ url: string }>("POST", `${GOOGLE_FILES}/start`, "Couldn’t open Google.");
+export const finishGoogleFiles = (code: string, state: string, file_ids: string[]) =>
+  request<GoogleFiles>("POST", `${GOOGLE_FILES}/finish`, "Couldn’t add those files.", { code, state, file_ids });
+export const setGoogleFileBots = (id: string, bots: string[]) =>
+  request<GoogleFiles>("PATCH", `${GOOGLE_FILES}/${encodeURIComponent(id)}`, "Couldn’t change who may use it.", { bots });
+export const removeGoogleFile = (id: string) =>
+  request<GoogleFiles>("DELETE", `${GOOGLE_FILES}/${encodeURIComponent(id)}`, "Couldn’t remove that file.");
+export const disconnectGoogleFiles = () =>
+  request<{ revoked: boolean }>("DELETE", GOOGLE_FILES, "Couldn’t disconnect your Google files.");

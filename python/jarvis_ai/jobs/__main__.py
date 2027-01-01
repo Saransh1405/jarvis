@@ -17,7 +17,7 @@ from jarvis_ai.videos import VIDEO_JOB_KIND, build_videos
 from jarvis_ai.reports import build_reports
 from jarvis_ai.findings import findings_store
 from jarvis_ai.apps import build_apps
-from jarvis_ai.google import build_google
+from jarvis_ai.google import build_drive, build_google
 from jarvis_ai.conversations.repository import ConversationsRepository
 from jarvis_ai.jobs.memory_extract import (
     MemoryEmbedHandler,
@@ -60,6 +60,7 @@ async def _loop() -> None:
     pending = PendingActionsRepository(pool)
     meter = PostgresUsageMeter(pool)
     google = build_google(settings, pool)
+    drive = build_drive(settings, pool)
     apps = build_apps(settings, pool)
     model_keys = build_model_keys(settings, pool, meter)
     web = build_web(settings)
@@ -87,7 +88,7 @@ async def _loop() -> None:
         files.skills = skills
     task_handlers = _task_handlers(
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-        bots, skills, browsers, apps, files, reports, vault,
+        bots, skills, browsers, apps, files, reports, vault, drive,
     )
     if videos is not None:
         task_handlers[VIDEO_JOB_KIND] = videos.handle
@@ -169,6 +170,8 @@ async def _loop() -> None:
             await stack.telegram_client.aclose()
         if google is not None:
             await google.aclose()
+        if drive is not None:
+            await drive.aclose()
         if apps is not None:
             await apps.aclose()
         if web is not None:
@@ -181,7 +184,7 @@ async def _loop() -> None:
 
 def _task_handlers(
     settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-    bots, skills, browsers, apps, files, reports, vault,
+    bots, skills, browsers, apps, files, reports, vault, drive=None,
 ) -> dict:
     planner = stack.briefs._llm
     if planner is None:
@@ -201,6 +204,7 @@ def _task_handlers(
         memory=memory,
         jobs=stack.jobs,
         google=google,
+        drive=drive,
         model_keys=model_keys,
         web=web,
         billing=billing,
