@@ -521,6 +521,12 @@ let findings = [
   { id: "f2", bot_id: "launch", task_id: "rivalold", text: "Suggested a post comparing shared lists with group chats.", url: "", created_at: ago(26 * 60 * MIN) },
 ];
 
+const SAMPLE_FILES = [
+  { id: "budget", name: "Home budget 2027", kind: "Google Sheet", url: "https://docs.google.com/", bots: ["main"] },
+  { id: "notes", name: "Meeting notes, January", kind: "Google Doc", url: "https://docs.google.com/", bots: [] as string[] },
+];
+let googleFiles = { configured: true, status: "active" as "active" | null, files: SAMPLE_FILES };
+
 /** Stands in for fetch(): answers any /api/v1 call from the sample data above. */
 export async function hardcodedFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const url = new URL(input, window.location.origin);
@@ -693,6 +699,13 @@ export async function hardcodedFetch(input: string, init: RequestInit = {}): Pro
           return json({ revoked: true });
         }
         return json([github]);
+      }
+      if (id === "google-files") {
+        if (action === "start") return json({ url: "/apps/google-files?code=sample&state=files&picked_file_ids=budget" });
+        if (method === "PATCH") googleFiles = { ...googleFiles, files: googleFiles.files.map((f) => (f.id === action ? { ...f, bots: body.bots as string[] } : f)) };
+        else if (method === "DELETE") googleFiles = action ? { ...googleFiles, files: googleFiles.files.filter((f) => f.id !== action) } : { configured: true, status: null, files: [] };
+        else if (action === "finish") googleFiles = { configured: true, status: "active", files: SAMPLE_FILES };
+        return json(googleFiles);
       }
       // Straight back to our own callback screen, as if you had said yes on Google's page.
       if (action === "start") return json({ url: `/apps/google?code=sample&state=${String(body.service)}` });
