@@ -48,8 +48,14 @@ _PRIVATE_RESULTS = {
     "save_report",
     "add_to_report",
     "open_report",
+    "read_google_file",
+    "add_sheet_rows",
+    "change_sheet_cells",
+    "edit_google_file",
+    "add_slide",
+    "create_google_file",
 }
-_PRIVATE_ARGS = {"body", "description", "fields", "filled_in", "left_empty", "bot_says", "markdown", "sheets", "slides", "blocks", "how", "row", "params"}
+_PRIVATE_ARGS = {"body", "description", "fields", "filled_in", "left_empty", "bot_says", "markdown", "sheets", "slides", "blocks", "how", "row", "params", "rows", "text", "find", "replace_with", "add_text", "points", "question"}
 
 
 def redact(tool_name: str, arguments: dict[str, Any], result: str) -> tuple[dict[str, Any], str]:

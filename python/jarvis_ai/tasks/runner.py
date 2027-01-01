@@ -149,6 +149,9 @@ _SOURCE_LABELS = {
     "open_email_file": "Your Gmail",
     "send_email": "Your Gmail",
     "wait_for_reply": "Your Gmail",
+    **dict.fromkeys(
+        ("read_google_file", "add_sheet_rows", "change_sheet_cells", "edit_google_file", "add_slide", "create_google_file"), "Your Google files"
+    ),
     "web_search": "The web",
     "read_page": "The web",
     GIVE_TOOL: TEAM_LABEL,
