@@ -34,6 +34,15 @@ vault_key() {
   printf '\nVAULT_ENCRYPTION_KEY=%s\n' "$(openssl rand -base64 32 | tr '+/' '-_')" >> "$ROOT/.env"
 }
 
+# A version is about 1 GB. Left to pile up they filled the disk, which stops the database. Keeps the two named, and
+# Docker keeps whatever a container still uses. Anything removed can be downloaded again.
+drop_old_versions() {
+  docker images --format '{{.Repository}}:{{.Tag}}' |
+    grep -E '^ghcr\.io/saransh1405/jarvis-(api|gateway):' |
+    grep -v -E ":($1|$2)\$" |
+    xargs -r docker rmi >/dev/null 2>&1 || true
+}
+
 # Joined with && because set -e does nothing inside "if start".
 start() {
   local tag=$1
@@ -50,6 +59,7 @@ deploy() {
   [[ $tag =~ ^[0-9a-f]{40}$ ]] || { echo "need a full commit id" >&2; exit 2; }
   [ -t 0 ] || read -r -t 10 token || true
   [ -f "$CURRENT" ] && old=$(cat "$CURRENT")
+  drop_old_versions "${old:-$tag}" "$tag"  # before the download, which needs the room
 
   git -C "$REPO" fetch --quiet origin main
   git -C "$REPO" merge-base --is-ancestor "$tag" origin/main || { echo "that commit is not on main" >&2; exit 2; }

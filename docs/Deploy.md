@@ -14,6 +14,8 @@ Push to `main`. GitHub Actions tests it, builds the images and runs `infra/produ
 backs up the database, updates it and starts the new version. If that doesn't start, it goes back to the previous one
 (database changes stay, so keep them backward compatible).
 
+Before downloading, it removes older Jarvis versions from the server and keeps the running one, so the disk doesn't fill.
+
 ### One-time setup
 
 1. On the server, run `/opt/jarvis/repo/infra/production/make-deploy-key.sh`. The key it prints can only deploy commits
