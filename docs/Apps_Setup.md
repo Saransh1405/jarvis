@@ -35,3 +35,25 @@ The main bot can use any connected app. A bot the user made can't, unless its jo
 ## How the main chat uses apps
 
 The main chat can reach every connected app, so it doesn't send all their tools with each message. The model sees one line per app, from `about`, and calls `open_app` to get its tools. An app opens by itself when the user's message matches `mentioned` or has a link to it, and it stays open for the user's next few messages. Bots the user made have only the apps picked for them, and those are always open.
+
+## Canva
+
+Canva doesn't let Jarvis register itself, so the keys come from Canva once:
+
+1. Open https://www.canva.com/developers/apps, create an app and choose **Outside Canva**.
+2. Turn on **Canva MCP**, copy the client ID and generate a secret.
+3. Add the redirect URL `<WEB_APP_URL>/apps/canva`.
+4. Set `CANVA_CLIENT_ID` and `CANVA_CLIENT_SECRET` in `.env` and restart.
+
+Canva reviews an app before people other than its developer can connect it. The tools and their arguments were written from Canva's docs and have not been run against a real account: after connecting, run `python -m jarvis_ai.apps.check canva` and try each one.
+
+## Apps users add themselves
+
+Under **Apps → Your own apps**, anyone can add an MCP server by its https address, with its own sign-in page, a key or token, or neither. It needs `TOKEN_ENCRYPTION_KEY` and `WEB_APP_URL`. The code is in `apps/own.py`.
+
+- Only public addresses are reached, and redirects are not followed.
+- Every tool starts off and no bot may use the app until the user chooses.
+- Only tools the user marks as only looking run by themselves. Every other call waits for a yes, and "always allow" is not offered.
+- A tool whose name, description or arguments change stops until the user has looked at it.
+- An app that won't register Jarvis needs a client ID from its developer settings, with the return address `<WEB_APP_URL>/apps/own`.
+- Not supported yet: routines that start from these apps, and servers that only speak the protocol's 2026-07-28 version.

@@ -34,6 +34,7 @@ from jarvis_ai.orchestrator.agent_loop import (
     run_agent_with_messages,
 )
 from jarvis_ai.orchestrator.second_look import needs_look, second_look
+from jarvis_ai.tools.own_tools import OWN_TOOLS
 from jarvis_ai.policy.decisions import PolicyDecision
 from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.rules import never
@@ -159,6 +160,7 @@ _SOURCE_LABELS = {
     **dict.fromkeys(("save_report", "add_to_report", "open_report"), REPORTS_LABEL),
     **dict.fromkeys(BROWSER_TOOLS, "Its browser"),
     **dict.fromkeys(("api_get", "api_send"), "Services you gave an API key for"),
+    **dict.fromkeys(("own_app_tools", "own_look", "own_change"), "Apps you added"),
 }
 _CUT_OFF = "Error: this was interrupted, so it may or may not have happened. Check before doing it again."
 _INTERRUPTED = (
@@ -266,6 +268,7 @@ class TaskRunner:
         files=None,
         reports=None,
         vault=None,
+        own=None,
         max_turns: int = DEFAULT_MAX_TURNS,
         usd_inr: float = 88,
     ) -> None:
@@ -294,6 +297,7 @@ class TaskRunner:
         self._files = files
         self._reports = reports
         self._vault = vault
+        self._own = own
         self._max_turns = max_turns
         self._rate = Decimal(str(usd_inr))
         self._goals = GoalRun(self, self._rate)
@@ -671,7 +675,7 @@ class TaskRunner:
         if decision == PolicyDecision.DENY:
             return StepOutcome("failed", f"I'm not allowed to {name.replace('_', ' ')}. You can change that in Bots.")
         tool, shown, reason = self._registry.get(name), args, ""
-        if (name in ("send_email", "cancel_reminder", "forget_memory") or app_tool(name) is not None) and tool is not None and tool.prepare is not None:
+        if (name in ("send_email", "cancel_reminder", "forget_memory", "own_change") or app_tool(name) is not None) and tool is not None and tool.prepare is not None:
             try:
                 shown = await tool.prepare(args, ctx)
             except NotPossible:
@@ -936,13 +940,15 @@ class TaskRunner:
         mine = await self._apps.for_bot(user_id, bot.rules) if self._apps is not None else None
         saved = await self._vault.for_bot(user_id, bot.scope, browser=browser is not None) if self._vault is not None else None
         picked = await self._drive.for_bot(user_id, bot.scope) if self._drive is not None else None
-        gone = frozenset(() if browser is not None else BROWSER_TOOLS) | (mine.hidden if mine else frozenset()) | (saved.hidden if saved else frozenset()) | (picked.hidden if picked else frozenset())
+        added = await self._own.prompt(user_id, bot.scope) if self._own is not None else ""
+        gone = frozenset(() if browser is not None else BROWSER_TOOLS) | (mine.hidden if mine else frozenset()) | (saved.hidden if saved else frozenset()) | (picked.hidden if picked else frozenset()) | (frozenset() if added else frozenset(OWN_TOOLS))
         team, left = await self._team(task, bot), self._left(task, bot)
         return ToolContext(
             user_id=user_id,
             timezone=timezone_name,
             apps=self._apps,
-            apps_prompt=mine.prompt if mine else "",
+            apps_prompt="\n\n".join(filter(None, [mine.prompt if mine else "", added])),
+            own=self._own,
             notes=self._notes,
             reminders=self._reminders,
             memory=self._memory.for_bot(bot.scope) if bot.scope and self._memory is not None else self._memory,

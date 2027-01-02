@@ -441,8 +441,8 @@ def test_without_the_app_the_builder_says_so() -> None:
     made = _read(Can())
     assert made.limits[0].startswith("It can’t connect to GitHub yet.") and made.rules["github_review"] == "never"
     without, with_it = system_for(()), system_for((GITHUB,))
-    assert "Slack, GitHub, Notion, Linear, Razorpay, Shiprocket, Sentry, Instagram" in without and "github_read" not in without
-    assert "Slack, Notion, Linear, Razorpay, Shiprocket, Sentry, Instagram" in with_it and "- github_review: comment" in with_it and "browser_submit, github_read" in with_it
+    assert "Slack, GitHub, Notion, Linear, Razorpay, Shiprocket, Sentry, Canva, Instagram" in without and "github_read" not in without
+    assert "Slack, Notion, Linear, Razorpay, Shiprocket, Sentry, Canva, Instagram" in with_it and "- github_review: comment" in with_it and "browser_submit, github_read" in with_it
     assert "- merge or approve pull requests" in with_it and "merge or approve" not in without
     assert not any(word in text for text in (without, with_it) for word in ("NOT_YET", "APP_NEEDS", "APPS-", "APPS_CANNOT"))
 

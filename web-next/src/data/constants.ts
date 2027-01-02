@@ -32,6 +32,8 @@ export const RULES: BotRule[] = (
     ["sign_in", "Sign in with your saved logins", "ask", false, "Only with the logins you let this bot use, and only on their own websites."],
     ["api_get", "Read from services with your API keys", "allow"],
     ["api_send", "Change things with your API keys", "ask", true],
+    ["own_look", "Look things up in apps you added", "allow"],
+    ["own_change", "Change things in apps you added", "ask", true],
     ["set_reminders", "Set reminders", "ask"],
     ["cancel_reminders", "Cancel reminders", "ask"],
     ["save_notes", "Save notes", "ask"],

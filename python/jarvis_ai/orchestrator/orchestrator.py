@@ -46,6 +46,7 @@ from jarvis_ai.orchestrator.agent_loop import (
     _try_calculator_shortcut,
     _try_confirm_tool_shortcut,
 )
+from jarvis_ai.tools.own_tools import OWN_TOOLS
 from jarvis_ai.policy.engine import PolicyEngine
 from jarvis_ai.policy.rules import NEVER, always_problem, choice
 from jarvis_ai.tools.app_tools import apps_prompt
@@ -168,13 +169,14 @@ class Orchestrator:
         apps=None,
         files=None,
         reports=None,
+        own=None,
     ) -> None:
         self._settings = settings or Settings()
         self._llm = llm or create_llm_provider(self._settings, usage_meter)
         self._tools = tools or build_default_registry(
             google=google is not None, google_agent=getattr(google, "agent", False), google_files=drive is not None, web=web is not None, bots=bot_chat is not None, files=files is not None,
             images=files is not None and files.images is not None, videos=files is not None and files.videos is not None, reports=reports is not None, vault=vault is not None,
-            apps=apps.apps if apps is not None else (),
+            apps=apps.apps if apps is not None else (), own=own is not None,
         )
         self._policy = policy or PolicyEngine()
         self._notes = notes
@@ -197,6 +199,7 @@ class Orchestrator:
         self._vault = vault
         self._bot_chat = bot_chat
         self._apps = apps
+        self._own = own
         self._files = files
         self._reports = reports
 
@@ -302,6 +305,10 @@ class Orchestrator:
                 ctx.apps_to_open, ctx.apps_prompt = mine.connected, mine.not_connected
             else:
                 ctx.apps_prompt = mine.prompt
+        if self._own is not None:
+            added = await self._own.prompt(ctx.user_id, ctx.bot_scope)
+            ctx.own, ctx.hidden = self._own, ctx.hidden | (frozenset() if added else frozenset(OWN_TOOLS))
+            ctx.apps_prompt = "\n\n".join(filter(None, [ctx.apps_prompt, added]))
         return ctx
 
     async def _build_system_prompt(

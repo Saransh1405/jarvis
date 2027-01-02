@@ -96,8 +96,8 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 | 5.2 | Google Drive, Docs, Sheets, Slides | Bots read and edit chosen files | Extend `google/`. Ask only for files the user picks, which needs lighter Google approval than full Drive access | M | None |
 | 5.3 | Outlook, OneDrive, OneNote | The same for Microsoft users | A `microsoft/` module like `google/`, using Microsoft Graph. New mail also becomes a trigger | L | None |
 | 5.4 | Microsoft Teams | Message a bot in Teams | A Teams bot as another channel class. Company admins may have to approve it | L | Low |
-| 5.5 | Business apps | Sentry, Asana, Stripe, Razorpay and more | **Planned with 5.6, see below.** One catalog entry each when the app has a suitable MCP server. Add them by user demand. QuickBooks waits: its public server only runs on your own computer | S each | None |
-| 5.6 | Add your own app | Connect any MCP server | **Planned with 5.5, see below.** A form for the address and sign-in. Save the tool list when connected, ask on every change, and ask again if a tool changes. Block private network addresses | M | None |
+| 5.5 | Business apps | Sentry, Asana, Stripe, Razorpay and more | **Razorpay, Shiprocket, Sentry and Canva are built, see below.** One catalog entry each when the app has a suitable MCP server. Add them by user demand. QuickBooks waits: its public server only runs on your own computer | S each | None |
+| 5.6 | Add your own app | Connect any MCP server | **Built 2 January 2027, see below.** A form for the address and sign-in. Save the tool list when connected, ask on every change, and ask again if a tool changes. Block private network addresses | M | None |
 | 5.7 | Several accounts | Work and personal accounts together | **Dropped for now, 2 January 2027:** not needed yet. It would need an id for every connection, and Gmail and Calendar are kept in a table of their own | M | None |
 | 5.8 | X | Mention or message a bot on X | An X account of our own using the paid X API. Living inside X's own chat may not be open to us, so check first | M | High |
 | 5.9 | WhatsApp | Message Jarvis where many Indian users already are | Our addition: Grok Bot offers WhatsApp Business only as a connected app. A new channel class on Meta's official API, after business verification | M | Low |
@@ -106,7 +106,7 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 
 ### Plan for 5.5 and 5.6: business apps, and add your own app
 
-Written 2 January 2027, against main at `30858e2`. Status: **Razorpay, Shiprocket and Sentry are live since 2 January 2027 and never tried with a real account. The rest is not built.** Several accounts (5.7) is left out.
+Written 2 January 2027, against main at `30858e2`. Status: **Razorpay, Shiprocket and Sentry are live since 2 January 2027 and never tried with a real account. Adding your own app is built, and so is Canva, which needs keys on the server and has not been tried with a real account.** Anyone who is signed in can add their own apps. Several accounts (5.7) is left out.
 
 #### What you get
 

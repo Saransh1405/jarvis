@@ -12,8 +12,9 @@ from pydantic import BaseModel, Field
 from jarvis_ai.actions.edit import EditError, editable
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.actions.repository import PendingActionsRepository
-from jarvis_ai.apps import build_apps
+from jarvis_ai.apps import build_apps, build_own_apps
 from jarvis_ai.apps.catalog import ask_words
+from jarvis_ai.apps.own_routes import router as own_apps_router
 from jarvis_ai.apps.routes import router as apps_router
 from jarvis_ai.billing import build_billing
 from jarvis_ai.browser import build_browsers
@@ -110,6 +111,7 @@ async def lifespan(app: FastAPI):
     google = build_google(settings, pool)
     drive = build_drive(settings, pool)
     apps = build_apps(settings, pool)
+    own = build_own_apps(settings, pool)
     model_keys = build_model_keys(settings, pool, meter)
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
@@ -169,6 +171,7 @@ async def lifespan(app: FastAPI):
     app.state.google = google
     app.state.drive = drive
     app.state.apps = apps
+    app.state.own_apps = own
     app.state.model_keys = model_keys
     app.state.billing = billing
     app.state.browsers = browsers
@@ -205,6 +208,7 @@ async def lifespan(app: FastAPI):
         apps=apps,
         files=files,
         reports=reports,
+        own=own,
     )
     task_runner = build_task_runner(
         settings,
@@ -231,6 +235,7 @@ async def lifespan(app: FastAPI):
         apps=apps,
         files=files,
         reports=reports,
+        own=own,
     )
     # With a database the job worker runs tasks; without one they run in this process.
     dispatch = JobDispatcher(jobs) if pool is not None else InlineDispatcher(task_runner)
@@ -267,6 +272,8 @@ async def lifespan(app: FastAPI):
         await google.aclose()
     if apps is not None:
         await apps.aclose()
+    if own is not None:
+        await own.aclose()
     if web is not None:
         await web.aclose()
     if browsers is not None:
@@ -287,6 +294,7 @@ app.include_router(tasks_router)
 app.include_router(google_router)
 app.include_router(google_files_router)
 app.include_router(apps_router)
+app.include_router(own_apps_router)
 app.include_router(model_keys_router)
 app.include_router(billing_router)
 app.include_router(bots_router)

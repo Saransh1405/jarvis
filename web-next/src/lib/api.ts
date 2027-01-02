@@ -535,6 +535,9 @@ export function toolLabel(toolName: string): string {
     browser_sign_in: "Sign in to this website",
     api_get: "Read from this service",
     api_send: "Send this to the service",
+    own_app_tools: "See what your app can do",
+    own_look: "Look something up in your app",
+    own_change: "Change something in your app",
     web_search: "Search the web",
     read_page: "Read this page",
     search_email: "Search your email",
@@ -560,7 +563,7 @@ export const REPLY = "email_reply";
 /** These ask every time; the server refuses to change that. */
 /** Whether "stop asking" can be offered. An email with files always asks, and so does something that didn’t look like what was asked for. */
 export const canAlwaysAllow = ({ tool_name, arguments: args, reason }: Pick<PendingAction, "tool_name" | "arguments" | "reason">): boolean =>
-  !reason && !(Array.isArray(args.files) && args.files.length) && !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", "api_send", HAND_OVER, REPLY].includes(tool_name);
+  !reason && !(Array.isArray(args.files) && args.files.length) && !["forget_all_memories", "save_skill", "create_bot", "change_bot", "browser_submit", "api_send", "own_change", HAND_OVER, REPLY].includes(tool_name);
 
 export const askTitle = (a: Pick<PendingAction, "tool_name" | "words">): string => a.words?.title ?? `${toolLabel(a.tool_name)}?`;
 
@@ -631,6 +634,25 @@ const CONNECTING = "jarvis_connecting";
 export const rememberApp = (name: string) => sessionStorage.setItem(CONNECTING, name);
 export const appBeingConnected = () => sessionStorage.getItem(CONNECTING) || "The app";
 export const disconnectApp = (id: string) => request<{ revoked: boolean }>("DELETE", appPath(id), "Couldn’t disconnect.");
+
+/** Apps the user added by address. Each comes back to /apps/own after signing in. */
+export type OwnTool = { name: string; description: string; version: string; on: boolean; looks_only: boolean; before: string | null };
+export type OwnApp = { id: string; name: string; url: string; sign_in: "oauth" | "key" | "none"; signs_in_at: string | null; status: "active" | "expired" | null; bots: string[]; tools: OwnTool[] };
+export type OwnApps = { redirect_uri: string; most_on: number; apps: OwnApp[] };
+export type NewOwnApp = { name: string; url: string; key: string; client_id: string; client_secret: string };
+const OWN = "/api/v1/connections/own-apps";
+const ownPath = (id: string) => `${OWN}/${encodeURIComponent(id)}`;
+export const fetchOwnApps = () => request<OwnApps>("GET", OWN, "Couldn’t check your own apps.");
+export const addOwnApp = (body: NewOwnApp) => request<OwnApp>("POST", OWN, "Couldn’t add the app.", body);
+export const startOwnApp = (id: string) => request<{ url: string }>("POST", `${ownPath(id)}/start`, "Couldn’t start connecting.", {});
+export const finishOwnApp = (id: string, code: string, state: string) => request<OwnApp>("POST", `${ownPath(id)}/finish`, "Couldn’t finish connecting.", { code, state });
+export const refreshOwnApp = (id: string) => request<OwnApp>("POST", `${ownPath(id)}/refresh`, "Couldn’t read its tools.", {});
+export const chooseOwnTools = (id: string, tools: Pick<OwnTool, "name" | "version" | "on" | "looks_only">[], bots: string[]) =>
+  request<OwnApp>("PUT", ownPath(id), "Couldn’t save.", { tools, bots });
+export const removeOwnApp = (id: string) => request<{ removed: boolean }>("DELETE", ownPath(id), "Couldn’t remove it.");
+const SIGNING_IN = "jarvis_own_app"; // which one, for the page it comes back to
+export const rememberOwnApp = (id: string, name: string) => { sessionStorage.setItem(SIGNING_IN, id); rememberApp(name); };
+export const ownAppBeingConnected = () => sessionStorage.getItem(SIGNING_IN) ?? "";
 
 export type ModelProvider = "openai" | "anthropic" | "gemini" | "openrouter";
 export type SavedModelKey = { provider: ModelProvider; model: string; hint: string; active: boolean };

@@ -465,7 +465,7 @@ class AppsService:
 
 def _resource(app: App) -> dict[str, str]:
     """MCP servers with their own sign-in want to know which server the access is for (RFC 8707)."""
-    return {"resource": app.resource or app.mcp_url} if app.register_url else {}
+    return {"resource": app.resource or app.mcp_url} if app.register_url or app.resource else {}
 
 
 def view(app: App, *, configured: bool = False, slug: str = "", conn: AppConnection | None = None) -> dict[str, Any]:

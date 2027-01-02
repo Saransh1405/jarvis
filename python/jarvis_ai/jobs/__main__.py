@@ -16,7 +16,7 @@ from jarvis_ai.images import build_images
 from jarvis_ai.videos import VIDEO_JOB_KIND, build_videos
 from jarvis_ai.reports import build_reports
 from jarvis_ai.findings import findings_store
-from jarvis_ai.apps import build_apps
+from jarvis_ai.apps import build_apps, build_own_apps
 from jarvis_ai.google import build_drive, build_google
 from jarvis_ai.conversations.repository import ConversationsRepository
 from jarvis_ai.jobs.memory_extract import (
@@ -62,6 +62,7 @@ async def _loop() -> None:
     google = build_google(settings, pool)
     drive = build_drive(settings, pool)
     apps = build_apps(settings, pool)
+    own = build_own_apps(settings, pool)
     model_keys = build_model_keys(settings, pool, meter)
     web = build_web(settings)
     billing = build_billing(settings, pool, model_keys)
@@ -88,7 +89,7 @@ async def _loop() -> None:
         files.skills = skills
     task_handlers = _task_handlers(
         settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-        bots, skills, browsers, apps, files, reports, vault, drive,
+        bots, skills, browsers, apps, files, reports, vault, drive, own,
     )
     if videos is not None:
         task_handlers[VIDEO_JOB_KIND] = videos.handle
@@ -174,6 +175,8 @@ async def _loop() -> None:
             await drive.aclose()
         if apps is not None:
             await apps.aclose()
+        if own is not None:
+            await own.aclose()
         if web is not None:
             await web.aclose()
         if files is not None:
@@ -184,7 +187,7 @@ async def _loop() -> None:
 
 def _task_handlers(
     settings, stack, pool, meter, reminders, pending, user_settings, memory, google, model_keys, web, billing,
-    bots, skills, browsers, apps, files, reports, vault, drive=None,
+    bots, skills, browsers, apps, files, reports, vault, drive=None, own=None,
 ) -> dict:
     planner = stack.briefs._llm
     if planner is None:
@@ -216,6 +219,7 @@ def _task_handlers(
         apps=apps,
         files=files,
         reports=reports,
+        own=own,
     )
     skills.tasks = TaskService(tasks, runner, pending, JobDispatcher(stack.jobs), billing, bots)
     return {TASK_JOB_KIND: TaskRunHandler(runner)}

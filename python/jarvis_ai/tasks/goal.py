@@ -323,6 +323,10 @@ def describe(name: str, args: dict[str, Any]) -> str:
         return f"{'Read' if name == 'read_page' else 'Open'} {short(parts.netloc.removeprefix('www.') + parts.path.rstrip('/')) or 'a page'}"
     if name == "browser_sign_in":
         return f"Sign in with “{short(args.get('login'))}”"
+    if name in ("own_look", "own_change"):
+        return f"{short(args.get('app'))}: {short(args.get('tool'))}"
+    if name == "own_app_tools":
+        return f"See what {short(args.get('app'))} can do"
     if name in ("api_get", "api_send"):
         parts = urlsplit(str(args.get("url") or ""))
         return f"{'Read from' if name == 'api_get' else 'Send to'} {short(parts.netloc + parts.path.rstrip('/')) or 'a service'}"

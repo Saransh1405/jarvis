@@ -4,13 +4,14 @@ import { toast } from "sonner";
 import { useConfirm } from "@/components/app/confirm";
 import { appIcon, ConnectButton, useConnect } from "@/components/app/connect";
 import { GoogleFilesSection } from "@/components/app/google-files";
+import { OwnAppsSection } from "@/components/app/own-apps";
 import { Page, Rows, Section } from "@/components/app/page";
 import { Badge } from "@/components/app/status";
 import { Button } from "@/components/ui/button";
 import { disconnect, useStore } from "@/data/store";
 import type { Connection, Resource } from "@/data/types";
 
-const NEED: Resource[] = ["connections"];
+const NEED: Resource[] = ["connections", "bots"];
 const about = (c: Connection) =>
   c.expired ? `${c.owner} ended the connection. Reconnect to use it again.` : !c.connected ? (c.available ? c.about : "This server isn’t set up for it yet.") : c.read_only ? `${c.account ? `As ${c.account}. ` : ""}It can read email, but not send it.` : c.account ? `As ${c.account}` : c.about;
 
@@ -49,6 +50,7 @@ export default function Apps() {
         })}
       </Rows>
       <GoogleFilesSection />
+      <OwnAppsSection />
       <Section title="Any other website" className="mt-10">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg bg-muted p-5"><Globe className="size-5 text-link" aria-hidden="true" /><p className="min-w-0 flex-1 basis-64 text-muted-foreground">For sites with no app to connect, sign in once in the browser. Your bots can then use the site, and they never see your password.</p><Button asChild variant="outline" size="sm"><Link to="/browser">Open the browser</Link></Button></div>
       </Section>

@@ -125,6 +125,7 @@ class ToolContext:
     browser: Any | None = None  # Browsers, when set up; background tasks only
     vault: Any | None = None  # Vault, when set up: saved logins and API keys
     vault_prompt: str = ""  # which of them this bot may use
+    own: Any | None = None  # OwnApps, when set up: apps the user added
     follow_links: bool = False  # read_page also lists the page's links, and they may be opened
     task_id: str | None = None
     task_text: str = ""
