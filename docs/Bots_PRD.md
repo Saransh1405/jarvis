@@ -106,7 +106,7 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 
 ### Plan for 5.5 and 5.6: business apps, and add your own app
 
-Written 2 January 2027, against main at `30858e2`. Status: **Razorpay, Shiprocket and Sentry are built on a branch, not merged and never tried with a real account. The rest is not built.** Several accounts (5.7) is left out.
+Written 2 January 2027, against main at `30858e2`. Status: **Razorpay, Shiprocket and Sentry are live since 2 January 2027 and never tried with a real account. The rest is not built.** Several accounts (5.7) is left out.
 
 #### What you get
 
