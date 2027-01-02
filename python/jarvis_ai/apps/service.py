@@ -219,10 +219,10 @@ class AppsService:
             logger.warning("%s sign-in check failed: %s", app.id, exc)
             raise AppError(f"{app.name} signed you in, but its tools didn’t answer. Try again in a moment.") from exc
         name = next((found for path in app.account_field if (found := read_value(_said(result), path))), None)
-        if result.get("isError") or not name:
+        if result.get("isError") or app.account_field and not name:
             logger.warning("%s did not say whose account this is", app.id)
             raise AppError(f"{app.name} signed you in, but didn’t say which account it is. Try again in a moment.")
-        return str(name)
+        return str(name or f"your {app.name} account")
 
     async def disconnect(self, user_id: str, app: App) -> bool:
         """Forget the connection. Returns whether the app confirmed the access is withdrawn."""
@@ -465,7 +465,7 @@ class AppsService:
 
 def _resource(app: App) -> dict[str, str]:
     """MCP servers with their own sign-in want to know which server the access is for (RFC 8707)."""
-    return {"resource": app.mcp_url} if app.register_url else {}
+    return {"resource": app.resource or app.mcp_url} if app.register_url else {}
 
 
 def view(app: App, *, configured: bool = False, slug: str = "", conn: AppConnection | None = None) -> dict[str, Any]:

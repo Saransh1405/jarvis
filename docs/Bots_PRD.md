@@ -106,7 +106,7 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 
 ### Plan for 5.5 and 5.6: business apps, and add your own app
 
-Written 2 January 2027, against main at `30858e2`. Status: **waiting for approval. Nothing is built.** Several accounts (5.7) is left out.
+Written 2 January 2027, against main at `30858e2`. Status: **Razorpay, Shiprocket and Sentry are built on a branch, not merged and never tried with a real account. The rest is not built.** Several accounts (5.7) is left out.
 
 #### What you get
 
@@ -114,6 +114,20 @@ Written 2 January 2027, against main at `30858e2`. Status: **waiting for approva
 - **Your own app (5.6).** Paste the address of any other app with an MCP server, sign in, and choose what Jarvis may use. Every change waits for your yes. If the app changes one of its tools, that tool stops until you have looked at it.
 
 Each app has one account, like the apps today. GitHub, Notion, Linear, Gmail and Calendar stay connected as they are.
+
+#### Built so far (2 January 2027)
+
+The request was to connect the apps Indian businesses use most, with the ones listed here. There are no reliable usage figures, only vendor blogs, which point to Tally, Zoho and Razorpay.
+
+| App | State | Why |
+|---|---|---|
+| **Razorpay** | Built, look only | Its tool list is public. It is asked for read-only access |
+| **Shiprocket** | Built, look only | Its server's code is public. It is asked for read-only access |
+| **Sentry** | Built: read, resolve, assign, comment | Its server's code is public |
+| **Cashfree, PayU, Stripe, Asana** | Not built | Each has a server, but its documents don't give what every tool expects to be sent. We need one signed-in account to read that. Asana also needs an app registered by us |
+| **Zoho** | Not built | No shared server: each user makes their own. It fits "add your own app" |
+| **Tally** | Not built | No official server |
+| **PagerDuty, HubSpot, Jira** | Not built | The first two need an app registered by us. Jira may refuse our website until a company admin allows it |
 
 #### Choices for you
 

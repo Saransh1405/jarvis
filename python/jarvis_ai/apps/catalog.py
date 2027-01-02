@@ -79,7 +79,7 @@ class App:
     tools: tuple[AppTool, ...]
     account_tool: str  # says who is signed in
     account_args: dict[str, Any] = field(default_factory=dict, kw_only=True)  # what account_tool must be sent
-    account_field: tuple[str, ...]  # where the name is in its answer, such as user.email. The first one that isn't empty
+    account_field: tuple[str, ...]  # where the name is in its answer, such as user.email. The first one that isn't empty. () when the app has no way to say
     guide: str  # how to use the tools well
     cannot: str  # for the bot builder: what people ask for that we don't do
     mentioned: str  # pattern: the user is talking about this app
@@ -94,6 +94,7 @@ class App:
     manage_label: str = ""  # the button for manage_url
     scope: str = ""
     register_url: str = ""  # the app lets Jarvis register itself here, so no keys are needed
+    resource: str = ""  # what its sign-in calls the MCP server, when that isn't mcp_url
     headers: dict[str, str] = field(default_factory=dict)
     api_url: str = ""  # its ordinary web API, for our own code
     revoke_url: str = ""  # with {client_id} in it: GitHub's own way. Otherwise the standard one (RFC 7009)
@@ -406,7 +407,152 @@ LINEAR = App(
     ),
 )
 
-APPS: tuple[App, ...] = (GITHUB, NOTION, LINEAR)
+_RZP_PAGE = {"count": _number("How many, at most 100. 10 if left out"), "skip": _number("How many to skip, for the next page")}
+_RZP_TIMES = {"from": _number("Only from this time on, as a Unix time in seconds"), "to": _number("Only up to this time, as a Unix time in seconds")}
+
+
+def _rzp(name: str, remote: str, title: str, description: str, properties: dict[str, Any], required: tuple[str, ...] = ()) -> AppTool:
+    return AppTool(f"razorpay_{name}", remote, title, "razorpay_read", description, properties, required)
+
+
+RAZORPAY = App(
+    id="razorpay",
+    name="Razorpay",
+    mcp_url="https://mcp.razorpay.com/mcp",
+    resource="https://mcp.razorpay.com",
+    site="https://dashboard.razorpay.com/",
+    authorize_url="https://mcp.razorpay.com/authorize",
+    token_url="https://mcp.razorpay.com/token",
+    register_url="https://mcp.razorpay.com/register",
+    scope="read_only",
+    about="Check your payments, orders, refunds and settlements",
+    can=("See the payments, orders, payment links, refunds and settlements of your live Razorpay account",),
+    wont=("Take, refund or send money, or create payment links",),
+    lose="Tasks and routines that use Razorpay will stop until you connect it again.",
+    account_tool="fetch_all_payments",
+    account_args={"count": 1},
+    account_field=(),
+    cannot="take, refund or send money in Razorpay, or create or change payment links or orders, even with permission",
+    mentioned=r"(?i:\brazor\s?pay\b)",
+    guide=(
+        "Amounts are in the smallest unit of their currency: for INR that is paise, so divide by 100 before you say how many rupees. "
+        "Times are Unix times in seconds. Say times in India's time unless the user uses another."
+    ),
+    actions=(AppAction("razorpay_read", "See your Razorpay", "allow", "read the payments, orders, payment links, refunds and settlements in Razorpay"),),
+    tools=(
+        _rzp("list_payments", "fetch_all_payments", "List Razorpay payments", "List payments, newest first.", {**_RZP_PAGE, **_RZP_TIMES}),
+        _rzp("read_payment", "fetch_payment", "Read a Razorpay payment", "Open one payment.", {"payment_id": _text("Its id, starting with pay_")}, ("payment_id",)),
+        _rzp("list_orders", "fetch_all_orders", "List Razorpay orders", "List orders, newest first.", {**_RZP_PAGE, **_RZP_TIMES}),
+        _rzp("order_payments", "fetch_order_payments", "Read an order's payments", "See every payment tried for one order.",
+             {"order_id": _text("The order's id, starting with order_")}, ("order_id",)),
+        _rzp("list_payment_links", "fetch_all_payment_links", "List Razorpay payment links", "List payment links and whether they were paid.",
+             {"reference_id": _text("Only the link with this reference")}),
+        _rzp("list_refunds", "fetch_all_refunds", "List Razorpay refunds", "List refunds, newest first.", {**_RZP_PAGE, **_RZP_TIMES}),
+        _rzp("list_settlements", "fetch_all_settlements", "List Razorpay settlements", "List the money Razorpay sent to the bank.",
+             {**_RZP_PAGE, **_RZP_TIMES}),
+    ),
+)
+
+_SHIP_PIN = _text("A six digit PIN code")
+
+SHIPROCKET = App(
+    id="shiprocket",
+    name="Shiprocket",
+    mcp_url="https://mcp.shiprocket.in/mcp",
+    site="https://app.shiprocket.in/",
+    authorize_url="https://mcp.shiprocket.in/oauth/authorize",
+    token_url="https://mcp.shiprocket.in/oauth/token",
+    register_url="https://mcp.shiprocket.in/oauth/register",
+    scope="seller:read",
+    about="Follow your orders and shipments, and compare courier rates",
+    can=("See your orders, tracking, pickup addresses and courier rates",),
+    wont=("Create, ship or cancel an order, or book a pickup",),
+    lose="Tasks and routines that use Shiprocket will stop until you connect it again.",
+    account_tool="list_pickup_addresses",
+    account_field=(),
+    cannot="create, ship or cancel orders in Shiprocket, or book pickups, even with permission",
+    mentioned=r"(?i:\bship\s?rocket\b)",
+    guide="Tracking needs the AWB number, which is the courier's number for the parcel, not the order number. Money is in rupees.",
+    actions=(AppAction("shiprocket_read", "See your Shiprocket", "allow", "read orders, tracking, pickup addresses and courier rates in Shiprocket"),),
+    tools=(
+        AppTool("shiprocket_list_orders", "order_list", "List Shiprocket orders", "shiprocket_read", "List orders.",
+                {"status": _one_of("Only these. RTO is returned to the seller", "NEW", "READY_TO_SHIP", "IN_TRANSIT", "DELIVERED", "CANCELLED", "RTO")}),
+        AppTool("shiprocket_track", "order_track", "Track a shipment", "shiprocket_read", "See where a parcel is.",
+                {"awb_number": _text("The AWB number")}, ("awb_number",)),
+        AppTool("shiprocket_rates", "shipping_rate_calculator", "Compare courier rates", "shiprocket_read", "Couriers and their price between two places.",
+                {"pickup_postcode": _SHIP_PIN, "delivery_postcode": _SHIP_PIN, "weight_in_kg": {"type": "number", "description": "Weight in kilograms"},
+                 "cod_or_prepaid": _one_of("How the customer pays", "COD", "PREPAID")},
+                ("pickup_postcode", "delivery_postcode", "weight_in_kg", "cod_or_prepaid")),
+        AppTool("shiprocket_delivery_date", "estimated_delivery", "Estimate a delivery date", "shiprocket_read",
+                "When a parcel sent now would reach a PIN code.", {"delivery_pincode": _SHIP_PIN}, ("delivery_pincode",)),
+        AppTool("shiprocket_pickup_addresses", "list_pickup_addresses", "List pickup addresses", "shiprocket_read",
+                "The addresses parcels are picked up from.", {}),
+    ),
+)
+
+_SENTRY_ORG = {
+    "organization": _text("The organization's slug, from sentry_list_organizations"),
+    "region_url": _text("The organization's regionUrl, from sentry_list_organizations"),
+}
+_SENTRY_ISSUE = _text("The issue's short id, such as WEB-1Z")
+_SENTRY_WHERE = {"organization": "organizationSlug", "region_url": "regionUrl"}
+_SENTRY_NAMES = {**_SENTRY_WHERE, "issue": "issueId"}
+
+SENTRY = App(
+    id="sentry",
+    name="Sentry",
+    mcp_url="https://mcp.sentry.dev/mcp",
+    site="https://sentry.io/",
+    authorize_url="https://mcp.sentry.dev/oauth/authorize",
+    token_url="https://mcp.sentry.dev/oauth/token",
+    register_url="https://mcp.sentry.dev/oauth/register",
+    revoke_url="https://mcp.sentry.dev/oauth/token",
+    about="Look into your app's errors, and resolve or comment on them",
+    can=("Read the projects, errors and issues you can open in Sentry", "Resolve, assign and comment on issues, after you say yes"),
+    wont=("Delete anything, or change your projects, alerts or settings",),
+    lose="Tasks and routines that use Sentry will stop until you connect it again.",
+    account_tool="whoami",
+    account_field=("user.email", "user.name"),
+    cannot="delete anything in Sentry, or change its projects, alerts or settings, even with permission",
+    mentioned=r"\bSentry\b|(?i:\b(?:on|in|from|my|our) sentry\b)",
+    guide=(
+        "Start with sentry_list_organizations: the other tools need its slug and regionUrl. Never guess a slug or an issue id. "
+        "Search words follow Sentry's own syntax, such as is:unresolved level:error firstSeen:-24h."
+    ),
+    actions=(
+        AppAction("sentry_read", "See your Sentry", "allow", "read the projects, errors and issues the user can open in Sentry"),
+        AppAction("sentry_issues", "Resolve and assign Sentry issues", "ask", "resolve, ignore, reopen, assign and prioritise Sentry issues",
+                  "Something it reads in an error report could trick it into closing an issue."),
+        AppAction("sentry_comment", "Comment in Sentry", "ask", "comment on Sentry issues",
+                  "Something it reads in an error report could trick it into commenting under your name."),
+    ),
+    tools=(
+        AppTool("sentry_list_organizations", "find_organizations", "List Sentry organizations", "sentry_read",
+                "List the organizations the user can open.", {}),
+        AppTool("sentry_list_projects", "find_projects", "List Sentry projects", "sentry_read", "List an organization's projects.",
+                dict(_SENTRY_ORG), ("organization",), rename=_SENTRY_WHERE),
+        AppTool("sentry_search_issues", "search_issues", "Search Sentry issues", "sentry_read", "List issues: grouped errors and crashes.",
+                {**_SENTRY_ORG, "query": _text("Sentry search words. Leave out for all"), "project": _text("Only this project's slug"),
+                 "sort": _one_of("Order", "date", "freq", "new", "user"), "period": _one_of("Active within", "24h", "7d", "14d", "30d", "90d"),
+                 "limit": _number("How many")},
+                ("organization",), rename={**_SENTRY_WHERE, "project": "projectSlugOrId"}),
+        AppTool("sentry_read_issue", "get_sentry_resource", "Read a Sentry issue", "sentry_read",
+                "Open one issue, with its latest error and stack trace.", {**_SENTRY_ORG, "issue": _SENTRY_ISSUE},
+                ("organization", "issue"), fixed={"resourceType": "issue"}, rename={**_SENTRY_WHERE, "issue": "resourceId"}),
+        AppTool("sentry_change_issue", "update_issue", "Change a Sentry issue", "sentry_issues",
+                "Resolve, ignore, reopen, assign or prioritise an issue. Send only what changes.",
+                {**_SENTRY_ORG, "issue": _SENTRY_ISSUE, "status": _one_of("New status", "resolved", "resolvedInNextRelease", "unresolved", "ignored"),
+                 "assign_to": _text("user:<id> or team:<slug>"), "priority": _one_of("New priority", "low", "medium", "high")},
+                ("organization", "issue"), reads=False, rename={**_SENTRY_NAMES, "assign_to": "assignedTo"}, done="Changed the issue in Sentry",
+                ask=Ask("Change this issue in Sentry?", "Change issue", "Don’t change", "Change approved", "The issue wasn’t changed")),
+        AppTool("sentry_comment", "add_issue_note", "Comment in Sentry", "sentry_comment", "Comment on an issue, under the user's name.",
+                {**_SENTRY_ORG, "issue": _SENTRY_ISSUE, "text": _text("The comment")}, ("organization", "issue", "text"), reads=False,
+                rename=_SENTRY_NAMES, done="Commented in Sentry", edit=("text",),
+                ask=Ask("Post this comment in Sentry?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
+    ),
+)
+
+APPS: tuple[App, ...] = (GITHUB, NOTION, LINEAR, RAZORPAY, SHIPROCKET, SENTRY)
 BY_ID = {app.id: app for app in APPS}
 _TOOLS = {tool.name: (app, tool) for app in APPS for tool in app.tools}
 
