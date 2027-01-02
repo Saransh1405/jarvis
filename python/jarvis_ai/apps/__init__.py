@@ -3,6 +3,8 @@
 import logging
 
 from jarvis_ai.apps.catalog import APPS
+from jarvis_ai.apps.own import OwnApps
+from jarvis_ai.apps.own_store import InMemoryOwnStore, OwnRepository
 from jarvis_ai.apps.service import AppError, AppLogin, AppsService
 from jarvis_ai.apps.store import AppsRepository, InMemoryAppsStore
 from jarvis_ai.config.settings import AppKeys
@@ -31,4 +33,19 @@ def build_apps(settings, pool=None) -> AppsService | None:
     return apps if apps.apps else None
 
 
-__all__ = ["AppError", "AppLogin", "AppsService", "build_apps"]
+def build_own_apps(settings, pool=None) -> OwnApps | None:
+    """Apps users add by address. Needs the key their access is encrypted with, and the web address they come back to."""
+    if not settings.token_encryption_key or not settings.web_app_url:
+        return None
+    try:
+        return OwnApps(
+            OwnRepository(pool) if pool is not None else InMemoryOwnStore(),
+            AppsRepository(pool) if pool is not None else InMemoryAppsStore(),
+            encryption_key=settings.token_encryption_key, web_app_url=settings.web_app_url,
+        )
+    except ValueError:
+        logger.error("Added apps are off: TOKEN_ENCRYPTION_KEY must be 32 url-safe base64-encoded bytes")
+        return None
+
+
+__all__ = ["AppError", "AppLogin", "AppsService", "OwnApps", "build_apps", "build_own_apps"]

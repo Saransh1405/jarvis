@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "sonner";
 import { BareFrame } from "@/components/app/bare-frame";
 import { Button } from "@/components/ui/button";
-import { appBeingConnected, finishApp, finishGoogle, finishGoogleFiles } from "@/lib/api";
+import { appBeingConnected, finishApp, finishGoogle, finishGoogleFiles, finishOwnApp, ownAppBeingConnected } from "@/lib/api";
 import { settingUp } from "@/lib/setup";
 import { useTitle } from "@/lib/screen";
 
@@ -26,8 +26,8 @@ export default function ConnectCallback() {
     const state = params.get("state");
     if (!code || !state) return setError(params.get("error") === "access_denied" ? "You didn’t allow access, so nothing was connected." : `${name} didn’t finish signing you in. Try again.`);
     const files = (params.get("picked_file_ids") ?? "").split(",").filter(Boolean);
-    (app === "google" ? finishGoogle(code, state) : app === "google-files" ? finishGoogleFiles(code, state, files) : finishApp(app, code, state)).then(
-      () => { toast.success(app === "google-files" ? (files.length ? `Added ${files.length} file${files.length === 1 ? "" : "s"}` : "No file was picked") : `${name} is connected`); navigate(back, { replace: true }); },
+    (app === "google" ? finishGoogle(code, state) : app === "google-files" ? finishGoogleFiles(code, state, files) : app === "own" ? finishOwnApp(ownAppBeingConnected(), code, state) : finishApp(app, code, state)).then(
+      () => { toast.success(app === "google-files" ? (files.length ? `Added ${files.length} file${files.length === 1 ? "" : "s"}` : "No file was picked") : app === "own" ? `${name} is connected. Now choose its tools.` : `${name} is connected`); navigate(back, { replace: true }); },
       (e: unknown) => setError(e instanceof Error ? e.message : `Couldn’t finish connecting ${name}.`),
     );
   }, [app, name, params, navigate, back]);

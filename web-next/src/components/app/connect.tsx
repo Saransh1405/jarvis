@@ -1,4 +1,4 @@
-import { Bug, CalendarDays, Check, GitPullRequest, IndianRupee, Loader, type LucideIcon, Mail, NotebookText, Plug, Send, SquareKanban, Truck, X } from "lucide-react";
+import { Bug, CalendarDays, Check, GitPullRequest, IndianRupee, Loader, type LucideIcon, Mail, NotebookText, Palette, Plug, Send, SquareKanban, Truck, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { connectApp, linkTelegram, refresh, useStore } from "@/data/store";
 import type { Connection } from "@/data/types";
 
-const ICONS: Record<string, LucideIcon> = { calendar: CalendarDays, gmail: Mail, telegram: Send, github: GitPullRequest, notion: NotebookText, linear: SquareKanban, razorpay: IndianRupee, shiprocket: Truck, sentry: Bug };
+const ICONS: Record<string, LucideIcon> = { calendar: CalendarDays, gmail: Mail, telegram: Send, github: GitPullRequest, notion: NotebookText, linear: SquareKanban, razorpay: IndianRupee, shiprocket: Truck, sentry: Bug, canva: Palette };
 /** An app without one of its own gets the plug. */
 export const appIcon = (id: string): LucideIcon => ICONS[id] ?? Plug;
 

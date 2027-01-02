@@ -18,6 +18,7 @@ from jarvis_ai.tools.get_note import get_note_tool
 from jarvis_ai.tools.google_file_tools import google_file_tools
 from jarvis_ai.tools.google_tools import google_tools, wait_tool
 from jarvis_ai.tools.list_reminders import list_reminders_tool
+from jarvis_ai.tools.own_tools import own_tools
 from jarvis_ai.tools.past_findings import past_findings_tool
 from jarvis_ai.tools.remember_fact import remember_fact_tool
 from jarvis_ai.tools.report_tools import report_tools
@@ -65,8 +66,8 @@ class ToolRegistry:
         return [tool.to_openai_schema() for tool in self.list_tools() if tool.name not in hidden]
 
 
-def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, videos: bool = False, reports: bool = False, vault: bool = False, team: bool = False, apps: tuple[App, ...] = (), google_agent: bool = False, google_files: bool = False) -> ToolRegistry:
-    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. files = may make files. images, videos = may make those too. reports = may make live reports. vault = saved logins and API keys are set up. team = background tasks may give work to the user's other bots. apps = the ones set up on this server."""
+def build_default_registry(*, google: bool = False, web: bool = False, browser: bool = False, tasks: bool = False, bots: bool = False, files: bool = False, images: bool = False, videos: bool = False, reports: bool = False, vault: bool = False, team: bool = False, apps: tuple[App, ...] = (), google_agent: bool = False, google_files: bool = False, own: bool = False) -> ToolRegistry:
+    """Registry with all built-in tools. Google, web and browser tools only when set up. tasks = for background tasks. bots = may make and change bots, so never for background tasks. files = may make files. images, videos = may make those too. reports = may make live reports. vault = saved logins and API keys are set up. team = background tasks may give work to the user's other bots. apps = the ones set up on this server. own = users may add apps by address."""
     registry = ToolRegistry()
     registry.register(calculator_tool())
     registry.register(save_note_tool())
@@ -109,6 +110,9 @@ def build_default_registry(*, google: bool = False, web: bool = False, browser: 
         registry.register(open_app_tool(apps))
     for app in apps:
         for tool in app_tools(app):
+            registry.register(tool)
+    if own:
+        for tool in own_tools():
             registry.register(tool)
     if vault:
         for tool in api_tools():

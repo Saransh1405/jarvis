@@ -43,7 +43,7 @@ class McpClient:
         return found
 
     async def _ask(self, url: str, token: str, method: str, params: dict[str, Any], headers: dict[str, str] | None) -> dict[str, Any]:
-        base = {**(headers or {}), "Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
+        base = {**(headers or {}), **({"Authorization": f"Bearer {token}"} if token else {}), "Accept": "application/json, text/event-stream"}
         key = hashlib.sha256(f"{url}\n{token}".encode()).hexdigest()
         known = key in self._sessions
         for _attempt in range(2):

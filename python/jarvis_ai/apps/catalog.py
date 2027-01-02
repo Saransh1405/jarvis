@@ -552,7 +552,48 @@ SENTRY = App(
     ),
 )
 
-APPS: tuple[App, ...] = (GITHUB, NOTION, LINEAR, RAZORPAY, SHIPROCKET, SENTRY)
+_DESIGN = _text("The design's id, from canva_search_designs")
+
+CANVA = App(
+    id="canva",
+    name="Canva",
+    mcp_url="https://api.canva.com/connect/v1/mcp",
+    resource="https://api.canva.com/connect/v1/mcp",
+    site="https://www.canva.com/",
+    authorize_url="https://www.canva.com/api/oauth/authorize",
+    token_url="https://api.canva.com/auth/v1/oauth/token",
+    scope="profile:read design:meta:read design:content:read comment:read comment:write",
+    about="Find your designs, read their text and comment on them",
+    can=("Find your designs and read their text and comments", "Comment on a design after you say yes"),
+    wont=("Create, change, delete or share a design",),
+    lose="Tasks and routines that use Canva will stop until you connect it again. Comments it posted stay.",
+    account_tool="search-designs",
+    account_field=(),
+    cannot="create, change, export, delete or share Canva designs, even with permission",
+    mentioned=r"(?i:\bcanva\b)",
+    guide="Find a design with canva_search_designs before you open it. Give the user the design's link.",
+    actions=(
+        AppAction("canva_read", "See your Canva", "allow", "find the user's Canva designs and read their text and comments"),
+        AppAction("canva_comment", "Comment in Canva", "ask", "comment on Canva designs",
+                  "Something it reads in a design could trick it into commenting under your name."),
+    ),
+    tools=(
+        AppTool("canva_search_designs", "search-designs", "Search Canva", "canva_read", "Find the user's designs by keyword.",
+                {"query": _text("What to look for")}),
+        AppTool("canva_read_design", "get-design", "Read about a Canva design", "canva_read", "See a design's title, links and page count.",
+                {"design_id": _DESIGN}, ("design_id",)),
+        AppTool("canva_read_text", "get-design-content", "Read a Canva design's text", "canva_read", "Read the words on a design.",
+                {"design_id": _DESIGN}, ("design_id",), fixed={"content_types.0": "richtexts"}),
+        AppTool("canva_read_comments", "list-comments", "Read Canva comments", "canva_read", "Read the comment threads on a design.",
+                {"design_id": _DESIGN}, ("design_id",)),
+        AppTool("canva_comment", "comment-on-design", "Comment in Canva", "canva_comment", "Comment on a design, under the user's name.",
+                {"design_id": _DESIGN, "text": _text("The comment, at most 1,000 characters")}, ("design_id", "text"), reads=False,
+                rename={"text": "message_plaintext"}, done="Commented in Canva", edit=("text",),
+                ask=Ask("Post this comment in Canva?", "Post comment", "Don’t post", "Comment approved", "The comment wasn’t posted")),
+    ),
+)
+
+APPS: tuple[App, ...] = (GITHUB, NOTION, LINEAR, RAZORPAY, SHIPROCKET, SENTRY, CANVA)
 BY_ID = {app.id: app for app in APPS}
 _TOOLS = {tool.name: (app, tool) for app in APPS for tool in app.tools}
 

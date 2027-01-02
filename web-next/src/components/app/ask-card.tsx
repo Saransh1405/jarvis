@@ -28,6 +28,7 @@ const KNOWN: Record<string, AskWords> = {
   change_bot: { title: "Save these changes?", yes: "Save changes", no: "Don’t save", done: "Changes saved", declined: "Nothing was changed" },
   browser_sign_in: { title: "Sign in with your saved login?", yes: "Sign in", no: "Don’t sign in", done: "Approved. Signing in", declined: "It didn’t sign in" },
   api_send: { title: "Send this to the service?", yes: "Send it", no: "Don’t send", done: "Approved. Sending", declined: "Nothing was sent" },
+  own_change: { title: "Do this in your app?", yes: "Do it", no: "Don’t", done: "Approved. Doing it", declined: "Nothing was changed" },
   browser_submit: { title: "Press this button on the website?", yes: "Press it", no: "Don’t press it", done: "Approved. Carrying on", declined: "Nothing was pressed" },
 };
 /** The words for a request. The button always says what will happen. A connected app brings its own. */
@@ -90,6 +91,8 @@ export function AskPreview({ action: { tool_name: tool, arguments: a } }: { acti
         <p className="mt-4 flex items-center gap-2 text-muted-foreground"><ShieldCheck className="size-4 shrink-0" aria-hidden="true" />What you type goes straight to the website, not to the bot.</p>
       </div>
     );
+  if (tool === "own_change") // where it goes and everything that is sent
+    return <div><Details className="text-base" rows={argRows(a, ["arguments", "version"])} /><div className="mt-4"><p className="mb-1.5 font-medium">What is sent</p><pre className="max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{JSON.stringify(a.arguments, null, 2)}</pre></div></div>;
   if (tool === "api_send") // everything that goes out, exactly as it is
     return <div><Details className="text-base" rows={argRows(a, ["body", "params"])} />{(["params", "body"] as const).filter((k) => a[k] != null).map((k) => <div key={k} className="mt-4"><p className="mb-1.5 font-medium">{k === "body" ? "What is sent" : "Added to the address"}</p><pre className="max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{JSON.stringify(a[k], null, 2)}</pre></div>)}</div>;
   const rows = argRows(a);

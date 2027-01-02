@@ -367,6 +367,28 @@ func RegisterRoutes(
 			chatProxy.Forward(c, "/api/v1/connections/apps/"+c.Param("id"))
 		})
 
+		api.GET("/connections/own-apps", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/own-apps")
+		})
+		api.POST("/connections/own-apps", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/own-apps")
+		})
+		api.POST("/connections/own-apps/:id/start", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/own-apps/"+url.PathEscape(c.Param("id"))+"/start")
+		})
+		api.POST("/connections/own-apps/:id/finish", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/own-apps/"+url.PathEscape(c.Param("id"))+"/finish")
+		})
+		api.POST("/connections/own-apps/:id/refresh", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/own-apps/"+url.PathEscape(c.Param("id"))+"/refresh")
+		})
+		api.PUT("/connections/own-apps/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/own-apps/"+url.PathEscape(c.Param("id")))
+		})
+		api.DELETE("/connections/own-apps/:id", func(c *gin.Context) {
+			chatProxy.Forward(c, "/api/v1/connections/own-apps/"+url.PathEscape(c.Param("id")))
+		})
+
 		api.POST("/channels/telegram/link", func(c *gin.Context) {
 			chatProxy.Forward(c, "/api/v1/channels/telegram/link")
 		})
