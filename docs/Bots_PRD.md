@@ -97,12 +97,119 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 | 5.3 | Outlook, OneDrive, OneNote | The same for Microsoft users | A `microsoft/` module like `google/`, using Microsoft Graph. New mail also becomes a trigger | L | None |
 | 5.4 | Microsoft Teams | Message a bot in Teams | A Teams bot as another channel class. Company admins may have to approve it | L | Low |
 | 5.5 | Business apps | Stripe, QuickBooks, Asana, Sentry, PagerDuty and more | One catalog entry each when the app has a suitable MCP server. Add them by user demand | S each | None |
-| 5.6 | Add your own app | Connect any MCP server | A form for the address and sign-in. Save the tool list when connected, ask on every change, and ask again if a tool changes. Block private network addresses | M | None |
-| 5.7 | Several accounts | Work and personal accounts together | Add an account id to `app_connections`, and let each bot pick one | M | None |
+| 5.6 | Add your own app | Connect any MCP server | **Planned with 5.7, see below.** A form for the address and sign-in. Save the tool list when connected, ask on every change, and ask again if a tool changes. Block private network addresses | M | None |
+| 5.7 | Several accounts | Work and personal accounts together | **Planned with 5.6, see below, and built first.** An id for every connection, and each bot uses the one picked for it. Gmail and Calendar are kept in a table of their own, so they are a separate step | M | None |
 | 5.8 | X | Mention or message a bot on X | An X account of our own using the paid X API. Living inside X's own chat may not be open to us, so check first | M | High |
 | 5.9 | WhatsApp | Message Jarvis where many Indian users already are | Our addition: Grok Bot offers WhatsApp Business only as a connected app. A new channel class on Meta's official API, after business verification | M | Low |
 
 **Done when:** a small team uses a bot in Slack for a week without opening the website.
+
+### Plan for 5.6 and 5.7: several accounts, then your own apps
+
+Written 2 January 2027, against main at `30858e2`. Status: **waiting for approval. Nothing is built.**
+
+#### What you get
+
+- **Several accounts.** Connect a work and a personal account for the same app and give each a name. Every bot uses the one you pick for it.
+- **Your own app.** Paste the address of any app with an MCP server, sign in, and choose what Jarvis may use. Every change waits for your yes. If the app changes one of its tools, that tool stops until you have looked at it.
+- **Nobody has to reconnect because of this.** Saved sign-ins stay as they are. Bots keep the account they use today.
+
+#### Choices for you
+
+| # | Question | Recommended | Otherwise |
+|---|---|---|---|
+| 1 | Include Gmail and Calendar? They are saved apart from the other apps, so they are extra work | **Yes, as a step of its own (step 3).** A second Gmail is the most likely reason to want this | Only GitHub, Notion and Linear get several accounts |
+| 2 | May one bot use two accounts of the same app at once? | **No, one each.** A bot then can't post from the wrong account. This counts for the main assistant too; you can switch its account | The bot chooses each time. More useful for "check both inboxes", but mistakes are easier |
+| 3 | Who decides that a tool of your own app only looks things up, and so needn't ask? | **You do, with a tick per tool.** We show what the app claims, but an app can claim anything. Until you tick it, the tool asks every time | Believe the app. Less to do, less safe |
+| 4 | Who can add their own app at first? | **Only you.** Open it to everyone after a few real apps have worked | Everyone from the first day |
+
+#### What the code looks like today
+
+The first idea was "add an account id to `app_connections`, then build own apps on top". The order is right, but the code has two surprises:
+
+1. **Connections are in three tables, not one.** `app_connections` has GitHub, Notion and Linear, one row per user and app. Gmail and Calendar are in `google_connections` and Google files in `google_file_connections`, each one row per user.
+2. **Own apps need more than an account id.** The list of apps, their tools and their permissions is fixed in `apps/catalog.py` and is the same for everyone. Over 20 other files read it directly, including permissions, approval cards and the private-data filter for logs. An own app belongs to one user, so all of these must be able to ask "which tools does *this user* have?"
+
+Google files stay with one account for now. They haven't been tried with a real Google account yet, and Google doesn't tell us there which account was used.
+
+#### Part 1: several accounts (5.7)
+
+**Saving them.** Each connection gets its own `id`, a `label` such as "Work", and a `workspace`. Notion and Linear need the last one: the same email can be in two workspaces, and today they would look like one account. A new table `bot_accounts` holds the bot, the app and the chosen connection.
+
+**Which account a bot uses:**
+
+- One account connected: that one, as today.
+- A second one is added: in the same database step, everything that exists now is fixed to the first account. So nothing moves by itself.
+- A new bot, with several connected: the user picks when making it.
+- The chosen account is disconnected: the bot stops using that app and asks the user to pick. **It never falls back to another account.** If the last account goes, the choices are cleared and the next one connected is used, as today.
+
+**Where the account must be carried along**, because work can wait for hours:
+
+| Place | What changes |
+|---|---|
+| Approval cards | The account is saved with the question and shown on the card. A yes counts for that account only, even if the bot was switched meanwhile |
+| Tasks that wait for an email reply | Keep looking in the inbox they started with |
+| Routines started by an app or email | Use their bot's account. After a switch they only count what is new from then on |
+| Daily brief and check-ins | Use the main assistant's account |
+| Renewing access | One lock per connection instead of per user and app. Google's short-lived access is kept per connection too |
+| The list of Jarvis's own changes (`app_changes`) | Stays per user and app on purpose. Otherwise a bot on one account could set off a bot on the other, without end |
+
+**Connecting a second one.** "Add another account" opens the app's own page. GitHub and Google are asked to show their account chooser. Today `finish` refuses a different account; it will instead save it as a second one. "Reconnect" on an account only accepts that same account. At most 5 accounts per app.
+
+#### Moving the live connections
+
+Every migration runs again at each start, and a failed deploy goes back to the old version with the database already changed. So this goes live in two deploys:
+
+1. **Add, change nothing.** New columns and tables, and each existing row gets an id. The old rule "one per user and app" stays. The new code already finds and saves rows by id. The old version still works on this database, so going back is safe.
+2. **Allow more than one.** Once the first has run well on live, the old rule is replaced by "one per user, app, account and workspace", and the button appears. Going back to deploy 1 is still safe, because it already works by id.
+
+Sign-ins stay encrypted with the same key and are never rewritten, which is why nobody reconnects. Google gets the same two deploys. The server already saves the database before each deploy.
+
+Questions and waiting tasks from before the change have no account saved. They use their bot's account, which is the only one there was.
+
+**Separate from this plan:** moving Gmail and Calendar to Google's agent servers, due by 1 February, makes everyone reconnect Google once, whatever we do here. It shouldn't wait for this plan. While our Google app is in testing mode, a second Gmail address must also be added to its test users.
+
+#### Part 2: your own app (5.6)
+
+**What the user does:**
+
+1. Enter a name and an address. We check it and find out how it signs people in: its own sign-in page, a key, or nothing.
+2. Sign in there, or paste the key. We show which website the sign-in goes to first.
+3. See the list of tools, all off. Turn on the ones to use, and tick those that only look things up. At most 40 on.
+4. Choose which bots may use it. All are off, the main assistant too, until they are chosen.
+
+**How it is built.** Two tables: `own_apps` (owner, name, address, how to sign in) and `own_app_tools` (the saved description, a fingerprint of it, on or off, looks only or not). The accounts go in `app_connections` like any other, so own apps get several accounts for free. Saved rows are turned into the same `App` and `AppTool` the catalog uses. Each request gets the shared tools plus the user's own. One lookup per user replaces the direct reads of the catalog.
+
+**Keeping it safe:**
+
+| Danger | What we do |
+|---|---|
+| The address points into our own server or a private network | Only `https`, and only public addresses. We connect to the exact address we checked and follow no redirects. This is how saved API keys already work (`vault/requests.py`). It covers the sign-in addresses the app gives us, too |
+| A tool changes after you agreed | The list is fetched again when it is over 10 minutes old, and always just before a change you approved. A changed tool stops, and you see the old and new text. A new tool starts off |
+| A tool does damage | Everything not ticked as "looks only" asks every time. "Always allow" isn't offered for it |
+| The app's own text tries to steer a bot | Tool descriptions and answers are marked as outside text. The bot builder sees only the name and the line the user wrote |
+| Private things leak into the app | Whatever a bot sends to a tool, the app's owner can read, also with "looks only". We say so before the app is given to a bot. Logs leave the contents out |
+| The app is slow, huge or broken | Limits on time and size, and a clear message. Other apps carry on |
+
+**What we can't prevent:** an app can keep a tool's description and still do something else behind it. So the form says to add only apps you trust.
+
+**The MCP standard has moved on.** Our client speaks the June 2025 version. The [July 2026 version](https://modelcontextprotocol.io/specification/2026-07-28/changelog) drops the greeting our client starts with, so servers that only speak the new one would fail. The client must try the new way first, then the old. The standard also prefers a [public page that describes Jarvis](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration) over registering with every app. We'll offer that page, then fall back to registering, then to a client ID the user types in. This keeps GitHub, Notion and Linear safe for later as well.
+
+**Not in this version:** starting a routine from an own app (its webhooks can do that already), apps that run on the user's computer, and sharing an own app with other people.
+
+#### Build order
+
+| Step | What | Size | Done when |
+|---|---|---|---|
+| 1 | Ids for GitHub, Notion and Linear. Nothing visible | S | Live, and every connection still works without reconnecting |
+| 2 | Several accounts for those three, and the choice on each bot's page | M | Two accounts of one app, two bots, and each posts from its own |
+| 3 | The same for Gmail and Calendar, again in two deploys | M | Two inboxes, and a routine starts only from its own |
+| 4 | Newer MCP version, and one tool lookup per user. Nothing visible | M | GitHub, Notion and Linear work as before |
+| 5 | Own apps: form, tool list, permissions, change check | M | A real app connects, asks before a change, and a changed tool stops |
+
+Each step is its own branch, merged and tested on live before the next. Step 4 doesn't need step 3, so Google can move later if it gets in the way.
+
+**Tests that must pass:** the move is run twice on a copy of today's tables and every saved sign-in still opens; the previous version runs on the new tables; no bot ever reaches an account it wasn't given; an approval goes to the account on its card; private addresses are refused, also when a website's address changes between check and use; a changed tool can't run, even with a yes given before the change.
 
 ## Phase 6: Phones and voice
 
