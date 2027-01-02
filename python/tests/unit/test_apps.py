@@ -16,7 +16,7 @@ from jarvis_ai.actions.describe import describe_action
 from jarvis_ai.actions.memory import InMemoryPendingActionsStore
 from jarvis_ai.api.main import app as api
 from jarvis_ai.apps import AppError, AppLogin, AppsService, build_apps
-from jarvis_ai.apps.catalog import APPS, GITHUB, LINEAR, NOTION, App, AppAction, AppTool
+from jarvis_ai.apps.catalog import APPS, GITHUB, LINEAR, NOTION, RAZORPAY, SHIPROCKET, App, AppAction, AppTool
 from jarvis_ai.apps.check import differences
 from jarvis_ai.apps.store import InMemoryAppsStore
 from jarvis_ai.builder.draft import Can, read_draft, system_for, what_it_can
@@ -441,8 +441,8 @@ def test_without_the_app_the_builder_says_so() -> None:
     made = _read(Can())
     assert made.limits[0].startswith("It can’t connect to GitHub yet.") and made.rules["github_review"] == "never"
     without, with_it = system_for(()), system_for((GITHUB,))
-    assert "Slack, GitHub, Notion, Linear, Instagram" in without and "github_read" not in without
-    assert "Slack, Notion, Linear, Instagram" in with_it and "- github_review: comment" in with_it and "browser_submit, github_read" in with_it
+    assert "Slack, GitHub, Notion, Linear, Razorpay, Shiprocket, Sentry, Instagram" in without and "github_read" not in without
+    assert "Slack, Notion, Linear, Razorpay, Shiprocket, Sentry, Instagram" in with_it and "- github_review: comment" in with_it and "browser_submit, github_read" in with_it
     assert "- merge or approve pull requests" in with_it and "merge or approve" not in without
     assert not any(word in text for text in (without, with_it) for word in ("NOT_YET", "APP_NEEDS", "APPS-", "APPS_CANNOT"))
 
@@ -766,3 +766,36 @@ async def test_a_task_without_the_app_cannot_use_it(w) -> None:
     t.runner._registry, t.runner._apps = build_default_registry(web=True, apps=w.apps.apps), w.apps
     task = await t.start("list issues in octo/site")
     assert task.steps[1].status == "skipped" and w.hub.calls == []
+
+
+# ---------- Razorpay, Shiprocket and Sentry ----------
+
+
+def test_money_and_shipping_apps_only_look() -> None:
+    for app in (RAZORPAY, SHIPROCKET):
+        assert all(t.reads for t in app.tools) and [a.default for a in app.actions] == ["allow"]
+    assert (RAZORPAY.scope, SHIPROCKET.scope) == ("read_only", "seller:read")  # so the app itself refuses changes too
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("app", "resource"), [(RAZORPAY, "https://mcp.razorpay.com"), (SHIPROCKET, SHIPROCKET.mcp_url)])
+async def test_connects_an_app_that_cannot_say_whose_account_it_is(app, resource) -> None:
+    def server(req: httpx.Request) -> httpx.Response:
+        if str(req.url) == app.register_url:
+            return httpx.Response(201, json={"client_id": "c1", "client_secret": "s1"})
+        if str(req.url) == app.token_url:
+            form = {k: v[0] for k, v in parse_qs(req.content.decode()).items()}
+            assert (form["client_id"], form["client_secret"], form["resource"]) == ("c1", "s1", resource)
+            return httpx.Response(200, json={"access_token": "t1", "expires_in": 3600})
+        sent = json.loads(req.content)
+        if sent["method"] != "tools/call":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": sent.get("id"), "result": {}})
+        assert sent["params"] == {"name": app.account_tool, "arguments": app.account_args}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": sent["id"], "result": {"content": [{"type": "text", "text": "[]"}]}})
+
+    apps = AppsService(InMemoryAppsStore(), {}, encryption_key=Fernet.generate_key().decode(), web_app_url="https://j.example",
+                       catalog=(app,), http=httpx.AsyncClient(transport=httpx.MockTransport(server)))
+    asked = parse_qs(urlparse(await apps.start(USER, app)).query)
+    assert (asked["scope"], asked["resource"]) == ([app.scope], [resource])
+    view = await apps.finish(USER, app, "code", asked["state"][0])
+    assert (view["status"], view["account"]) == ("active", f"your {app.name} account")

@@ -96,13 +96,118 @@ Bots with their own chats, memory, limits and permissions. Skills and timed rout
 | 5.2 | Google Drive, Docs, Sheets, Slides | Bots read and edit chosen files | Extend `google/`. Ask only for files the user picks, which needs lighter Google approval than full Drive access | M | None |
 | 5.3 | Outlook, OneDrive, OneNote | The same for Microsoft users | A `microsoft/` module like `google/`, using Microsoft Graph. New mail also becomes a trigger | L | None |
 | 5.4 | Microsoft Teams | Message a bot in Teams | A Teams bot as another channel class. Company admins may have to approve it | L | Low |
-| 5.5 | Business apps | Stripe, QuickBooks, Asana, Sentry, PagerDuty and more | One catalog entry each when the app has a suitable MCP server. Add them by user demand | S each | None |
-| 5.6 | Add your own app | Connect any MCP server | A form for the address and sign-in. Save the tool list when connected, ask on every change, and ask again if a tool changes. Block private network addresses | M | None |
-| 5.7 | Several accounts | Work and personal accounts together | Add an account id to `app_connections`, and let each bot pick one | M | None |
+| 5.5 | Business apps | Sentry, Asana, Stripe, Razorpay and more | **Planned with 5.6, see below.** One catalog entry each when the app has a suitable MCP server. Add them by user demand. QuickBooks waits: its public server only runs on your own computer | S each | None |
+| 5.6 | Add your own app | Connect any MCP server | **Planned with 5.5, see below.** A form for the address and sign-in. Save the tool list when connected, ask on every change, and ask again if a tool changes. Block private network addresses | M | None |
+| 5.7 | Several accounts | Work and personal accounts together | **Dropped for now, 2 January 2027:** not needed yet. It would need an id for every connection, and Gmail and Calendar are kept in a table of their own | M | None |
 | 5.8 | X | Mention or message a bot on X | An X account of our own using the paid X API. Living inside X's own chat may not be open to us, so check first | M | High |
 | 5.9 | WhatsApp | Message Jarvis where many Indian users already are | Our addition: Grok Bot offers WhatsApp Business only as a connected app. A new channel class on Meta's official API, after business verification | M | Low |
 
 **Done when:** a small team uses a bot in Slack for a week without opening the website.
+
+### Plan for 5.5 and 5.6: business apps, and add your own app
+
+Written 2 January 2027, against main at `30858e2`. Status: **Razorpay, Shiprocket and Sentry are built on a branch, not merged and never tried with a real account. The rest is not built.** Several accounts (5.7) is left out.
+
+#### What you get
+
+- **Business apps (5.5).** Apps such as Sentry, Asana and Stripe, ready to connect in Apps like GitHub is today. We write out and test each tool ourselves.
+- **Your own app (5.6).** Paste the address of any other app with an MCP server, sign in, and choose what Jarvis may use. Every change waits for your yes. If the app changes one of its tools, that tool stops until you have looked at it.
+
+Each app has one account, like the apps today. GitHub, Notion, Linear, Gmail and Calendar stay connected as they are.
+
+#### Built so far (2 January 2027)
+
+The request was to connect the apps Indian businesses use most, with the ones listed here. There are no reliable usage figures, only vendor blogs, which point to Tally, Zoho and Razorpay.
+
+| App | State | Why |
+|---|---|---|
+| **Razorpay** | Built, look only | Its tool list is public. It is asked for read-only access |
+| **Shiprocket** | Built, look only | Its server's code is public. It is asked for read-only access |
+| **Sentry** | Built: read, resolve, assign, comment | Its server's code is public |
+| **Cashfree, PayU, Stripe, Asana** | Not built | Each has a server, but its documents don't give what every tool expects to be sent. We need one signed-in account to read that. Asana also needs an app registered by us |
+| **Zoho** | Not built | No shared server: each user makes their own. It fits "add your own app" |
+| **Tally** | Not built | No official server |
+| **PagerDuty, HubSpot, Jira** | Not built | The first two need an app registered by us. Jira may refuse our website until a company admin allows it |
+
+#### Choices for you
+
+| # | Question | Recommended | Otherwise |
+|---|---|---|---|
+| 1 | Which business apps first? | **Sentry, Asana and Stripe**, if you have an account in each to test with. Razorpay next, or instead of Stripe if that is what you use | Any from the table below that isn't marked "wait" |
+| 2 | What may bots do with money in Stripe or Razorpay? | **Only look, at first.** Payments, customers, invoices and subscriptions, but no changes | Also make invoices and payment links, with a yes every time. Refunds and sending money stay out either way |
+| 3 | In an app you add, who decides that a tool only looks things up, and so needn't ask? | **You do, with a tick per tool.** We show what the app claims, but an app can claim anything. Until you tick it, the tool asks every time | Believe the app. Less to do, less safe |
+| 4 | Who can add their own app at first? | **Only you.** Open it to everyone after a few real apps have worked | Everyone from the first day |
+
+#### Business apps (5.5)
+
+Checked on 2 January 2027 in each company's documentation, and by asking each server how it signs people in. Nobody has signed in or registered Jarvis yet, so "Jarvis registers itself" means the server offers it, not that it has worked.
+
+| App | Own MCP server | What you must set up | Good to know | When |
+|---|---|---|---|---|
+| **Sentry** | [Yes](https://github.com/getsentry/sentry-mcp) | Nothing. Jarvis registers itself | Made for finding and fixing errors, so it fits beside GitHub | **First** |
+| **Asana** | [Yes](https://developers.asana.com/docs/integrating-with-asanas-mcp-server) | Register an "MCP app" in Asana's developer console, allow any workspace, and put its ID and secret on the server | Its guide mentions no review. Some tools change up to 50 tasks at once, so the approval card must list them | **First** |
+| **Stripe** | [Yes](https://docs.stripe.com/mcp) | Nothing. Jarvis registers itself | Stripe ends the sign-in after 14 days, so **everyone reconnects every two weeks**, and routines stop until they do. Can be tested in a sandbox without real money | **First**, looking only |
+| **Razorpay** | [Yes](https://razorpay.com/docs/mcp-server/remote/) | Nothing. Jarvis registers itself | India only. The hosted server has no test mode, so tests use your real account | Second, looking only |
+| **PagerDuty** | [Yes](https://support.pagerduty.com/main/docs/pagerduty-mcp-server-integration-guide) | Register an app in PagerDuty. Its simpler way only works for a fixed list of assistants, and we aren't on it | Europe has another address. Check first that one registration works for other companies' accounts | When someone asks |
+| **HubSpot** | [Yes](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server) | Make an "MCP connector" in a HubSpot account | HubSpot says it isn't designed for work without a signed-in user, so routines may not suit it. Check first that one connector works for other companies | When someone asks; useful for marketers |
+| **Jira** | [Yes](https://support.atlassian.com/security-and-access-policies/docs/available-atlassian-rovo-mcp-server-domains/) | Nothing on our side | Our website isn't on Atlassian's list, so each company's admin may have to allow it | When someone asks |
+| **QuickBooks** | [Only one to run on your own computer](https://github.com/intuit/quickbooks-online-mcp-server) | An app at Intuit, with more steps for real company data | Other websites report a hosted one for invited partners only. We couldn't confirm that with Intuit | **Wait** |
+
+ClickUp, monday.com, Airtable, Intercom and PayPal also have servers that offer self-registration. They can come later, or be tried through "add your own app".
+
+**How it is built.** One entry each in `apps/catalog.py`, as `docs/Apps_Setup.md` describes: only the tools we pick, in our words, compared with the real server by `apps/check.py`. Two things are missing today:
+
+- **Money always asks.** App permissions can't be locked to "ask" yet, so a user could set one to "always allow". The catalog gets that lock before any app can change something to do with money.
+- **Stripe's general tools.** Stripe has one tool that reads anything and one that writes anything. We offer fixed uses of the first, such as "list unpaid invoices", and never the open-ended ones.
+
+Like every new app, these reach no bot that was made earlier until the user allows it. The main assistant can use an app once it is connected.
+
+#### Your own app (5.6): what the code looks like today
+
+The list of apps, their tools and their permissions is fixed in `apps/catalog.py` and is the same for everyone. Over 20 other files read it directly, including permissions, approval cards and the private-data filter for logs. An added app belongs to one user, so all of these must be able to ask "which tools does *this user* have?" That is most of the work.
+
+#### Your own app (5.6): how it works
+
+**What the user does:**
+
+1. Enter a name and an address. We check it and find out how it signs people in: its own sign-in page, a key, or nothing.
+2. Sign in there, or paste the key. We show which website the sign-in goes to first.
+3. See the list of tools, all off. Turn on the ones to use, and tick those that only look things up. At most 40 on.
+4. Choose which bots may use it. All are off, the main assistant too, until they are chosen.
+
+**How it is built.** Two new tables: `own_apps` (owner, name, address, how to sign in) and `own_app_tools` (the saved description, a fingerprint of it, on or off, looks only or not). The sign-in goes in `app_connections` like any other, which needs no change for this. Saved rows are turned into the same `App` and `AppTool` the catalog uses. Each request gets the shared tools plus the user's own. One lookup per user replaces the direct reads of the catalog.
+
+**Keeping it safe:**
+
+| Danger | What we do |
+|---|---|
+| The address points into our own server or a private network | Only `https`, and only public addresses. We connect to the exact address we checked and follow no redirects. This is how saved API keys already work (`vault/requests.py`). It covers the sign-in addresses the app gives us, too |
+| A tool changes after you agreed | The list is fetched again when it is over 10 minutes old, and always just before a change you approved. A changed tool stops, and you see the old and new text. A new tool starts off |
+| A tool does damage | Everything not ticked as "looks only" asks every time. "Always allow" isn't offered for it |
+| The app's own text tries to steer a bot | Tool descriptions and answers are marked as outside text. The bot builder sees only the name and the line the user wrote |
+| Private things leak into the app | Whatever a bot sends to a tool, the app's owner can read, also with "looks only". We say so before the app is given to a bot. Logs leave the contents out |
+| The app is slow, huge or broken | Limits on time and size, and a clear message. Other apps carry on |
+
+**What we can't prevent:** an app can keep a tool's description and still do something else behind it. So the form says to add only apps you trust.
+
+**The MCP standard has moved on.** Our client speaks the June 2025 version. The [July 2026 version](https://modelcontextprotocol.io/specification/2026-07-28/changelog) drops the greeting our client starts with, so servers that only speak the new one would fail. The client must try the new way first, then the old. The standard also prefers a [public page that describes Jarvis](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration) over registering with every app. We'll offer that page, then fall back to registering, then to a client ID the user types in. This keeps GitHub, Notion and Linear safe for later as well.
+
+**Not in this version:** several accounts of one app, starting a routine from an added app (its webhooks can do that already), apps that run on the user's computer, and sharing an added app with other people.
+
+#### Build order
+
+| Step | What | Size | Done when |
+|---|---|---|---|
+| 1 | The first business apps, one at a time | S each | You connect a real account, every tool works once, and nothing changes without a yes |
+| 2 | Newer MCP version, and one tool lookup per user. Nothing visible | M | All connected apps work as before, without reconnecting |
+| 3 | Added apps: form, tool list, permissions, change check | M | A real app connects, asks before a change, and a changed tool stops |
+| 4 | More business apps, as people ask | S each | The same as step 1 |
+
+Business apps come first because they fit what is already there. If one of them no longer accepts our older MCP version, that part of step 2 moves forward.
+
+Each step is its own branch, merged and tested on live before the next. Business apps need no database change and added apps only get new tables, so going back to the previous version stays safe.
+
+**Tests that must pass:** no money permission can be set to "always allow"; no user ever sees or runs another user's added app; no bot uses an app it wasn't given; private addresses are refused, also when a website's address changes between check and use; a changed tool can't run, even with a yes given before the change.
 
 ## Phase 6: Phones and voice
 
